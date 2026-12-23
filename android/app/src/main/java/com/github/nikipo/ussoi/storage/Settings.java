@@ -1,0 +1,149 @@
+package com.github.nikipo.ussoi.storage;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+
+import androidx.security.crypto.EncryptedSharedPreferences;
+import androidx.security.crypto.MasterKey;
+
+import com.github.nikipo.ussoi.tunnel.TunnelConfig;
+
+import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/** Everything the app remembers, encrypted. Safe on any thread. */
+public final class Settings {
+
+    private static final String FILE = "UsbAppPrefs";
+    private static final String SERVER = "ip";
+    private static final String ROOM = "roomId";
+    private static final String PASSWORD = "roomPwd";
+    private static final String PHONE_NAME = "device_name";
+    private static final String FOLDER = "LOG_FOLDER_URI";
+    private static final String DEVICE_ID = "device_uuid";
+    private static final String TUNNELS = "tunnels";
+    private static final String OPEN_TUNNELS = "open_tunnels";
+    private static final String KEEP_SCREEN_ON = "keep_screen_on";
+
+    private static Settings instance;
+
+    private final SharedPreferences prefs;
+
+    private Settings(SharedPreferences prefs) {
+        this.prefs = prefs;
+    }
+
+    public static synchronized Settings get(Context context) {
+        if (instance == null) instance = new Settings(openOrReset(context.getApplicationContext()));
+        return instance;
+    }
+
+    private static SharedPreferences openOrReset(Context app) {
+        try {
+            return open(app);
+        } catch (GeneralSecurityException | IOException | RuntimeException e) {
+            // The key no longer matches the file, so its contents are lost either way.
+            try {
+                app.deleteSharedPreferences(FILE);
+                KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
+                keys.load(null);
+                keys.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS);
+                return open(app);
+            } catch (GeneralSecurityException | IOException again) {
+                throw new IllegalStateException("Encrypted settings are not available", again);
+            }
+        }
+    }
+
+    private static SharedPreferences open(Context app) throws GeneralSecurityException, IOException {
+        MasterKey key = new MasterKey.Builder(app).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build();
+        return EncryptedSharedPreferences.create(app, FILE, key,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
+    }
+
+    public String server() {
+        return prefs.getString(SERVER, "");
+    }
+
+    public void setServer(String value) {
+        put(SERVER, value);
+    }
+
+    public String room() {
+        return prefs.getString(ROOM, "");
+    }
+
+    public void setRoom(String value) {
+        put(ROOM, value);
+    }
+
+    public String password() {
+        return prefs.getString(PASSWORD, "");
+    }
+
+    public void setPassword(String value) {
+        put(PASSWORD, value);
+    }
+
+    public String phoneName() {
+        return prefs.getString(PHONE_NAME, Build.MODEL);
+    }
+
+    public void setPhoneName(String value) {
+        put(PHONE_NAME, value);
+    }
+
+    public String folderUri() {
+        return prefs.getString(FOLDER, "");
+    }
+
+    void setFolderUri(String value) {
+        put(FOLDER, value);
+    }
+
+    public boolean keepScreenOn() {
+        return prefs.getBoolean(KEEP_SCREEN_ON, false);
+    }
+
+    public void setKeepScreenOn(boolean on) {
+        prefs.edit().putBoolean(KEEP_SCREEN_ON, on).apply();
+    }
+
+    /** Created once, so the server sees the same phone after every restart. */
+    public synchronized String deviceId() {
+        String id = prefs.getString(DEVICE_ID, "");
+        if (id.isEmpty()) {
+            id = UUID.randomUUID().toString();
+            prefs.edit().putString(DEVICE_ID, id).commit();
+        }
+        return id;
+    }
+
+    public List<TunnelConfig> tunnels() {
+        return TunnelConfig.listFromJson(prefs.getString(TUNNELS, "[]"));
+    }
+
+    public void setTunnels(List<TunnelConfig> tunnels) {
+        put(TUNNELS, TunnelConfig.listToJson(tunnels));
+    }
+
+    /** Tunnels the operator opened, so that they open again if Android restarts the process. */
+    public Set<String> openTunnels() {
+        return new HashSet<>(prefs.getStringSet(OPEN_TUNNELS, new HashSet<>()));
+    }
+
+    public void setOpenTunnels(Set<String> ids) {
+        prefs.edit().putStringSet(OPEN_TUNNELS, new HashSet<>(ids)).apply();
+    }
+
+    private void put(String key, String value) {
+        prefs.edit().putString(key, value).apply();
+    }
+}

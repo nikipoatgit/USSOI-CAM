@@ -1,77 +1,58 @@
-# USSOI-CAM
+# USSOI phone app
 
-> **⚠️ Important Note:**
-> *  See https://github.com/nikipoatgit/USSOI-CAM for Android Client  
-> *  See ../server for Host Implementation
-> *  See https://github.com/nikipoatgit/FlightController_H743 if want make ur own FC
+Turns an Android phone into the camera and telemetry node of a small drone. The phone connects to a [ground station](../server/) and is operated from a browser. It offers:
 
-#### Future Updates
-- Ability to Change UART Tunnel IP/URL
-- Support for Multiple BT Modules (1-3)
-- P2P Connection Support (via NAT Traversal)
-- Auto Quality Adjustment and Network usage Priority
+- **Live video** straight from the phone to the browser over UDP, in one of two modes: *WebRTC* (adapts to the network, with optional sound) or *H.264 over UDP* (for high frame rates, no sound).
+- **Recording** on the phone, independent of the live video and of the network.
+- **Telemetry**: position, battery, temperature, network and signal strength.
+- **Serial tunnels**: the bytes of a flight controller on USB or Bluetooth, forwarded unchanged to the ground station.
 
-### Purpose
-- USSOI-CAM provides an affordable alternative to dedicated digital camera and telemetry systems. It enables live camera feed and telemetry forwarding from Android devices to  ground server, delivering the core functionality required for lightweight UAS/CAM deployments.` This project prioritizes cost-effectiveness and simplicity  `.it may not include all features available in commercial products. See the documentation for known limitations and configuration options.
+It keeps working with the screen off. Android shows a notification while it runs.
 
+## Install
 
-#
- ![ussoiUseExample](doc/ussoiUseExample.png)
+You need Android 7.0 or newer and a USSOI 3 ground station. Versions 1.x and 2.x of either side do not work with version 3.
 
-## 📑 Table of Contents
-- [Documentation](DOCUMENTATION.md)
-- [System Architecture](#system-architecture)
-- [App Features](#app-features)
-- [API Endpoints](#api-endpoints)
-- [Getting Started](#get-started )
----
+Take the APK from the [Releases page](https://github.com/nikipoatgit/USSOI-CAM/releases), or build it (see below).
 
-##  System Architecture
+## Set up
 
-![USSOI CAMfeed Flowchart](doc/ussoiFlowchart.png)
+1. Enter the **server address**, for example `https://station.example.com` or `http://192.168.1.10:8080`. Without `http://` or `https://` the app uses https. Plain http is not encrypted: use it only on a network you trust. An https server needs a certificate that Android trusts.
+2. Enter the **room** and **room password** that the administrator of the ground station gave you, and a **name** for this phone.
+3. Fix what is listed under **Needs attention**. Each entry says what does not work without it. Recording needs a folder; the app puts `videos` and `log` in it.
+4. For a flight controller, use **Add USB** (plug it in first) or **Add Bluetooth** (pair it in Android's settings first).
+5. Press **Start**. When the state is *Online*, the phone appears in the browser. The operator starts video, recording and tunnels from there.
 
+Settings are locked while the app runs. Press **Stop** to change them.
 
-## APP Features
-* **Background Operation:** The service runs persistently in the background, even when the screen is off. A persistent notification is required by Android to maintain this functionality.
-* **Authentication:** Credentials must be configured via the GS login interface before the application can establish WebSocket connections to the Ground Server.
-( Default values roomId : nikipo, roomPwd : nikipo ).
+## Connect a flight controller
 
+![Flight controller connected over USB, or over a Bluetooth serial module](doc/ussoiUseExample.png)
 
-## API Endpoints
+Use either USB or Bluetooth. The picture shows the wiring; the phone screen in it is from an older version. Most phones cannot charge while they power a USB device.
 
-HTTP
-- Endpoint: `http://<host>/authentication`
-- Method: `POST`
-- Description: Client login — returns a long-lived `sessionKey` required for WebSocket connections.
-- Example response:
+- **USB:** a flight controller or adapter with a serial chip known to [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android), or a USB CDC device. Set the baud rate to that of the flight controller.
+- **Bluetooth:** a classic serial (SPP) module such as the HC-05. Bluetooth Low Energy does not work.
 
-```json
-{"sessionKey":"<non-empty-string>"}
+If the cable or the network fails, the tunnel closes and the phone keeps trying to open it again.
+
+## If something does not work
+
+| What you see | What to do |
+|---|---|
+| The server refused this phone | Check room and password, and that app and server have the same version |
+| No connection, trying again | The line below it gives the reason. Check the address and the network |
+| Online, but no video | A firewall blocks UDP between phone and browser. Use another network or set up a TURN relay on the ground station |
+| It stops when the screen is off | Allow *Background use* under Needs attention. Some makers have an extra battery setting |
+
+Logs are in the `log` folder inside the folder you chose.
+
+## Build
+
+Open this folder (`android/`, not the repository root) in Android Studio, or run:
+
+```bash
+./gradlew assembleDebug
 ```
 
-WebSocket
-- Endpoint: `ws://<host>/uartunnel>` for UART Tunnel
-- Endpoint: `ws://<host>/control/client?sessionKey=<sessionKey>`
-- Description: Connect using the `sessionKey` query parameter (alternatively send the `sessionKey` as the first message after connecting).
-- After connecting the client sends periodic telemetry messages (every 5 seconds).
-- Example message:
-
-```json
-{"type":"clientStats","hex":"0000320000C841FFABFFE5FF000023B95B4040585B4100889E3B69DB43D5C21F35404BCD1E6805C353409A9959408E66F13DCDCCCCCCCC2474400"}
-```
-
-see [Documentation](DOCUMENTATION.md) for more details
-
-
-## Get Started 
-  * Install Application From [Release](https://github.com/nikipoatgit/USSOI-CAM/releases/) or Clone repo in Android Studios Code : `https://github.com/nikipoatgit/USSOI-CAM.git`
-  * Select Buttons according to use Case :
-    <div> 
-      <img src="doc/ussoiMainUI.jpg" alt="USSOI user interface" height="500px">
-      <img src="doc/ussoiBTUI.jpg" alt="USSOI user interface" height="500px">
-    </div>
-
-  * Illustration:    
-      ![ussoiUseExample](doc/ussoiUseExample.png)
-
-## end of file 
+Details for developers are in [CLAUDE.md](CLAUDE.md). The messages on the network are described in [../proto/README.md](../proto/README.md).

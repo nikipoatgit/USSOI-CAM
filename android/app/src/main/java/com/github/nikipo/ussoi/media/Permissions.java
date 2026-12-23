@@ -1,0 +1,28 @@
+package com.github.nikipo.ussoi.media;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+
+import ussoi.v1.ErrorCode;
+
+/** The Android permissions video and sound need. */
+public final class Permissions {
+    private Permissions() {
+    }
+
+    public static void require(Context context, boolean audio) throws MediaException {
+        if (isMissing(context, Manifest.permission.CAMERA)) {
+            throw new MediaException(ErrorCode.ERROR_CODE_PERMISSION,
+                    "The app may not use the camera. Allow it in the phone's settings.");
+        }
+        if (audio && isMissing(context, Manifest.permission.RECORD_AUDIO)) {
+            throw new MediaException(ErrorCode.ERROR_CODE_PERMISSION,
+                    "The app may not use the microphone. Allow it in the phone's settings, or turn sound off.");
+        }
+    }
+
+    private static boolean isMissing(Context context, String permission) {
+        return context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED;
+    }
+}

@@ -1,0 +1,31 @@
+package com.github.nikipo.ussoi.control;
+
+import ussoi.v1.Error;
+import ussoi.v1.ErrorCode;
+import ussoi.v1.Ok;
+import ussoi.v1.Response;
+
+/** Shared pieces of the wire contract in proto/README.md. */
+public final class Protocol {
+
+    public static final int VERSION = 3;
+
+    private Protocol() {
+    }
+
+    public static Response ok() {
+        return Response.newBuilder().setOk(Ok.getDefaultInstance()).build();
+    }
+
+    public static Response error(ErrorCode code, String message) {
+        return error(errorOf(code, message));
+    }
+
+    public static Response error(Error error) {
+        return Response.newBuilder().setError(error).build();
+    }
+
+    public static Error errorOf(ErrorCode code, String message) {
+        return Error.newBuilder().setCode(code).setMessage(message).build();
+    }
+}

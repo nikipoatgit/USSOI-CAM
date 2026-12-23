@@ -1,330 +1,293 @@
 package com.github.nikipo.ussoi.ui;
 
-import static com.github.nikipo.ussoi.storage.SaveInputFields.KEY_BT_SWITCH;
-import static com.github.nikipo.ussoi.storage.SaveInputFields.KEY_device_name;
-import static com.github.nikipo.ussoi.storage.SaveInputFields.KEY_url;
-import static com.github.nikipo.ussoi.storage.SaveInputFields.KEY_USB_Switch;
-import static com.github.nikipo.ussoi.storage.SaveInputFields.MASK;
-import static com.github.nikipo.ussoi.storage.SaveInputFields.USSOI_version;
-import static com.github.nikipo.ussoi.storage.StorageUtils.normaliseUrl;
-import static com.github.nikipo.ussoi.ui.UssoiStrings.PasswordMask;
-
+import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.hardware.usb.UsbDevice;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.util.Log;
-import android.view.TextureView;
+import android.os.PowerManager;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.EditText;
-import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Nullable;
-import androidx.annotation.OptIn;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
-import androidx.media3.common.util.UnstableApi;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
-import com.github.nikipo.ussoi.hardware.bluetooth.BluetoothController;
-import com.github.nikipo.ussoi.hardware.usb.UsbDeviceMonitor;
-import com.github.nikipo.ussoi.hardware.usb.UsbDriverController;
-import com.github.nikipo.ussoi.network.update.VersionChecker;
-import com.github.nikipo.ussoi.storage.StorageController;
-import com.github.nikipo.ussoi.storage.logs.Logging;
-import com.github.nikipo.ussoi.storage.SaveInputFields;
+import com.github.nikipo.ussoi.BuildConfig;
 import com.github.nikipo.ussoi.R;
-import com.github.nikipo.ussoi.system.permissions.PermissionControl;
-import com.github.nikipo.ussoi.system.power.PowerController;
-import com.github.nikipo.ussoi.ui.controller.ServiceController;
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.button.MaterialButtonToggleGroup;
+import com.github.nikipo.ussoi.control.ConnectionFsm.State;
+import com.github.nikipo.ussoi.control.SessionConfig;
+import com.github.nikipo.ussoi.databinding.ActivityMainBinding;
+import com.github.nikipo.ussoi.databinding.RowActionBinding;
+import com.github.nikipo.ussoi.logging.AppLog;
+import com.github.nikipo.ussoi.network.ServerAddress;
+import com.github.nikipo.ussoi.network.VersionChecker;
+import com.github.nikipo.ussoi.service.SessionStatus;
+import com.github.nikipo.ussoi.service.UssoiService;
+import com.github.nikipo.ussoi.storage.Settings;
+import com.github.nikipo.ussoi.storage.StorageFolder;
+import com.github.nikipo.ussoi.system.Permissions;
+import com.github.nikipo.ussoi.tunnel.TunnelConfig;
+import com.google.android.material.color.MaterialColors;
+import com.google.android.material.snackbar.Snackbar;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
 
-public class MainActivity extends AppCompatActivity {
+import ussoi.v1.TunnelState;
 
-    private static final String TAG = "MainActivity";
-    private ServiceController serviceController;
-    private StorageController storageController;
-    private UsbDeviceMonitor usbDeviceMonitor;
-    private BluetoothController bluetoothController;
-    private UsbDriverController usbDriverController;
-    private PowerController powerController;
-    private SaveInputFields saveInputFields;
-    private Logging logging;
-    private SharedPreferences pref;
-    public static TextureView textureView;
-    // UI Components
-    private TextView usbInfoText, versionTextField;
-    private EditText urlIp, roomId, roomPwd,deviceName;
-    private Button serviceButton;
-    private MaterialButton radioUsb, radioBt;
-    private MaterialButtonToggleGroup connectionToggleGroup;
+/** The only screen: settings, what is missing, and start and stop. */
+public final class MainActivity extends AppCompatActivity {
 
-    // State
-    private ActivityResultLauncher<String[]> permissionLauncher;
-    private boolean keepScreenOn = false;
-    private MaterialButton btnKeepScreenOn;
+    private static final String START_AFTER_PERMISSIONS = "startAfterPermissions";
 
-    private boolean initFlag = true;
+    private ActivityMainBinding view;
+    private Settings settings;
+    private StorageFolder folder;
+    private boolean running;
+    private boolean startAfterPermissions;
+
+    private final ActivityResultLauncher<String[]> permissions = registerForActivityResult(
+            new ActivityResultContracts.RequestMultiplePermissions(), this::onPermissionsAnswered);
+    private final ActivityResultLauncher<Uri> folderPicker = registerForActivityResult(
+            new ActivityResultContracts.OpenDocumentTree(), this::onFolderPicked);
 
     @Override
-    protected void onCreate(@Nullable Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    protected void onCreate(@Nullable Bundle state) {
+        super.onCreate(state);
         EdgeToEdge.enable(this);
-        setContentView(R.layout.activity_main);
+        view = ActivityMainBinding.inflate(getLayoutInflater());
+        setContentView(view.getRoot());
+        keepClearOfSystemBars();
+        settings = Settings.get(this);
+        folder = new StorageFolder(this, settings);
+        startAfterPermissions = state != null && state.getBoolean(START_AFTER_PERMISSIONS);
 
-        logging = Logging.getInstance(this);
-        saveInputFields = SaveInputFields.getInstance(this);
-        pref = saveInputFields.get_shared_pref();
-
-
-        powerController = new PowerController(this);
-
-        // ActivityResultLauncher lets user pick directory
-        ActivityResultLauncher<Intent> pickLogFolderLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-            if (result.getResultCode() != RESULT_OK || result.getData() == null) {
-                Toast.makeText(this, "Storage folder is required for logging!", Toast.LENGTH_LONG).show();
-                return;
-            }
-            ;
-
-            Uri treeUri = result.getData().getData();
-            if (treeUri == null) return;
-
-            storageController.onFolderPicked(treeUri);
-
-            if (!powerController.isIgnoringBatteryOptimizations()) {
-                showBatteryOptimizationNote();
-            }
+        bind(view.server, settings.server(), settings::setServer);
+        bind(view.room, settings.room(), settings::setRoom);
+        bind(view.password, settings.password(), settings::setPassword);
+        bind(view.phoneName, settings.phoneName(), settings::setPhoneName);
+        view.addUsb.setOnClickListener(v -> new UsbTunnelDialog().show(getSupportFragmentManager(), UsbTunnelDialog.TAG));
+        view.addBluetooth.setOnClickListener(v -> addBluetooth());
+        view.startStop.setOnClickListener(v -> onStartStop());
+        view.keepScreenOn.setChecked(settings.keepScreenOn());
+        view.keepScreenOn.setOnCheckedChangeListener((button, on) -> {
+            settings.setKeepScreenOn(on);
+            applyKeepScreenOn(on);
         });
+        applyKeepScreenOn(settings.keepScreenOn());
+        view.version.setText(getString(R.string.version, BuildConfig.VERSION_NAME));
 
-        // Storage Folder Permission Check ,Dialog for folder selection
-        storageController = new StorageController(this, saveInputFields, pickLogFolderLauncher);
-
-         logging.log( TAG + ": "   + "Main Activity Created");
-
-        initUi();
-        // Create Permission Launcher
-        setupPermissionLauncher();
-        // launch  Dialog for permission
-        String[] permissions = PermissionControl.required(this);
-        for (String p : permissions) {
-            logging.log(TAG + "Permissions :" + p);
-        }
-        permissionLauncher.launch(permissions);
-
-        // usb event
-        usbDriverController = new UsbDriverController(this);
-        usbDeviceMonitor = new UsbDeviceMonitor(this,usbDriverController,new UsbDeviceMonitor.Listener() {
-            @Override
-            public void onDeviceConnected(UsbDevice device) {
-                runOnUiThread(() -> usbInfoText.setText(buildDeviceInfo(device)));
-            }
-            @Override
-            public void onDeviceDisconnected() {
-                runOnUiThread(() -> usbInfoText.setText("No USB device connected"));
-            }
-        });
-        usbDeviceMonitor.init();
-
-        // bt controller
-        bluetoothController = new BluetoothController(this, permissionLauncher);
-
-        // foreground service
-        serviceController = new ServiceController(this);
-
-        // update check
-        VersionChecker.check(USSOI_version, text -> runOnUiThread(() -> versionTextField.setText(text)));
-
+        SessionStatus.current().observe(this, this::showStatus);
+        VersionChecker.check(BuildConfig.VERSION_NAME, newer -> runOnUiThread(() ->
+                view.version.setText(getString(R.string.version_update, BuildConfig.VERSION_NAME, newer))));
     }
 
-    @OptIn(markerClass = UnstableApi.class)
     @Override
     protected void onResume() {
         super.onResume();
-        StorageController.InitState state = storageController.init();
-
-        switch (state) {
-
-            case OK:
-                break;
-
-            case NEED_FOLDER:
-            case PERMISSION_REVOKED:
-                storageController.requestFolder();
-                break;
-
-            case ERROR:
-                Toast.makeText(this, "Storage error", Toast.LENGTH_LONG).show();
-                finishAffinity();
-                break;
-        }
+        showNeeds();
+        // Only a visible app may add the camera, microphone and location to a running service.
+        if (running) UssoiService.refresh(this);
     }
 
     @Override
-    protected void onStop() {
-        super.onStop();
-        usbDeviceMonitor.release();
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean(START_AFTER_PERMISSIONS, startAfterPermissions);
     }
 
-    private void initUi() {
-        setViews();
-        setupListeners();
-        restoreUiState();
+    private void showStatus(SessionStatus status) {
+        running = status.isRunning();
+        view.state.setText(StateText.of(status.state));
+        view.state.setTextColor(MaterialColors.getColor(view.state, colorOf(status)));
+        view.problem.setText(status.problem);
+        view.problem.setVisibility(status.problem.isEmpty() ? View.GONE : View.VISIBLE);
+        view.startStop.setText(running ? R.string.stop : R.string.start);
+        view.startStop.setEnabled(status.state != State.STOPPING);
+        view.lockedHint.setVisibility(running ? View.VISIBLE : View.GONE);
+        for (View field : Arrays.asList(view.server, view.room, view.password, view.phoneName, view.addUsb,
+                view.addBluetooth)) {
+            field.setEnabled(!running);
+        }
+        showTunnels();
     }
 
-    private void setViews() {
-        usbInfoText = findViewById(R.id.usbInfoText);
-        deviceName = findViewById(R.id.deviceName);
-        urlIp = findViewById(R.id.url_ip);
-        roomId = findViewById(R.id.roomId);
-        roomPwd = findViewById(R.id.roomPwd);
-        serviceButton = findViewById(R.id.serviceButton);
-        radioUsb = findViewById(R.id.btnUsb);
-        radioBt = findViewById(R.id.btnBt);
-        connectionToggleGroup = findViewById(R.id.connectionToggle);
-        btnKeepScreenOn = findViewById(R.id.btnKeepScreenOn);
-        versionTextField = findViewById(R.id.versionText);
-        textureView = findViewById(R.id.dummy_camera_preview);
+    private static int colorOf(SessionStatus status) {
+        if (status.state == State.ONLINE) return androidx.appcompat.R.attr.colorPrimary;
+        if (!status.problem.isEmpty()) return androidx.appcompat.R.attr.colorError;
+        return com.google.android.material.R.attr.colorOnSurface;
     }
 
-    public static TextureView getTextureView(){
-        return textureView;
+    void showTunnels() {
+        List<TunnelConfig> tunnels = settings.tunnels();
+        view.tunnels.removeAllViews();
+        view.noTunnels.setVisibility(tunnels.isEmpty() ? View.VISIBLE : View.GONE);
+        for (TunnelConfig tunnel : tunnels) {
+            String detail = tunnel.kind == TunnelState.Kind.KIND_USB
+                    ? getString(R.string.usb_detail, tunnel.id, tunnel.baudRate)
+                    : getString(R.string.bluetooth_detail, tunnel.address);
+            RowActionBinding row = RowActionBinding.inflate(getLayoutInflater(), view.tunnels, true);
+            row.title.setText(tunnel.name);
+            row.detail.setText(detail);
+            row.action.setText(R.string.remove);
+            row.action.setEnabled(!running);
+            row.action.setOnClickListener(v -> remove(tunnel.id));
+        }
     }
 
-    @OptIn(markerClass = UnstableApi.class)
-    private void setupListeners() {
-        // Toggle Group Logic
-        connectionToggleGroup.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
-
-            if (checkedId == R.id.btnUsb) {
-                radioUsb.setTextColor(isChecked ? Color.WHITE : Color.parseColor("#1A1C1E"));
-            }
-
-            if (checkedId == R.id.btnBt) {
-                radioBt.setTextColor(isChecked ? Color.WHITE : Color.parseColor("#1A1C1E"));
-            }
-        });
-
-        // Service Start/Stop Button
-        serviceButton.setOnClickListener(v -> handleServiceToggle());
-
-        btnKeepScreenOn.setOnClickListener(v -> {
-            keepScreenOn = !keepScreenOn;
-            if (keepScreenOn) {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                btnKeepScreenOn.setText(R.string.screen_always_on);
-                btnKeepScreenOn.setTextColor(Color.WHITE);
-                btnKeepScreenOn.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#a182bf")));
-            } else {
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                btnKeepScreenOn.setText(R.string.timeout_removed);
-                btnKeepScreenOn.setTextColor(Color.BLACK);
-                btnKeepScreenOn.setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(this, android.R.color.white)));
-            }
-        });
+    private void remove(String tunnelId) {
+        List<TunnelConfig> kept = new ArrayList<>();
+        for (TunnelConfig tunnel : settings.tunnels()) if (!tunnel.id.equals(tunnelId)) kept.add(tunnel);
+        settings.setTunnels(kept);
+        showTunnels();
     }
 
-    private void restoreUiState() {
-        urlIp.setText(pref.getString(KEY_url, ""));
-        deviceName.setText(pref.getString(KEY_device_name,"Lelouch"));
-        boolean btSelected = pref.getBoolean(KEY_BT_SWITCH, false);
-        boolean usbSelected = pref.getBoolean(KEY_USB_Switch, false);
-
-        if (btSelected) connectionToggleGroup.check(R.id.btnBt);
-        else if (usbSelected) connectionToggleGroup.check(R.id.btnUsb);
-
-        roomId.setText(PasswordMask);
-        roomPwd.setText(PasswordMask);
+    private void addBluetooth() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && !Permissions.has(this, Manifest.permission.BLUETOOTH_CONNECT)) {
+            permissions.launch(new String[]{Manifest.permission.BLUETOOTH_CONNECT});
+            return;
+        }
+        new BluetoothTunnelDialog().show(getSupportFragmentManager(), BluetoothTunnelDialog.TAG);
     }
 
-    @OptIn(markerClass = UnstableApi.class)
-    private void handleServiceToggle() {
-        if (serviceController.isRunning()) {
-            serviceController.stop(serviceButton);
+    /** Lists everything that is missing, with what it is for and a button to fix it. */
+    private void showNeeds() {
+        view.needs.removeAllViews();
+        if (!folder.isUsable()) {
+            addNeed(R.string.need_folder, R.string.need_folder_why, R.string.choose, () -> folderPicker.launch(null));
+        }
+        for (Permissions.Need need : Permissions.missing(this)) {
+            addNeed(need.title, need.reason, R.string.allow, () -> permissions.launch(need.names));
+        }
+        PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+        if (!power.isIgnoringBatteryOptimizations(getPackageName())) {
+            addNeed(R.string.need_battery, R.string.need_battery_why, R.string.allow, this::askForBackgroundUse);
+        }
+        view.needsCard.setVisibility(view.needs.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+    }
+
+    private void addNeed(int title, int reason, int action, Runnable fix) {
+        RowActionBinding row = RowActionBinding.inflate(getLayoutInflater(), view.needs, true);
+        row.title.setText(title);
+        row.detail.setText(reason);
+        row.action.setText(action);
+        row.action.setOnClickListener(v -> fix.run());
+    }
+
+    // A drone link has to survive a dark screen for a whole flight, which is what this setting is for.
+    @SuppressLint("BatteryLife")
+    private void askForBackgroundUse() {
+        startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri()));
+    }
+
+    private void onStartStop() {
+        if (running) {
+            UssoiService.stop(this);
+            return;
+        }
+        String problem = SessionConfig.problem(settings);
+        if (problem != null) {
+            Snackbar.make(view.getRoot(), problem, Snackbar.LENGTH_LONG).setAnchorView(view.startStop).show();
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (Permissions.Need need : Permissions.missing(this)) names.addAll(Arrays.asList(need.names));
+        if (names.isEmpty()) {
+            UssoiService.start(this);
         } else {
-            // Save inputs before starting
-            String url = normaliseUrl(urlIp.getText().toString().trim());
-            pref.edit().putString(KEY_url, url).putString(KEY_device_name,deviceName.getText().toString().trim()).putBoolean(KEY_BT_SWITCH, radioBt.isChecked()).putBoolean(KEY_USB_Switch, radioUsb.isChecked()).apply();
+            startAfterPermissions = true;
+            permissions.launch(names.toArray(new String[0]));
+        }
+    }
 
-            // Handle Password Update securely
-            String currentId = roomId.getText().toString().trim();
-            String currentPwd = roomPwd.getText().toString().trim();
-            // Only save if user actually typed something new (not dots)
-            if (!MASK.equals(currentId) && !MASK.equals(currentPwd)) {
-                saveInputFields.saveCredentials(currentId, currentPwd);
-                Log.d(TAG, "Credentials updated");
-            }
-            // Mask fields again
-            roomId.setText(MASK);
-            roomPwd.setText(MASK);
-
-            // Branch based on connection type
-            if (radioBt.isChecked()) {
-                bluetoothController.selectDevicesAndStart(() -> serviceController.start(serviceButton));
-
-            } else if (radioUsb.isChecked()) {
-                usbDriverController.selectAndStart(() -> serviceController.start(serviceButton));
-            } else {
-                serviceController.start(serviceButton);
+    private void onPermissionsAnswered(Map<String, Boolean> answers) {
+        showNeeds();
+        if (startAfterPermissions) {
+            // What was refused only disables its own feature, and the list on screen says so.
+            startAfterPermissions = false;
+            UssoiService.start(this);
+            return;
+        }
+        for (Map.Entry<String, Boolean> answer : answers.entrySet()) {
+            if (!answer.getValue() && !shouldShowRequestPermissionRationale(answer.getKey())) {
+                Snackbar.make(view.getRoot(), R.string.permission_in_settings, Snackbar.LENGTH_LONG)
+                        .setAnchorView(view.startStop)
+                        .setAction(R.string.open_settings, v -> startActivity(new Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri())))
+                        .show();
+                return;
             }
         }
-
-
     }
-    private void updateServiceButtonState(boolean isRunning) {
-        serviceButton.setText(isRunning ? "Stop Service" : "Start Service");
+
+    private void onFolderPicked(@Nullable Uri tree) {
+        if (tree == null) return;
+        folder.choose(tree);
+        AppLog.onFolderChanged();
+        showNeeds();
     }
-    // bulk permission request handler
-    private void setupPermissionLauncher() {
-        permissionLauncher = registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), permissions -> {
-            boolean allGranted = true;
-            for (Boolean isGranted : permissions.values()) {
-                if (!isGranted) allGranted = false;
+
+    private Uri packageUri() {
+        return Uri.parse("package:" + getPackageName());
+    }
+
+    private void applyKeepScreenOn(boolean on) {
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void explainAddress(String typed) {
+        ServerAddress address = ServerAddress.parse(typed);
+        view.serverLayout.setError(address != null && !address.isEncrypted()
+                ? getString(R.string.not_encrypted) : null);
+        view.serverLayout.setHelperText(address == null
+                ? getString(R.string.server_help) : getString(R.string.server_target, address.toString()));
+    }
+
+    private void bind(EditText field, String value, Consumer<String> save) {
+        field.addTextChangedListener(new TextWatcher() {
+            private String saved = value;
+
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
             }
-            if (allGranted) {
-                Log.d(TAG, "All permissions granted.");
-                 logging.log( TAG + ": "   + "All permissions granted");
-            } else {
-                 logging.log( TAG + ": "   + "All Were not permissions granted");
-                Toast.makeText(this, "Permissions required for operation", Toast.LENGTH_LONG).show();
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable text) {
+                String now = text.toString();
+                if (field == view.server) explainAddress(now);
+                if (now.equals(saved)) return;
+                saved = now;
+                save.accept(now);
             }
         });
+        field.setText(value);
     }
 
-    private void showBatteryOptimizationNote() {
-        new AlertDialog.Builder(this).setTitle("Allow Background Activity").setMessage("To work reliably in the background, the app needs to be excluded from battery optimizations.\n\n" + "Without this, streaming and logging may stop.").setCancelable(false).setPositiveButton("Allow", (d, w) -> powerController.requestIgnoreBatteryOptimization()).setNegativeButton("Cancel", (d, w) -> {
-            d.dismiss();
-        }).show();
-    }
-
-    private String buildDeviceInfo(UsbDevice device) {
-        android.hardware.usb.UsbManager mgr = (android.hardware.usb.UsbManager) getSystemService(USB_SERVICE);
-
-        String m = " ", p = " ", s = " ";
-        if (mgr != null && mgr.hasPermission(device)) {
-            s = device.getSerialNumber();
-            m = device.getManufacturerName();
-            p = device.getProductName();
-        }
-
-        return "Path: " + device.getDeviceName() + "\n" +
-                "VID : " + Integer.toHexString(device.getVendorId()) +
-                " PID : " + Integer.toHexString(device.getProductId()) + "\n" +
-                "USB: C/S/P = " + device.getDeviceClass() + "/" +
-                device.getDeviceSubclass() + "/" + device.getDeviceProtocol() + "\n" +
-                "Mfg: " + m + "\n" +
-                "Prod: " + p + "\n" +
-                "SN: " + s;
+    private void keepClearOfSystemBars() {
+        ViewCompat.setOnApplyWindowInsetsListener(view.getRoot(), (root, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            root.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
     }
 }
-

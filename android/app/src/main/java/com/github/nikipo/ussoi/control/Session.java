@@ -1,0 +1,370 @@
+package com.github.nikipo.ussoi.control;
+
+import android.content.Context;
+
+import com.github.nikipo.ussoi.BuildConfig;
+import com.github.nikipo.ussoi.logging.AppLog;
+import com.github.nikipo.ussoi.media.DefaultMediaController;
+import com.github.nikipo.ussoi.media.MediaController;
+import com.github.nikipo.ussoi.network.NetworkWatcher;
+import com.github.nikipo.ussoi.network.ServerSocket;
+import com.github.nikipo.ussoi.storage.Settings;
+import com.github.nikipo.ussoi.storage.StorageFolder;
+import com.github.nikipo.ussoi.system.DeviceDetails;
+import com.github.nikipo.ussoi.system.TelemetryReader;
+import com.github.nikipo.ussoi.tunnel.TunnelManager;
+
+import com.google.protobuf.InvalidProtocolBufferException;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.OkHttpClient;
+import okio.ByteString;
+import ussoi.v1.DeviceEvent;
+import ussoi.v1.DeviceHello;
+import ussoi.v1.DeviceState;
+import ussoi.v1.Envelope;
+import ussoi.v1.RecordingState;
+import ussoi.v1.Response;
+import ussoi.v1.Signal;
+import ussoi.v1.StreamState;
+
+/**
+ * Everything that lives between one start and one stop of the service. All fields belong to the control thread;
+ * only {@link #start}, {@link #stop}, {@link #permissionsChanged} and {@link #warn} may be called from elsewhere.
+ */
+public final class Session {
+
+    public interface Listener {
+        /** Called on the control thread. After STOPPED there are no more calls. */
+        void onState(ConnectionFsm.State state, String reason);
+    }
+
+    private static final long TELEMETRY_MS = 2_000;
+    private static final long RELEASE_LIMIT_MS = 8_000;
+    private static final int KEPT_EVENTS = 20;
+
+    private final Context context;
+    private final SessionConfig config;
+    private final Listener listener;
+    private final ControlThread control = new ControlThread();
+    private final ExecutorService slowReads = Executors.newSingleThreadExecutor(r -> new Thread(r, "device-info"));
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .pingInterval(10, TimeUnit.SECONDS)
+            .build();
+    private final ConnectionFsm fsm;
+    private final LoginClient login;
+    private final MediaController media;
+    private final TunnelManager tunnels;
+    private final TelemetryReader telemetry;
+    private final NetworkWatcher network;
+    private final RequestRouter router;
+    private final Deque<DeviceEvent> unsentEvents = new ArrayDeque<>();
+    private final KeptSignals keptSignals = new KeptSignals();
+
+    private DeviceState state = DeviceState.newBuilder()
+            .setStream(StreamState.newBuilder().setPhase(StreamState.Phase.PHASE_OFF))
+            .setRecording(RecordingState.newBuilder().setPhase(RecordingState.Phase.PHASE_OFF))
+            .build();
+    private ServerSocket socket;
+    private Scheduler.Task retryTimer;
+    private Scheduler.Task telemetryTimer;
+    private boolean mediaReleased;
+    private boolean tunnelsReleased;
+
+    /** @param reopenTunnels open the tunnels that were open when Android ended the last process */
+    public Session(Context context, SessionConfig config, Settings settings, boolean reopenTunnels, Listener listener) {
+        this.context = context.getApplicationContext();
+        this.config = config;
+        this.listener = listener;
+        fsm = new ConnectionFsm(new Effects(), new Backoff(1_000, 30_000, Math::random));
+        login = new LoginClient(client, config);
+        media = createMedia(settings);
+        telemetry = new TelemetryReader(this.context, control.looper());
+        network = new NetworkWatcher(this.context, () -> control.post(this::onNetworkChanged));
+        tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,
+                new TunnelManager.Listener() {
+                    @Override
+                    public void onTunnelsChanged() {
+                        updateState(state.toBuilder().clearTunnels().addAllTunnels(tunnels.states()).build());
+                    }
+
+                    @Override
+                    public void onEvent(DeviceEvent event) {
+                        report(event);
+                    }
+                });
+        state = state.toBuilder().addAllTunnels(tunnels.states()).build();
+        router = new RequestRouter(media, tunnels, reply -> slowReads.execute(() -> {
+            Response info = DeviceDetails.info(this.context);
+            control.post(() -> reply.accept(info));
+        }), this::send);
+        if (reopenTunnels) control.post(tunnels::reopen);
+    }
+
+    public void start() {
+        control.post(() -> {
+            network.start();
+            telemetry.start();
+            fsm.start();
+        });
+    }
+
+    public void stop() {
+        control.post(fsm::stop);
+    }
+
+    /** A permission was granted while running. */
+    public void permissionsChanged() {
+        control.post(telemetry::start);
+    }
+
+    /** Tells the operator about a problem of the service itself. */
+    public void warn(String message) {
+        control.post(() -> report(DeviceEvent.newBuilder()
+                .setAtMs(System.currentTimeMillis())
+                .setLevel(DeviceEvent.Level.LEVEL_WARN)
+                .setComponent("service")
+                .setMessage(message)
+                .build()));
+    }
+
+    private void onNetworkChanged() {
+        fsm.networkChanged();
+        tunnels.networkChanged();
+    }
+
+    private MediaController createMedia(Settings settings) {
+        return new DefaultMediaController(context, control.looper(), new StorageFolder(context, settings)::videos,
+                new MediaController.Listener() {
+                    @Override
+                    public void onStreamState(StreamState stream) {
+                        if (stream.getPhase() != StreamState.Phase.PHASE_WAITING_PEER
+                                && stream.getPhase() != StreamState.Phase.PHASE_LIVE) keptSignals.clear();
+                        updateState(state.toBuilder().setStream(stream).build());
+                    }
+
+                    @Override
+                    public void onRecordingState(RecordingState recording) {
+                        updateState(state.toBuilder().setRecording(recording).build());
+                    }
+
+                    @Override
+                    public void onSignal(String peerId, Signal signal) {
+                        Envelope.Builder envelope = Envelope.newBuilder().setPeerId(peerId).setSignal(signal);
+                        boolean online = fsm.state() == ConnectionFsm.State.ONLINE;
+                        keptSignals.add(envelope, online);
+                        if (online) send(envelope);
+                    }
+
+                    @Override
+                    public void onEvent(DeviceEvent event) {
+                        report(event);
+                    }
+                });
+    }
+
+    private void onEnvelope(int generation, ByteString bytes) {
+        if (fsm.state() != ConnectionFsm.State.ONLINE || !fsm.isCurrent(generation)) return;
+        Envelope envelope;
+        try {
+            envelope = Envelope.parseFrom(bytes.toByteArray());
+        } catch (InvalidProtocolBufferException e) {
+            AppLog.w("session", "Unreadable message of " + bytes.size() + " bytes dropped");
+            return;
+        }
+        switch (envelope.getBodyCase()) {
+            case SERVER_HELLO:
+                fsm.greeted(generation, envelope.getProtocolVersion());
+                if (fsm.state() == ConnectionFsm.State.ONLINE) {
+                    media.setIceServers(envelope.getServerHello().getIceServersList());
+                }
+                break;
+            case REQUEST:
+                router.handle(envelope);
+                break;
+            case SIGNAL:
+                media.onSignal(envelope.getPeerId(), envelope.getSignal());
+                break;
+            case PEER_GONE:
+                media.onPeerGone(envelope.getPeerId());
+                break;
+            default:
+                AppLog.w("session", "Unexpected message " + envelope.getBodyCase() + " dropped");
+        }
+    }
+
+    private void greetServer() {
+        send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder()
+                .setAppVersion(BuildConfig.VERSION_NAME)
+                .setIdentity(DeviceDetails.identity(context))
+                .addAllCameras(media.cameras())));
+        send(Envelope.newBuilder().setDeviceState(state));
+        keptSignals.takeForNewConnection().forEach(this::send);
+        while (!unsentEvents.isEmpty()) send(Envelope.newBuilder().setDeviceEvent(unsentEvents.poll()));
+        sendTelemetry();
+        tunnels.serverReachable();
+    }
+
+    private void sendTelemetry() {
+        send(Envelope.newBuilder().setTelemetry(telemetry.read()));
+        telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
+    }
+
+    private void updateState(DeviceState next) {
+        if (next.equals(state)) return;
+        state = next;
+        if (fsm.state() == ConnectionFsm.State.ONLINE) send(Envelope.newBuilder().setDeviceState(state));
+        else if (fsm.state() == ConnectionFsm.State.REJECTED) stopUnlessRecording();
+    }
+
+    /** The server refused this phone for good. Only a running recording is worth staying for. */
+    private void onRejected() {
+        if (stopUnlessRecording()) return;
+        tunnels.shutdown(() -> { });
+        // Nobody can control the stream any more, as if its owner had left.
+        media.onPeerGone(state.getStream().getOwnerPeerId());
+    }
+
+    private boolean stopUnlessRecording() {
+        switch (state.getRecording().getPhase()) {
+            case PHASE_STARTING:
+            case PHASE_ON:
+            case PHASE_STOPPING:
+                return false;
+            default:
+                fsm.stop();
+                return true;
+        }
+    }
+
+    private void report(DeviceEvent event) {
+        String text = event.getComponent() + ": " + event.getMessage();
+        if (event.getLevel() == DeviceEvent.Level.LEVEL_INFO) AppLog.i("event", event.getRequestId(), text);
+        else AppLog.w("event", event.getRequestId(), text);
+        if (fsm.state() == ConnectionFsm.State.ONLINE) {
+            send(Envelope.newBuilder().setDeviceEvent(event));
+        } else {
+            if (unsentEvents.size() == KEPT_EVENTS) unsentEvents.poll();
+            unsentEvents.add(event);
+        }
+    }
+
+    private void send(Envelope.Builder envelope) {
+        byte[] bytes = envelope.setProtocolVersion(Protocol.VERSION).build().toByteArray();
+        if (socket == null || !socket.send(ByteString.of(bytes))) {
+            AppLog.w("session", envelope.getRequestId(), envelope.getBodyCase() + " not sent: no connection");
+        }
+    }
+
+    private void releaseAll() {
+        network.stop();
+        telemetry.stop();
+        Scheduler.Task limit = control.after(RELEASE_LIMIT_MS, () -> {
+            AppLog.w("session", "Release took too long: media=" + mediaReleased + " tunnels=" + tunnelsReleased);
+            finish();
+        });
+        tunnels.shutdown(() -> {
+            tunnelsReleased = true;
+            finishIfReleased(limit);
+        });
+        media.shutdown(() -> {
+            mediaReleased = true;
+            finishIfReleased(limit);
+        });
+    }
+
+    private void finishIfReleased(Scheduler.Task limit) {
+        if (!mediaReleased || !tunnelsReleased) return;
+        limit.cancel();
+        finish();
+    }
+
+    private void finish() {
+        if (fsm.state() != ConnectionFsm.State.STOPPING) return;
+        slowReads.shutdownNow();
+        client.dispatcher().cancelAll();
+        client.dispatcher().executorService().shutdown();
+        client.connectionPool().evictAll();
+        control.quit();
+        fsm.released();
+    }
+
+    private final class Effects implements ConnectionFsm.Effects {
+
+        @Override
+        public void login(int generation) {
+            login.login(new LoginClient.Listener() {
+                @Override
+                public void onToken(String token) {
+                    control.post(() -> fsm.loginSucceeded(generation, token));
+                }
+
+                @Override
+                public void onRefused(String reason) {
+                    control.post(() -> fsm.loginRefused(generation, reason));
+                }
+
+                @Override
+                public void onFailed(String reason) {
+                    control.post(() -> fsm.loginFailed(generation, reason));
+                }
+            });
+        }
+
+        @Override
+        public void openSocket(int generation, String token) {
+            socket = new ServerSocket(client, config.server.control(), token, new ServerSocket.Listener() {
+                @Override
+                public void onOpen() {
+                    control.post(() -> fsm.socketOpened(generation));
+                }
+
+                @Override
+                public void onMessage(ByteString bytes) {
+                    control.post(() -> onEnvelope(generation, bytes));
+                }
+
+                @Override
+                public void onEnd(int code, String reason) {
+                    control.post(() -> fsm.socketEnded(generation, code, reason));
+                }
+            });
+        }
+
+        @Override
+        public void dropConnection() {
+            login.cancel();
+            if (telemetryTimer != null) telemetryTimer.cancel();
+            if (socket != null) socket.close();
+            socket = null;
+        }
+
+        @Override
+        public void startRetryTimer(int generation, long delayMs) {
+            retryTimer = control.after(delayMs, () -> fsm.retryTimerFired(generation));
+        }
+
+        @Override
+        public void cancelRetryTimer() {
+            if (retryTimer != null) retryTimer.cancel();
+        }
+
+        @Override
+        public void release() {
+            releaseAll();
+        }
+
+        @Override
+        public void onState(ConnectionFsm.State next, String reason) {
+            if (next == ConnectionFsm.State.ONLINE) greetServer();
+            listener.onState(next, reason);
+            if (next == ConnectionFsm.State.REJECTED) onRejected();
+        }
+    }
+}
