@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api.js'
 import { ago } from '../core/format.js'
 import { useApi, useUser } from '../hooks.js'
+import ApiForm from '../ui/ApiForm.jsx'
 import { Button, ErrorText, Field, State, TopBar } from '../ui/ui.jsx'
 import ui from '../ui/ui.module.css'
 import css from './HomePage.module.css'
@@ -92,19 +93,8 @@ function Room({ room, mayEdit, onChange }) {
 }
 
 function AddRoom({ onAdded, onClose }) {
-  const [error, setError] = useState(null)
-  const add = async (event) => {
-    event.preventDefault()
-    try {
-      await api('/api/user/rooms/add', Object.fromEntries(new FormData(event.target)))
-      await onAdded()
-      onClose()
-    } catch (failure) {
-      setError(failure.message)
-    }
-  }
   return (
-    <form className={ui.form} onSubmit={add} autoComplete="off" aria-label="Add room">
+    <ApiForm label="Add room" path="/api/user/rooms/add" onDone={onAdded} onClose={onClose}>
       <Field label="Name">
         <input name="roomName" required autoFocus />
       </Field>
@@ -114,15 +104,6 @@ function AddRoom({ onAdded, onClose }) {
       <Field label="Room password, entered on the phone">
         <input name="password" type="password" autoComplete="new-password" required />
       </Field>
-      <ErrorText>{error}</ErrorText>
-      <div className={ui.actions}>
-        <Button type="submit" kind="primary">
-          Add room
-        </Button>
-        <Button kind="plain" onClick={onClose}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </ApiForm>
   )
 }

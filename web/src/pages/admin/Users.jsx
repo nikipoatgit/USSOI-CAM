@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { api } from '../../api.js'
 import { useApi, useUser } from '../../hooks.js'
+import ApiForm from '../../ui/ApiForm.jsx'
 import { Button, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 
@@ -48,11 +48,11 @@ export default function Users() {
               )}
             </div>
             {open === user.userId && (
-              <UserForm label="Set password" path="/api/admin/users/password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
+              <ApiForm label="Set password" path="/api/admin/users/password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
                 <Field label={`New password for ${user.userId}`}>
                   <input name="password" type="password" autoComplete="new-password" required autoFocus />
                 </Field>
-              </UserForm>
+              </ApiForm>
             )}
           </li>
         ))}
@@ -63,7 +63,7 @@ export default function Users() {
         </div>
       )}
       {open === 'add' && (
-        <UserForm label="Add user" path="/api/admin/users/add" onDone={reload} onClose={close}>
+        <ApiForm label="Add user" path="/api/admin/users/add" onDone={reload} onClose={close}>
           <Field label="Name">
             <input name="name" required autoFocus />
           </Field>
@@ -80,37 +80,8 @@ export default function Users() {
               <option value="admin">Admin: everything</option>
             </select>
           </Field>
-        </UserForm>
+        </ApiForm>
       )}
     </>
-  )
-}
-
-/** Sends its fields together with `fixed`, and closes when that worked. */
-function UserForm({ label, path, fixed, onDone, onClose, children }) {
-  const [error, setError] = useState(null)
-  const submit = async (event) => {
-    event.preventDefault()
-    try {
-      await api(path, { ...fixed, ...Object.fromEntries(new FormData(event.target)) })
-      await onDone()
-      onClose()
-    } catch (failure) {
-      setError(failure.message)
-    }
-  }
-  return (
-    <form className={ui.form} onSubmit={submit} autoComplete="off" aria-label={label}>
-      {children}
-      <ErrorText>{error}</ErrorText>
-      <div className={ui.actions}>
-        <Button type="submit" kind="primary">
-          {label}
-        </Button>
-        <Button kind="plain" onClick={onClose}>
-          Cancel
-        </Button>
-      </div>
-    </form>
   )
 }
