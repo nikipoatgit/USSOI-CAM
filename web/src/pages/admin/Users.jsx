@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useApi, useUser } from '../../hooks.js'
+import { useApi, useRemove, useUser } from '../../hooks.js'
 import ApiForm from '../../ui/ApiForm.jsx'
 import { Button, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
@@ -9,20 +9,9 @@ const ROLES = { viewer: 'Viewer', operator: 'Operator', admin: 'Admin' }
 export default function Users() {
   const me = useUser().user
   const { data: users, error, reload } = useApi('/api/admin/users')
-  const [removeError, setRemoveError] = useState(null)
+  const { remove, removeError } = useRemove('/api/admin/users/remove', reload)
   const [open, setOpen] = useState(null) // the one open form: 'add', or the user whose password changes
   const close = () => setOpen(null)
-
-  const remove = async (userId) => {
-    if (!window.confirm(`Remove user "${userId}"?`)) return
-    try {
-      await api('/api/admin/users/remove', { userId })
-      setRemoveError(null)
-      await reload()
-    } catch (failure) {
-      setRemoveError(failure.message)
-    }
-  }
 
   return (
     <>
@@ -42,7 +31,11 @@ export default function Users() {
                 Password
               </Button>
               {user.userId !== me.userId && (
-                <Button kind="plain" aria-label={`Remove ${user.userId}`} onClick={() => remove(user.userId)}>
+                <Button
+                  kind="plain"
+                  aria-label={`Remove ${user.userId}`}
+                  onClick={() => remove(`Remove user "${user.userId}"?`, { userId: user.userId })}
+                >
                   Remove
                 </Button>
               )}

@@ -15,6 +15,9 @@ export const Session = Object.freeze({
   FAILED: 'FAILED',
 })
 
+/** Whether this browser has no stream of its own in this state. */
+export const isIdle = (state) => state === Session.IDLE || state === Session.FAILED
+
 const TRANSITIONS = {
   IDLE: { START: Session.REQUESTING },
   REQUESTING: { ACCEPTED: Session.NEGOTIATING, FAIL: Session.FAILED, STOP: Session.STOPPING },

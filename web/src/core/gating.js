@@ -5,9 +5,10 @@ import {
   StreamState_Phase as Phase,
 } from '../gen/ussoi/v1/ussoi_pb.js'
 import { Link } from './ControlClient.js'
-import { Session } from './StreamSession.js'
+import { Session, isIdle } from './StreamSession.js'
 
 const STREAM_ACTIVE = [Phase.STARTING, Phase.WAITING_PEER, Phase.LIVE, Phase.STOPPING]
+const RECORDING_ACTIVE = [RecPhase.STARTING, RecPhase.ON, RecPhase.STOPPING]
 
 /**
  * Why each control is unavailable, as text for the operator, or null when it can be used.
@@ -15,17 +16,19 @@ const STREAM_ACTIVE = [Phase.STARTING, Phase.WAITING_PEER, Phase.LIVE, Phase.STO
  */
 export function controlReasons({ link, online, role, peerId, state, session }) {
   const viewer = role === Role.VIEWER
+  const notConnected = link !== Link.READY && 'Not connected to the ground station.'
+  const offline = !online && 'The phone is offline.'
   const general =
-    (link !== Link.READY && 'Not connected to the ground station.') ||
+    notConnected ||
     (role !== Role.OPERATOR && role !== Role.ADMIN && 'Viewers can see the data but not the video or the controls.') ||
-    (!online && 'The phone is offline.') ||
+    offline ||
     null
 
   const stream = state?.stream
   const phase = stream?.phase ?? Phase.OFF
   const active = STREAM_ACTIVE.includes(phase)
   const foreign = active && stream.ownerPeerId !== '' && stream.ownerPeerId !== peerId
-  const idle = session === Session.IDLE || session === Session.FAILED
+  const idle = isIdle(session)
 
   const startStream =
     general ||
@@ -41,11 +44,12 @@ export function controlReasons({ link, online, role, peerId, state, session }) {
   const webrtcChange = liveChange || (stream.mode !== StreamMode.WEBRTC && 'Only in WebRTC mode.') || null
 
   const recPhase = state?.recording?.phase ?? RecPhase.OFF
-  const recActive = [RecPhase.STARTING, RecPhase.ON, RecPhase.STOPPING].includes(recPhase)
+  const recActive = RECORDING_ACTIVE.includes(recPhase)
   const recBusy = (recPhase === RecPhase.STARTING || recPhase === RecPhase.STOPPING) && 'The recording is changing.'
 
   return {
     general,
+    unreachable: notConnected || offline || null,
     viewer,
     startStream,
     takeOver: general || (role !== Role.ADMIN && 'Only an admin can take over.') || (!idle && 'Your own stream is active.') || (!foreign && 'Nobody else is streaming.') || null,
@@ -56,6 +60,7 @@ export function controlReasons({ link, online, role, peerId, state, session }) {
     updateWebrtc: webrtcChange,
     // The phone opens one camera, for the stream and the recording together.
     changeCamera: (!idle && webrtcChange) || (recActive && 'The recording is using this camera.') || null,
+    recording: recActive,
     startRecording: general || recBusy || (recPhase === RecPhase.ON && 'Already recording.') || null,
     stopRecording: general || recBusy || (recPhase !== RecPhase.ON && 'Not recording.') || null,
     foreign,

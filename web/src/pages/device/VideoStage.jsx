@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { StreamMode, StreamState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { megabits } from '../../core/format.js'
-import { Session } from '../../core/StreamSession.js'
+import { Session, isIdle } from '../../core/StreamSession.js'
 import { Button, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './VideoStage.module.css'
@@ -19,7 +19,7 @@ const toggleFullScreen = () => (document.fullscreenElement ? document.exitFullsc
 export default function VideoStage({ view, reasons, choices, stats, muted }) {
   const { session, online } = view
   const stream = view.state?.stream
-  const idle = session.state === Session.IDLE || session.state === Session.FAILED
+  const idle = isIdle(session.state)
 
   let error = session.state === Session.FAILED ? session.error?.message : null
   if (session.state === Session.IDLE && stream?.phase === Phase.FAILED) error = stream.error?.message
@@ -30,8 +30,7 @@ export default function VideoStage({ view, reasons, choices, stats, muted }) {
     if (stream?.paused) message = 'Paused'
     else if (stats?.waiting) message = 'Waiting for a complete picture…'
   }
-
-  if (error?.includes(message)) message = null
+  if (message && error?.includes(message)) message = null
 
   return (
     <section className={css.stage} aria-label="Video">

@@ -35,6 +35,22 @@ export function useApi(path, { body, everyMs = 0 } = {}) {
   return { ...result, reload }
 }
 
+/** Asks the operator, then removes something through an API path and calls `onDone`. */
+export function useRemove(path, onDone) {
+  const [removeError, setRemoveError] = useState(null)
+  const remove = async (question, body) => {
+    if (!window.confirm(question)) return
+    try {
+      await api(path, body)
+      setRemoveError(null)
+      await onDone()
+    } catch (failure) {
+      setRemoveError(failure.message)
+    }
+  }
+  return { remove, removeError }
+}
+
 export function useNow(everyMs = 1000) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {

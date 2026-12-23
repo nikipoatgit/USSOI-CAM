@@ -1,18 +1,17 @@
-import { RecordingState_Phase as RecPhase, StreamMode } from '../../gen/ussoi/v1/ussoi_pb.js'
+import { StreamMode } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { h264Unavailable } from '../../core/errors.js'
-import { allowsHighSpeed, fitVideo, sizeKey, sizesOf } from '../../core/videoSettings.js'
+import { allowsHighSpeed, cameraName, fitVideo, sizeKey, sizesOf } from '../../core/videoSettings.js'
 import { Check, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
 
 const BITRATES = [0.5, 1, 2, 3, 4, 6, 8, 12, 20, 30, 50, 100].map((mbps) => mbps * 1e6)
 
-export default function Settings({ view, reasons, choices }) {
+export default function Settings({ reasons, choices }) {
   const { cameras, mine, mode, stream, record, set, setStream } = choices
   if (reasons.viewer) return <p className={ui.muted}>{reasons.general}</p>
   if (!stream) return <p className={ui.muted}>{choices.missing}</p>
   const h264Problem = h264Unavailable()
-  const recording = [RecPhase.STARTING, RecPhase.ON, RecPhase.STOPPING].includes(view.state?.recording?.phase)
   const setRecord = (changes) => set({ record: fitVideo(cameras, { ...record, ...changes }, true) })
 
   return (
@@ -33,7 +32,7 @@ export default function Settings({ view, reasons, choices }) {
           <select value={stream.cameraId} disabled={Boolean(reasons.changeCamera)} onChange={(e) => setStream({ cameraId: e.target.value })}>
             {cameras.map((camera) => (
               <option key={camera.cameraId} value={camera.cameraId}>
-                {camera.label || `Camera ${camera.cameraId}`}
+                {cameraName(camera)}
               </option>
             ))}
           </select>
@@ -47,16 +46,16 @@ export default function Settings({ view, reasons, choices }) {
         <Check
           label="Same size and bitrate as the video"
           checked={!choices.recordOwn}
-          disabled={recording}
+          disabled={reasons.recording}
           onChange={(same) => set({ recordOwn: !same, record })}
         />
         {choices.recordOwn && (
           <>
-            <SizeFields cameras={cameras} video={record} highSpeed disabled={recording} onChange={setRecord} />
-            <BitrateField value={record.bitrateBps} disabled={recording} onChange={setRecord} />
+            <SizeFields cameras={cameras} video={record} highSpeed disabled={reasons.recording} onChange={setRecord} />
+            <BitrateField value={record.bitrateBps} disabled={reasons.recording} onChange={setRecord} />
           </>
         )}
-        <Check label="Record sound" checked={choices.recordAudio} disabled={recording} onChange={(recordAudio) => set({ recordAudio })} />
+        <Check label="Record sound" checked={choices.recordAudio} disabled={reasons.recording} onChange={(recordAudio) => set({ recordAudio })} />
       </section>
     </>
   )
