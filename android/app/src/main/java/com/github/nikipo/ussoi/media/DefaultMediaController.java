@@ -110,6 +110,10 @@ public final class DefaultMediaController implements MediaController {
     @Override
     public void shutdown(Runnable done) {
         boolean accepted = media.post(() -> {
+            if (released) {
+                control.post(done);
+                return;
+            }
             shutdownCallbacks.add(done);
             stream.shutdown();
             recording.shutdown();
