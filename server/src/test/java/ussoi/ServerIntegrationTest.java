@@ -69,6 +69,7 @@ class ServerIntegrationTest {
         Properties p = new Properties();
         p.setProperty("http.port", "0");
         p.setProperty("http.bind", "127.0.0.1");
+        p.setProperty("lan.announce", "false");
         p.setProperty("data.dir", dir.resolve("data").toString());
         p.setProperty("web.root", dir.resolve("web").toString());
         PrintStream console = System.out;

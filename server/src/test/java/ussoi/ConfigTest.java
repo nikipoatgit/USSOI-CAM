@@ -18,6 +18,8 @@ class ConfigTest {
         assertEquals(8080, c.httpPort());
         assertEquals(2, c.stunUrls().size());
         assertFalse(c.tlsEnabled());
+        assertTrue(c.lanAnnounce());
+        assertFalse(c.lanName().isBlank());
     }
 
     @Test
@@ -40,10 +42,11 @@ class ConfigTest {
         p.setProperty("ice.turn.urls", "http://x");
         p.setProperty("trustProxy", "true");
         p.setProperty("web.root", "");
+        p.setProperty("lan.name", "\u00e9".repeat(28));
         String message = assertThrows(Config.InvalidConfig.class, () -> Config.parse(p, Map.of())).getMessage();
         for (String part : new String[]{"http.port must be", "Unknown key http.prot", "tls.cert is required",
                 "must start with turn:", "must be set together",
-                "trustProxy must be", "web.root must not be empty"}) {
+                "trustProxy must be", "lan.name is too long", "web.root must not be empty"}) {
             assertTrue(message.contains(part), part);
         }
     }

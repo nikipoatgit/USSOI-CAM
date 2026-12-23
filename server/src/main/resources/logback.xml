@@ -5,6 +5,8 @@
         </encoder>
     </appender>
     <logger name="ussoi" level="${ussoi.log.level:-INFO}"/>
+    <!-- LanAnnouncer reports what matters, in plain words and once. -->
+    <logger name="javax.jmdns" level="ERROR"/>
     <root level="WARN">
         <appender-ref ref="STDOUT"/>
     </root>

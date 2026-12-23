@@ -7,6 +7,9 @@ http.port=8080
 # Everything in web.root can be downloaded without a login.
 #web.root=../web/dist
 #data.dir=data
+# Phones on the same network show this server by itself, under this name. The default is the computer's name.
+#lan.announce=true
+#lan.name=Ground station
 # TRACE, DEBUG, INFO, WARN or ERROR
 #log.level=INFO
 
