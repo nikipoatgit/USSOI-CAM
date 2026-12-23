@@ -22,7 +22,7 @@ import ussoi.v1.StartRecording;
 import ussoi.v1.VideoConfig;
 
 /** Carries out recording requests: the state machine decides, this class drives recorder and camera. */
-public final class RecordingService implements RecordingFsm.Actions, Recorder.Listener {
+public final class RecordingService {
 
     public interface Listener {
         void onRecordingState(RecordingState state);
@@ -39,7 +39,7 @@ public final class RecordingService implements RecordingFsm.Actions, Recorder.Li
     private final Supplier<DocumentFile> folder;
     private final Supplier<VideoConfig> streamVideo;
     private final Listener listener;
-    private final RecordingFsm fsm = new RecordingFsm(this);
+    private final RecordingFsm fsm = new RecordingFsm(new Lifecycle());
 
     private Recorder recorder;
     private VideoConfig video = VideoConfig.getDefaultInstance();
@@ -69,10 +69,15 @@ public final class RecordingService implements RecordingFsm.Actions, Recorder.Li
 
     public void start(String requestId, StartRecording command, Completion reply) {
         Error refusal = fsm.refusal();
-        VideoConfig resolved = Bitrates.withRecordingDefault(command.getVideo());
-        if (refusal == null) refusal = invalid(command, resolved);
         if (refusal != null) {
             reply.done(refusal);
+            return;
+        }
+        VideoConfig resolved = Bitrates.withRecordingDefault(command.getVideo());
+        try {
+            validate(command, resolved);
+        } catch (MediaException e) {
+            reply.done(e.toProto());
             return;
         }
         video = resolved;
@@ -91,16 +96,6 @@ public final class RecordingService implements RecordingFsm.Actions, Recorder.Li
 
     public void onCameraFault(Error error) {
         fsm.fail(error);
-    }
-
-    @Override
-    public void open() {
-        Recorder mine = new Recorder(context, folder, video, audio, media, this);
-        recorder = mine;
-        mine.prepare((surface, error) -> {
-            if (error != null) fsm.fail(error);
-            else if (fsm.state() == RecordingFsm.State.STARTING) attachCamera(mine, surface);
-        });
     }
 
     private void attachCamera(Recorder mine, Surface surface) {
@@ -125,38 +120,10 @@ public final class RecordingService implements RecordingFsm.Actions, Recorder.Li
         fsm.opened();
     }
 
-    @Override
-    public void close() {
-        Recorder closing = recorder;
-        recorder = null;
-        camera.detach(CameraEngine.Role.RECORDING, fsm.requestId(), () -> closing.finish(fsm::closed));
-    }
-
-    @Override
-    public void onStateChanged() {
-        listener.onRecordingState(snapshot());
-        if (fsm.state() == RecordingFsm.State.FAILED) listener.onRecordingFailed(fsm.error(), fsm.requestId());
-    }
-
-    @Override
-    public void onRecorderFault(Error error) {
-        fsm.fail(error);
-    }
-
-    @Override
-    public void onFileSaved(String name) {
-        listener.onRecordingSaved(name, fsm.requestId());
-    }
-
-    private Error invalid(StartRecording command, VideoConfig resolved) {
-        try {
-            Bitrates.requireValid(resolved.getBitrateBps());
-            Permissions.require(context, command.getAudio());
-            CameraPlan.resolve(streamVideo.get(), resolved, catalog);
-            return null;
-        } catch (MediaException e) {
-            return e.toProto();
-        }
+    private void validate(StartRecording command, VideoConfig resolved) throws MediaException {
+        Bitrates.requireValid(resolved.getBitrateBps());
+        Permissions.require(context, command.getAudio());
+        CameraPlan.resolve(streamVideo.get(), resolved, catalog);
     }
 
     private RecordingState snapshot() {
@@ -179,6 +146,44 @@ public final class RecordingService implements RecordingFsm.Actions, Recorder.Li
                 return RecordingState.Phase.PHASE_FAILED;
             default:
                 return RecordingState.Phase.PHASE_OFF;
+        }
+    }
+
+    /** Opens and closes recorder and camera when the state machine says so. */
+    private final class Lifecycle implements RecordingFsm.Actions {
+        @Override
+        public void open() {
+            Recorder mine = new Recorder(context, folder, video, audio, media, new RecorderEvents());
+            recorder = mine;
+            mine.prepare((surface, error) -> {
+                if (error != null) fsm.fail(error);
+                else if (fsm.state() == RecordingFsm.State.STARTING) attachCamera(mine, surface);
+            });
+        }
+
+        @Override
+        public void close() {
+            Recorder closing = recorder;
+            recorder = null;
+            camera.detach(CameraEngine.Role.RECORDING, fsm.requestId(), () -> closing.finish(fsm::closed));
+        }
+
+        @Override
+        public void onStateChanged() {
+            listener.onRecordingState(snapshot());
+            if (fsm.state() == RecordingFsm.State.FAILED) listener.onRecordingFailed(fsm.error(), fsm.requestId());
+        }
+    }
+
+    private final class RecorderEvents implements Recorder.Listener {
+        @Override
+        public void onRecorderFault(Error error) {
+            fsm.fail(error);
+        }
+
+        @Override
+        public void onFileSaved(String name) {
+            listener.onRecordingSaved(name, fsm.requestId());
         }
     }
 }

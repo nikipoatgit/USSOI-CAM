@@ -14,7 +14,7 @@ import ussoi.v1.ErrorCode;
  * What the recording is doing. It knows nothing about the stream. Every end passes through STOPPING,
  * where the file is finalised. Not thread-safe: one thread calls it.
  */
-public final class RecordingFsm {
+final class RecordingFsm {
     public enum State {OFF, STARTING, ON, STOPPING, FAILED}
 
     public interface Actions {

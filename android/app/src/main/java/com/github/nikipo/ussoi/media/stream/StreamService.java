@@ -30,7 +30,7 @@ import ussoi.v1.UpdateStream;
 import ussoi.v1.VideoConfig;
 
 /** Carries out stream requests: the state machine decides, this class builds and drives the parts. */
-public final class StreamService implements StreamFsm.Actions, PeerSession.Listener {
+public final class StreamService {
 
     public interface Listener {
         void onStreamState(StreamState state);
@@ -40,6 +40,7 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
         void onStreamFailed(Error error, String requestId);
     }
 
+    private static final String COMPONENT = "stream";
     /** libwebrtc encodes tracks at no more than this. */
     private static final int WEBRTC_MAX_FPS = 60;
 
@@ -75,22 +76,7 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
         this.rtc = rtc;
         this.recordingVideo = recordingVideo;
         this.listener = listener;
-        fsm = new StreamFsm(this, new StreamFsm.Timer() {
-            private Runnable pending;
-
-            @Override
-            public void start(long delayMs, Runnable task) {
-                cancel();
-                pending = task;
-                media.postDelayed(task, delayMs);
-            }
-
-            @Override
-            public void cancel() {
-                if (pending != null) media.removeCallbacks(pending);
-                pending = null;
-            }
-        });
+        fsm = new StreamFsm(new Lifecycle(), new MediaTimer());
     }
 
     /** What the camera delivers for the stream, or null when there is none. */
@@ -123,12 +109,14 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
 
     public void update(String peerId, String requestId, UpdateStream update, Completion reply) {
         Error refusal = fsm.refusal(peerId);
-        if (refusal == null && switchingCamera) {
-            refusal = MediaException.error(ErrorCode.ERROR_CODE_BUSY, "The camera is being changed. Try again in a moment.");
-        }
-        if (refusal == null) refusal = invalid(update);
         if (refusal != null) {
             reply.done(refusal);
+            return;
+        }
+        try {
+            validate(update);
+        } catch (MediaException e) {
+            reply.done(e.toProto());
             return;
         }
         if (!update.hasCameraId() || update.getCameraId().equals(video.getCameraId())) {
@@ -136,10 +124,13 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
             reply.done(null);
             return;
         }
-        VideoConfig wanted = video.toBuilder().setCameraId(update.getCameraId()).build();
-        VideoPath target = path;
+        switchCamera(requestId, update, reply);
+    }
+
+    private void switchCamera(String requestId, UpdateStream update, Completion reply) {
+        VideoConfig wanted = withCamera(update.getCameraId());
         switchingCamera = true;
-        camera.attach(CameraEngine.Role.STREAM, target.cameraOutput(wanted), requestId, error -> {
+        camera.attach(CameraEngine.Role.STREAM, path.cameraOutput(wanted), requestId, error -> {
             switchingCamera = false;
             if (error == null && !fsm.isRunning()) {
                 error = MediaException.error(ErrorCode.ERROR_CODE_INVALID_STATE, "The stream was stopped.");
@@ -154,7 +145,7 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
 
     public void onSignal(String peerId, Signal signal) {
         if (!fsm.isRunning() || !fsm.current().peerId.equals(peerId)) {
-            MediaLog.w("stream", "", "ignored " + signal.getKindCase() + " that is not from the stream's owner", null);
+            MediaLog.w(COMPONENT, "", "ignored " + signal.getKindCase() + " that is not from the stream's owner", null);
             return;
         }
         peer.onSignal(signal);
@@ -171,102 +162,6 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
     public void shutdown() {
         fsm.shutdown();
     }
-
-    // ---- StreamFsm.Actions ----
-
-    @Override
-    public void open(StreamFsm.Start start) {
-        try {
-            path = mode == StreamMode.STREAM_MODE_WEBRTC
-                    ? new WebRtcPath(rtc, catalog, video, audio)
-                    : new H264UdpPath(rtc, catalog, media, video, fsm::fail);
-            peer = new PeerSession(media, rtc, iceServers, start.requestId, this);
-        } catch (MediaException e) {
-            MediaLog.e("stream", start.requestId, "Cannot start the stream", e);
-            fsm.fail(e.toProto());
-            return;
-        } catch (RuntimeException e) {
-            MediaLog.e("stream", start.requestId, "Cannot start the stream", e);
-            fsm.fail(MediaException.error(ErrorCode.ERROR_CODE_INTERNAL, "The phone could not set up the stream."));
-            return;
-        }
-        camera.attach(CameraEngine.Role.STREAM, path.cameraOutput(video), start.requestId, error -> {
-            if (error == null) fsm.opened();
-            else fsm.fail(error);
-        });
-    }
-
-    @Override
-    public void close() {
-        if (path != null) path.disconnect();
-        if (peer != null) peer.close();
-        peer = null;
-        camera.detach(CameraEngine.Role.STREAM, fsm.current().requestId, () -> {
-            if (path != null) path.release();
-            path = null;
-            fsm.closed();
-        });
-    }
-
-    @Override
-    public void onStateChanged() {
-        if (fsm.state() == StreamFsm.State.STARTING) {
-            StartStream command = fsm.current().command;
-            requestId = fsm.current().requestId;
-            mode = command.getMode();
-            video = command.getVideo();
-            audio = command.getAudio();
-            audioMuted = false;
-            paused = false;
-            rotation = 0;
-        }
-        publish();
-        if (fsm.state() == StreamFsm.State.FAILED) listener.onStreamFailed(fsm.error(), requestId);
-    }
-
-    // ---- PeerSession.Listener ----
-
-    @Override
-    public void onOfferApplied(PeerConnection connection) {
-        path.onOfferApplied(connection);
-    }
-
-    @Override
-    public void onAnswerApplied() {
-        path.onAnswerApplied();
-    }
-
-    @Override
-    public void onDataChannel(DataChannel channel) {
-        path.onDataChannel(channel);
-    }
-
-    @Override
-    public void onLocalSignal(Signal signal) {
-        listener.onLocalSignal(fsm.current().peerId, signal);
-    }
-
-    @Override
-    public void onConnected() {
-        fsm.connected();
-    }
-
-    @Override
-    public void onDisconnected() {
-        fsm.disconnected();
-    }
-
-    @Override
-    public void onFailed() {
-        fsm.connectionFailed();
-    }
-
-    @Override
-    public void onNegotiationError(Error error) {
-        fsm.fail(error);
-    }
-
-    // ---- Requests ----
 
     private void validate(StartStream command, VideoConfig resolved) throws MediaException {
         boolean webRtc = command.getMode() == StreamMode.STREAM_MODE_WEBRTC;
@@ -285,29 +180,29 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
         CameraPlan.resolve(resolved, recordingVideo.get(), catalog);
     }
 
-    private Error invalid(UpdateStream update) {
-        boolean webRtc = mode == StreamMode.STREAM_MODE_WEBRTC;
-        try {
-            if (update.hasBitrateBps()) Bitrates.requireValid(update.getBitrateBps());
-            if (update.hasAudioMuted() && !audio) {
-                throw new MediaException(ErrorCode.ERROR_CODE_INVALID_STATE, "This stream has no sound.");
-            }
-            if (!webRtc && (update.hasCameraId() || update.hasRotationDegrees())) {
-                throw new MediaException(ErrorCode.ERROR_CODE_UNSUPPORTED,
-                        "In H.264 mode, stop the stream to change the camera. Rotation is not available.");
-            }
-            int degrees = update.getRotationDegrees();
-            if (degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) {
-                throw new MediaException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "Rotation must be 0, 90, 180 or 270.");
-            }
-            if (update.hasCameraId()) {
-                VideoConfig wanted = video.toBuilder().setCameraId(update.getCameraId()).build();
-                CameraPlan.resolve(wanted, recordingVideo.get(), catalog);
-            }
-            return null;
-        } catch (MediaException e) {
-            return e.toProto();
+    private void validate(UpdateStream update) throws MediaException {
+        if (switchingCamera) {
+            throw new MediaException(ErrorCode.ERROR_CODE_BUSY, "The camera is being changed. Try again in a moment.");
         }
+        if (update.hasBitrateBps()) Bitrates.requireValid(update.getBitrateBps());
+        if (update.hasAudioMuted() && !audio) {
+            throw new MediaException(ErrorCode.ERROR_CODE_INVALID_STATE, "This stream has no sound.");
+        }
+        if (mode != StreamMode.STREAM_MODE_WEBRTC && (update.hasCameraId() || update.hasRotationDegrees())) {
+            throw new MediaException(ErrorCode.ERROR_CODE_UNSUPPORTED,
+                    "In H.264 mode, stop the stream to change the camera. Rotation is not available.");
+        }
+        int degrees = update.getRotationDegrees();
+        if (degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) {
+            throw new MediaException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "Rotation must be 0, 90, 180 or 270.");
+        }
+        if (update.hasCameraId()) {
+            CameraPlan.resolve(withCamera(update.getCameraId()), recordingVideo.get(), catalog);
+        }
+    }
+
+    private VideoConfig withCamera(String cameraId) {
+        return video.toBuilder().setCameraId(cameraId).build();
     }
 
     private void applyLive(UpdateStream update) {
@@ -357,6 +252,118 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
                 return StreamState.Phase.PHASE_FAILED;
             default:
                 return StreamState.Phase.PHASE_OFF;
+        }
+    }
+
+    /** Builds and releases the parts of one stream when the state machine says so. */
+    private final class Lifecycle implements StreamFsm.Actions {
+        @Override
+        public void open(StreamFsm.Start start) {
+            try {
+                path = mode == StreamMode.STREAM_MODE_WEBRTC
+                        ? new WebRtcPath(rtc, catalog, video, audio)
+                        : new H264UdpPath(rtc, catalog, media, video, fsm::fail);
+                peer = new PeerSession(media, rtc, iceServers, start.requestId, new PeerEvents());
+            } catch (MediaException e) {
+                MediaLog.e(COMPONENT, start.requestId, "Cannot start the stream", e);
+                fsm.fail(e.toProto());
+                return;
+            } catch (RuntimeException e) {
+                MediaLog.e(COMPONENT, start.requestId, "Cannot start the stream", e);
+                fsm.fail(MediaException.error(ErrorCode.ERROR_CODE_INTERNAL, "The phone could not set up the stream."));
+                return;
+            }
+            camera.attach(CameraEngine.Role.STREAM, path.cameraOutput(video), start.requestId, error -> {
+                if (error == null) fsm.opened();
+                else fsm.fail(error);
+            });
+        }
+
+        @Override
+        public void close() {
+            if (path != null) path.disconnect();
+            if (peer != null) peer.close();
+            peer = null;
+            camera.detach(CameraEngine.Role.STREAM, fsm.current().requestId, () -> {
+                if (path != null) path.release();
+                path = null;
+                fsm.closed();
+            });
+        }
+
+        @Override
+        public void onStateChanged() {
+            if (fsm.state() == StreamFsm.State.STARTING) {
+                StartStream command = fsm.current().command;
+                requestId = fsm.current().requestId;
+                mode = command.getMode();
+                video = command.getVideo();
+                audio = command.getAudio();
+                audioMuted = false;
+                paused = false;
+                rotation = 0;
+            }
+            publish();
+            if (fsm.state() == StreamFsm.State.FAILED) listener.onStreamFailed(fsm.error(), requestId);
+        }
+    }
+
+    private final class PeerEvents implements PeerSession.Listener {
+        @Override
+        public void onOfferApplied(PeerConnection connection) {
+            path.onOfferApplied(connection);
+        }
+
+        @Override
+        public void onAnswerApplied() {
+            path.onAnswerApplied();
+        }
+
+        @Override
+        public void onDataChannel(DataChannel channel) {
+            path.onDataChannel(channel);
+        }
+
+        @Override
+        public void onLocalSignal(Signal signal) {
+            listener.onLocalSignal(fsm.current().peerId, signal);
+        }
+
+        @Override
+        public void onConnected() {
+            fsm.connected();
+        }
+
+        @Override
+        public void onDisconnected() {
+            fsm.disconnected();
+        }
+
+        @Override
+        public void onFailed() {
+            fsm.connectionFailed();
+        }
+
+        @Override
+        public void onNegotiationError(Error error) {
+            fsm.fail(error);
+        }
+    }
+
+    private final class MediaTimer implements StreamFsm.Timer {
+        private Runnable pending;
+
+        @Override
+        public void start(long delayMs, Runnable task) {
+            cancel();
+            pending = task;
+            media.postDelayed(task, delayMs);
+        }
+
+        @Override
+        public void cancel() {
+            if (pending != null) media.removeCallbacks(pending);
+            pending = null;
         }
     }
 }
