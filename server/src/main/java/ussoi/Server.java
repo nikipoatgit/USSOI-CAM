@@ -55,6 +55,7 @@ import java.util.stream.Collectors;
 public final class Server implements AutoCloseable {
     private static final int MAX_HTTP_BODY = 64 * 1024;
     private static final int HTTP_IDLE_S = 60;
+    private static final int CLOSE_WAIT_S = 4;  // a little longer than SocketHandler waits for its peer
     private static final Logger log = LoggerFactory.getLogger(Server.class);
 
     private final Config config;
@@ -92,12 +93,7 @@ public final class Server implements AutoCloseable {
         new AdminApi(users, store, devices, tunnels, logins, passwords, events).register(routes);
         new DeviceLoginApi(store, passwords, events).register(routes);
 
-        loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.DAYS);
-        if (!config.turnUrls().isEmpty()) {
-            loops.scheduleWithFixedDelay(devices::renewIceServers, IceServers.RENEW_H, IceServers.RENEW_H, TimeUnit.HOURS);
-        }
-        loops.scheduleWithFixedDelay(logins::closeExpired, 1, 1, TimeUnit.MINUTES);
-
+        scheduleUpkeep(events, devices, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
             log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
         }
@@ -111,6 +107,14 @@ public final class Server implements AutoCloseable {
         httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, site,
                 config.proxy(), config.tlsRedirectHttp() ? tlsPort : 0));
         if (!config.tlsRedirectHttp()) openToLan();
+    }
+
+    private void scheduleUpkeep(EventLog events, Devices devices, OpenLogins logins) {
+        loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.DAYS);
+        if (!config.turnUrls().isEmpty()) {
+            loops.scheduleWithFixedDelay(devices::renewIceServers, IceServers.RENEW_H, IceServers.RENEW_H, TimeUnit.HOURS);
+        }
+        loops.scheduleWithFixedDelay(logins::closeExpired, 1, 1, TimeUnit.MINUTES);
     }
 
     /** Phones do not trust a self-signed certificate, so only plain HTTP is offered on the LAN. */
@@ -145,7 +149,7 @@ public final class Server implements AutoCloseable {
                 channel.close();
             }
         }
-        connections.newCloseFuture().awaitUninterruptibly(4, TimeUnit.SECONDS);
+        connections.newCloseFuture().awaitUninterruptibly(CLOSE_WAIT_S, TimeUnit.SECONDS);
         acceptor.shutdownGracefully(0, 2, TimeUnit.SECONDS).awaitUninterruptibly();
         loops.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
         fileReader.shutdown();
