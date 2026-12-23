@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../api.js'
-import { MAX_ADDRESSES, TRANSPORTS, addressesIn, describe, urlOf } from '../../core/turnAddress.js'
+import { namesFor, parseIceServers } from '../../core/iceJson.js'
+import { KINDS, MAX_ADDRESSES, describe, isStun, urlOf } from '../../core/turnAddress.js'
 import { useApi, useRemove } from '../../hooks.js'
 import ApiForm from '../../ui/ApiForm.jsx'
 import { Button, Check, ErrorText, Field } from '../../ui/ui.jsx'
@@ -56,25 +57,28 @@ function LogSettings({ settings: { logTelemetry, keepDays }, reload }) {
   )
 }
 
-const loginOf = ({ id, sharedSecret }) => {
+const loginOf = ({ id, urls, sharedSecret }) => {
   if (id === null) return 'From the config file'
+  if (urls.every(isStun)) return 'No login needed'
   return sharedSecret ? 'Shared secret' : 'User name and password'
 }
 
 function TurnServers({ servers, reload }) {
   const { remove, removeError } = useRemove('/api/admin/settings/turn/remove', reload)
-  const [adding, setAdding] = useState(false)
+  const [Adding, setAdding] = useState(null) // the open form
   return (
     <section className={ui.section}>
-      <h2>TURN servers</h2>
-      <p className={ui.muted}>They relay video when phone and browser cannot reach each other directly.</p>
+      <h2>STUN and TURN servers</h2>
+      <p className={ui.muted}>STUN helps phone and browser to find a direct path. TURN relays the video when there is none.</p>
       <ErrorText>{removeError}</ErrorText>
       <ul className={ui.list}>
         {servers.map((server) => (
           <li key={server.id ?? 'config'} className={ui.row}>
             <span className={ui.rowMain}>
               <strong>{server.name}</strong>
-              <small>{server.urls.map(describe).join(', ')}</small>
+              {server.urls.map((url) => (
+                <small key={url}>{describe(url)}</small>
+              ))}
               <small>{loginOf(server)}</small>
             </span>
             {server.id !== null && (
@@ -85,48 +89,72 @@ function TurnServers({ servers, reload }) {
           </li>
         ))}
       </ul>
-      {adding ? (
-        <AddTurnServer onDone={reload} onClose={() => setAdding(false)} />
+      {Adding ? (
+        <Adding onDone={reload} onClose={() => setAdding(null)} />
       ) : (
-        <div>
-          <Button onClick={() => setAdding(true)}>Add TURN server</Button>
+        <div className={ui.actions}>
+          <Button onClick={() => setAdding(() => TypedServer)}>Add server</Button>
+          <Button onClick={() => setAdding(() => PastedServers)}>Paste JSON</Button>
         </div>
       )}
     </section>
   )
 }
 
-function AddTurnServer({ onDone, onClose }) {
-  const [addresses, setAddresses] = useState([{ host: '', transport: 'udp' }])
+const ADD = '/api/admin/settings/turn/add'
+
+function PastedServers(form) {
+  const toBody = ({ name, json }) => {
+    const servers = parseIceServers(json)
+    const names = namesFor(name.trim(), servers.length)
+    return { servers: servers.map((server, i) => ({ ...server, name: names[i] })) }
+  }
   return (
-    <ApiForm label="Add TURN server" path="/api/admin/settings/turn/add" fixed={{ urls: addresses.map(urlOf) }} onDone={onDone} onClose={onClose}>
-      <Field label="Name">
-        <input name="name" maxLength={32} required autoFocus />
-      </Field>
-      <Addresses addresses={addresses} onChange={setAddresses} />
-      <Field label="User name, empty for a shared secret">
-        <input name="username" autoCapitalize="none" spellCheck="false" />
-      </Field>
-      <Field label="Password or shared secret">
-        <input name="password" type="password" autoComplete="new-password" required />
+    <ApiForm label="Add server" path={ADD} toBody={toBody} {...form}>
+      <NameField />
+      <Field label="JSON from your provider, with the addresses and the login">
+        <textarea name="json" rows={8} autoCapitalize="none" autoComplete="off" spellCheck="false" required />
       </Field>
     </ApiForm>
   )
 }
 
-/** All with the same login. Pasting a text with several TURN addresses fills a row for each. */
+const NameField = () => (
+  <Field label="Name">
+    <input name="name" maxLength={32} required autoFocus />
+  </Field>
+)
+
+function TypedServer(form) {
+  const [addresses, setAddresses] = useState([NEW_ADDRESS])
+  const urls = addresses.map(urlOf)
+  return (
+    <ApiForm label="Add server" path={ADD} toBody={(fields) => ({ servers: [{ ...fields, urls }] })} {...form}>
+      <NameField />
+      <Addresses addresses={addresses} onChange={setAddresses} />
+      {!urls.every(isStun) && (
+        <>
+          <Field label="User name, empty for a shared secret">
+            <input name="username" autoCapitalize="none" spellCheck="false" />
+          </Field>
+          <Field label="Password or shared secret">
+            <input name="password" type="password" autoComplete="new-password" required />
+          </Field>
+        </>
+      )}
+    </ApiForm>
+  )
+}
+
+const NEW_ADDRESS = { host: '', kind: 'udp' }
+
+/** All with the same login. */
 function Addresses({ addresses, onChange }) {
   const change = (index, part) => onChange(addresses.map((address, i) => (i === index ? { ...address, ...part } : address)))
-  const paste = (index) => (event) => {
-    const found = addressesIn(event.clipboardData.getData('text'))
-    if (!found.length) return
-    event.preventDefault()
-    onChange(addresses.toSpliced(index, 1, ...found).slice(0, MAX_ADDRESSES))
-  }
   return (
     <div className={css.addresses} role="group" aria-label="Addresses">
       <span>Addresses, like turn.example.com:3478</span>
-      {addresses.map(({ host, transport }, i) => (
+      {addresses.map(({ host, kind }, i) => (
         <div key={i}>
           <input
             aria-label={`Address ${i + 1}`}
@@ -135,10 +163,9 @@ function Addresses({ addresses, onChange }) {
             spellCheck="false"
             required
             onChange={(event) => change(i, { host: event.target.value })}
-            onPaste={paste(i)}
           />
-          <select aria-label={`Transport ${i + 1}`} value={transport} onChange={(event) => change(i, { transport: event.target.value })}>
-            {Object.entries(TRANSPORTS).map(([value, name]) => (
+          <select aria-label={`Kind of address ${i + 1}`} value={kind} onChange={(event) => change(i, { kind: event.target.value })}>
+            {Object.entries(KINDS).map(([value, name]) => (
               <option key={value} value={value}>
                 {name}
               </option>
@@ -151,9 +178,7 @@ function Addresses({ addresses, onChange }) {
           )}
         </div>
       ))}
-      {addresses.length < MAX_ADDRESSES && (
-        <Button onClick={() => onChange([...addresses, { host: '', transport: 'udp' }])}>+ Add address</Button>
-      )}
+      {addresses.length < MAX_ADDRESSES && <Button onClick={() => onChange([...addresses, NEW_ADDRESS])}>+ Add address</Button>}
     </div>
   )
 }

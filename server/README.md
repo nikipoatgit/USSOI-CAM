@@ -153,9 +153,9 @@ cloudflared tunnel --url http://localhost:8080
 
 Phone and browser use the `https://` address that Cloudflare gives you. The tunnel carries no video. If one of the networks blocks direct UDP, which is common for mobile networks, there is no video, unless you add a TURN server that is reachable from the internet, under Admin, Settings.
 
-## TURN servers
+## STUN and TURN servers
 
-Admins add them under **Admin > Settings**, each with a name. Operators choose one by its name in the video settings of a phone, or leave it on Automatic. They never see addresses or passwords in the page, but the browser and the phone of a stream get what they need to use the server.
+Admins add them under **Admin > Settings**, each with a name. **Paste JSON** takes the whole answer of a provider at once, in the `iceServers` form of WebRTC or that of the TURN REST API. Many providers give out logins that expire; the server cannot renew those. STUN servers are always used, TURN servers can be chosen. Operators choose one by its name in the video settings of a phone, or leave it on Automatic. They never see addresses or passwords in the page, but the browser and the phone of a stream get what they need to use the server.
 
 - Prefer a shared secret to a user name with a fixed password, and make it long and random: `openssl rand -hex 32`. From a secret this server makes credentials that end after 12 hours. A fixed password stays valid for everyone who once got it.
 - TURN credentials are always sent encrypted. But on plain HTTP somebody who listens can copy a login cookie or the token of a phone, and with it ask for credentials too. Use HTTPS outside a network you trust.

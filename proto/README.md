@@ -99,14 +99,14 @@ The limits are those above. On plain HTTP somebody who copies the cookie or the 
 
 ### ICE servers
 
-Only admins add TURN servers, in the web UI or the config file. `ServerHello.turn_servers` gives operators and admins their ids and names, and the server repeats `ServerHello` to browsers when the list changes; that does not disturb a running stream. `start_stream` names the choice in `turn_server`:
+Only admins add STUN and TURN servers, in the web UI or the config file. `ServerHello.turn_servers` gives operators and admins their ids and names, and the server repeats `ServerHello` to browsers when the list changes; that does not disturb a running stream. `start_stream` names the choice in `turn_server`:
 
 | Value | ICE servers of this stream |
 |---|---|
-| `auto` | STUN and every TURN server |
+| `auto` | STUN and every TURN server. STUN here is that of the config file and of added servers without TURN |
 | `none` | STUN only, so the path is direct or there is none |
 | `config` | STUN and the TURN server of the config file |
-| a number | STUN and that added TURN server |
+| a number | STUN and that added server, which can have STUN addresses too |
 
 - TURN is a way out, not a detour: with every choice a direct path is used when there is one.
 - An empty value or a missing or unusable `ice_key` is an `INVALID_ARGUMENT`. An id that does not exist, or no longer, is a `NOT_FOUND`. The server never uses another choice instead. Ids are not used again.

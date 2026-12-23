@@ -1,23 +1,15 @@
-/** Addresses of a TURN server as { host, transport }, where host may have a port. */
+/** Addresses of a STUN or TURN server as { host, kind }, where host may have a port. */
 
-export const TRANSPORTS = { udp: 'UDP', tcp: 'TCP', tls: 'TLS' }
+export const KINDS = { udp: 'TURN UDP', tcp: 'TURN TCP', tls: 'TURN TLS', stun: 'STUN' }
 export const MAX_ADDRESSES = 10
 
-export function urlOf({ host, transport }) {
-  return transport === 'tls' ? `turns:${host.trim()}?transport=tcp` : `turn:${host.trim()}?transport=${transport}`
-}
+const URLS = { udp: (h) => `turn:${h}?transport=udp`, tcp: (h) => `turn:${h}?transport=tcp`, tls: (h) => `turns:${h}?transport=tcp`, stun: (h) => `stun:${h}` }
+export const urlOf = ({ host, kind }) => URLS[kind](host.trim())
 
-export function addressOf(url) {
-  const [, scheme, host, transport] = /^(turns?):([^?]*)(?:\?transport=(\w+))?$/i.exec(url)
-  return { host, transport: scheme.toLowerCase() === 'turns' ? 'tls' : transport === 'tcp' ? 'tcp' : 'udp' }
-}
+export const isStun = (url) => /^stuns?:/i.test(url)
 
-export const describe = (url) => {
-  const { host, transport } = addressOf(url)
-  return `${host} ${TRANSPORTS[transport]}`
-}
-
-/** All TURN addresses in a pasted text, for example the JSON that a provider gives out. */
-export function addressesIn(text) {
-  return (text.match(/\bturns?:[A-Za-z0-9.[\]:-]+(?:\?transport=\w+)?/gi) ?? []).map(addressOf)
+export function describe(url) {
+  const [, scheme, host, transport] = /^(\w+):([^?]*)(?:\?transport=(\w+))?$/.exec(url)
+  if (isStun(url)) return `${host} STUN`
+  return `${host} TURN ${scheme === 'turns' ? 'TLS' : (transport ?? 'udp').toUpperCase()}`
 }

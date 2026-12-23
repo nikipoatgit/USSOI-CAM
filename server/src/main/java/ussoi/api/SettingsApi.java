@@ -20,7 +20,10 @@ import ussoi.http.Reply;
 import ussoi.http.Routes;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -37,8 +40,8 @@ public final class SettingsApi {
     /** Other entries of the same menu. */
     private static final List<String> RESERVED_NAMES = List.of(IceServers.CONFIG_NAME, "Automatic", "None");
     /** One wrong address would make browsers and phones refuse every stream, so it is checked here. */
-    private static final Pattern TURN_URL = Pattern.compile(
-            "turns?:(?:\\[[0-9A-Fa-f:.]+]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\\d{1,5}))?(?:\\?transport=(?:udp|tcp))?");
+    private static final Pattern SERVER_URL = Pattern.compile(
+            "(?:stuns?|turns?):(?:\\[[0-9A-Fa-f:.]+]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\\d{1,5}))?(?:\\?transport=(?:udp|tcp))?");
 
     private final SettingsStore settings;
     private final IceServers ice;
@@ -97,21 +100,39 @@ public final class SettingsApi {
         });
     }
 
+    /** Several at once, because one answer of a provider can hold servers with different logins. */
     private CompletableFuture<Reply> addTurn(Call call) {
-        String name = call.text("name", MAX_TURN_NAME);
-        List<String> urls = turnUrls(call.body().path("urls"));
-        String username = call.body().path("username").asText("").strip();
-        if (!username.equals(Text.clean(username, 256))) throw new ApiException(400, "The user name is not valid.");
-        String password = call.raw("password", UserApi.MAX_PASSWORD);
-        if (RESERVED_NAMES.stream().anyMatch(name::equalsIgnoreCase)) throw nameTaken();
-        return settings.addTurnServer(name, urls, username, password, MAX_TURN_SERVERS).thenCompose(result -> switch (result) {
+        JsonNode given = call.body().path("servers");
+        if (!given.isArray() || given.isEmpty() || given.size() > MAX_TURN_SERVERS) throw tooMany();
+        List<Turn> servers = new ArrayList<>();
+        Set<String> names = new HashSet<>();
+        for (JsonNode node : given) {
+            Turn server = server(new Call(node, call.session(), call.client()));
+            if (RESERVED_NAMES.stream().anyMatch(server.name()::equalsIgnoreCase)
+                    || !names.add(server.name().toLowerCase(Locale.ROOT))) throw nameTaken();
+            servers.add(server);
+        }
+        return settings.addTurnServers(servers, MAX_TURN_SERVERS).thenCompose(result -> switch (result) {
             case NAME_TAKEN -> throw nameTaken();
-            case TOO_MANY -> throw new ApiException(409, "There can be at most " + MAX_TURN_SERVERS + " TURN servers.");
+            case TOO_MANY -> throw tooMany();
             case DONE -> {
-                record(call, "added TURN server " + name);
+                for (Turn server : servers) record(call, "added TURN server " + server.name());
                 yield apply();
             }
         });
+    }
+
+    private static Turn server(Call fields) {
+        String name = fields.text("name", MAX_TURN_NAME);
+        Turn stun = new Turn(0, name, urls(fields.body().path("urls")), "", "");
+        if (stun.stunOnly()) return stun;
+        String username = fields.body().path("username").asText("").strip();
+        if (!username.equals(Text.clean(username, 512))) throw new ApiException(400, "The user name is not valid.");
+        return new Turn(0, name, stun.urls(), username, fields.raw("password", 512));
+    }
+
+    private static ApiException tooMany() {
+        return new ApiException(409, "There can be at most " + MAX_TURN_SERVERS + " TURN servers.");
     }
 
     private static ApiException nameTaken() {
@@ -135,23 +156,23 @@ public final class SettingsApi {
         });
     }
 
-    private static List<String> turnUrls(JsonNode typed) {
+    private static List<String> urls(JsonNode typed) {
         if (!typed.isArray() || typed.isEmpty() || typed.size() > MAX_ADDRESSES) {
-            throw new ApiException(400, "A TURN server needs 1 to " + MAX_ADDRESSES + " addresses.");
+            throw new ApiException(400, "A server needs 1 to " + MAX_ADDRESSES + " addresses.");
         }
         List<String> urls = new ArrayList<>();
-        typed.forEach(url -> urls.add(turnUrl(url.asText().strip())));
+        typed.forEach(url -> urls.add(url(url.asText().strip())));
         return urls.stream().distinct().toList();
     }
 
     /** Also accepts an address without "turn:". */
-    static String turnUrl(String typed) {
+    static String url(String typed) {
         if (typed.length() > 255) throw new ApiException(400, "An address is too long.");
-        String url = typed.matches("(?i)turns?:.*") ? typed : "turn:" + typed;
-        url = url.replaceFirst("(?i)^(turns?):(//)?", "$1:");
-        url = url.substring(0, url.indexOf(':')).toLowerCase(java.util.Locale.ROOT) + url.substring(url.indexOf(':'));
-        Matcher match = TURN_URL.matcher(url);
-        if (!match.matches() || match.group(1) != null && (Integer.parseInt(match.group(1)) < 1 || Integer.parseInt(match.group(1)) > 65_535)) {
+        String url = typed.matches("(?i)(stun|turn)s?:.*") ? typed : "turn:" + typed;
+        url = url.replaceFirst("(?i)^((?:stun|turn)s?):(//)?", "$1:");
+        url = url.substring(0, url.indexOf(':')).toLowerCase(Locale.ROOT) + url.substring(url.indexOf(':'));
+        Matcher match = SERVER_URL.matcher(url);
+        if (!match.matches() || url.startsWith("stun") && url.contains("?") || match.group(1) != null && (Integer.parseInt(match.group(1)) < 1 || Integer.parseInt(match.group(1)) > 65_535)) {
             throw new ApiException(400, "The address must look like turn.example.com:3478.");
         }
         return url;

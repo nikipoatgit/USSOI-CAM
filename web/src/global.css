@@ -58,8 +58,19 @@ ul {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
+}
+
+textarea {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--control);
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--text-strong);
+  resize: vertical;
 }
 
 input:not([type='checkbox']),

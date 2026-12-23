@@ -67,7 +67,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/devices/remove` | admin | `deviceId` | `{ok}` |
 | `/api/admin/settings` | admin | | `{logTelemetry, keepDays, turnServers: [{id, name, urls, sharedSecret}]}`. Never a TURN user name or password. The server of the config file comes first, with `id` null |
 | `/api/admin/settings/logs` | admin | `logTelemetry, keepDays` | `{ok}`. 1 to 365 days; older logs are deleted at once |
-| `/api/admin/settings/turn/add` * | admin | `name, urls, username, password` | `{ok}`, at most 5, each with its own name and 1 to 10 addresses, which share the login and are kept in one column, one per line. With an empty `username`, `password` is a coturn shared secret |
+| `/api/admin/settings/turn/add` * | admin | `servers: [{name, urls, username, password}]` | `{ok}`, all or none; at most 5 in the end, each with its own name and 1 to 10 STUN or TURN addresses, which share the login and are kept in one column, one per line. With STUN addresses only there is no login. With an empty `username`, `password` is a coturn shared secret |
 | `/api/admin/settings/turn/remove` | admin | `id` | `{ok}`. A stream that uses it goes on, the next start is refused |
 | `/api/admin/logs/graph` | admin | `deviceId, from, to` | `[{at, batteryPercent, ...}]`, at most 300 readings spread over the time |
 | `/api/admin/logs/telemetry` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `at` + 1 |

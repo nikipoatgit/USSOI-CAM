@@ -571,7 +571,7 @@ class ServerIntegrationTest {
     }
 
     private Http addTurn(String cookie, String name, String url, String username, String password) throws Exception {
-        return postSealed("/api/admin/settings/turn/add", cookie, Map.of("name", name, "urls", List.of(url.split(" ")), "username", username, "password", password));
+        return postSealed("/api/admin/settings/turn/add", cookie, Map.of("servers", List.of(Map.of("name", name, "urls", List.of(url.split(" ")), "username", username, "password", password))));
     }
 
     @Test
@@ -589,7 +589,7 @@ class ServerIntegrationTest {
                 page.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersList());
         assertEquals(0, watcher.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersCount());
 
-        Map<String, Object> turn = Map.of("name", "Home", "urls", List.of("turn.example.com:3478"), "username", "joe", "password", "relay-password");
+        Map<String, Object> turn = Map.of("servers", List.of(Map.of("name", "Home", "urls", List.of("turn.example.com:3478"), "username", "joe", "password", "relay-password")));
         assertEquals(400, post("/api/admin/settings/turn/add", admin, turn).status, "only encrypted");
         for (String cookie : new String[]{operator, viewer}) {
             assertEquals(403, addTurn(cookie, "Mine", "turn:mine", "", "x").status);
@@ -598,6 +598,11 @@ class ServerIntegrationTest {
         }
         assertEquals(400, addTurn(admin, "A", "turn:a/b", "", "x").status, "not an address");
         assertEquals(400, addTurn(admin, "A", "turn:a turn:b/c", "", "x").status, "every address is checked");
+        assertEquals(400, addTurn(admin, "A", "stun:a?transport=udp", "", "x").status, "no such STUN address");
+        assertEquals(400, postSealed("/api/admin/settings/turn/add", admin, Map.of("servers", List.of(
+                Map.of("name", "Fine", "urls", List.of("stun:a")), Map.of("name", "No login", "urls", List.of("turn:a"))))).status, "all or none");
+        assertEquals(409, postSealed("/api/admin/settings/turn/add", admin, Map.of("servers", List.of(
+                Map.of("name", "Same", "urls", List.of("stun:a")), Map.of("name", "same", "urls", List.of("stun:b"))))).status);
         assertEquals(400, addTurn(admin, "A", "turn:host:99999", "", "x").status);
         assertEquals(400, addTurn(admin, " ", "turn:host", "", "x").status);
         assertEquals(400, addTurn(admin, "x".repeat(33), "turn:host", "", "x").status);

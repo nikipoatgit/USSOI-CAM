@@ -56,12 +56,12 @@ public final class IceServers {
         added = List.copyOf(servers);
     }
 
-    /** What an operator can choose from: ids and names only. */
+    /** What an operator can choose from: ids and names only. STUN is used always, so there is nothing to choose. */
     List<TurnServer> choices() {
         List<TurnServer> choices = new ArrayList<>();
         if (!turnUrls.isEmpty()) choices.add(TurnServer.newBuilder().setId(CONFIG).setName(CONFIG_NAME).build());
         for (Turn turn : added) {
-            choices.add(TurnServer.newBuilder().setId(String.valueOf(turn.id())).setName(turn.name()).build());
+            if (!turn.stunOnly()) choices.add(TurnServer.newBuilder().setId(String.valueOf(turn.id())).setName(turn.name()).build());
         }
         return choices;
     }
@@ -74,6 +74,9 @@ public final class IceServers {
     Optional<Choice> choose(String choice, String peerId) {
         List<IceServer> servers = new ArrayList<>();
         if (!stunUrls.isEmpty()) servers.add(IceServer.newBuilder().addAllUrls(stunUrls).build());
+        for (Turn turn : added) {
+            if (turn.stunOnly()) servers.add(IceServer.newBuilder().addAllUrls(turn.urls()).build());
+        }
         if (choice.equals(NONE)) return Optional.of(new Choice("", servers));
         boolean all = choice.equals(AUTO);
         String name = "";
@@ -82,7 +85,7 @@ public final class IceServers {
             name = CONFIG_NAME;
         }
         for (Turn turn : added) {
-            if (!all && !choice.equals(String.valueOf(turn.id()))) continue;
+            if (turn.stunOnly() || !all && !choice.equals(String.valueOf(turn.id()))) continue;
             servers.add(credentials(turn, peerId));
             name = turn.name();
         }

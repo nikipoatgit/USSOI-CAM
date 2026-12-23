@@ -123,6 +123,12 @@ class DeviceLogicTest {
 
         assertEquals(List.of("config=Config file", "3=Home", "12=Office"),
                 ice.choices().stream().map(c -> c.getId() + "=" + c.getName()).toList());
+        ice.setAdded(List.of(new Turn(4, "Stun", List.of("stun:x", "stun:y"), "", ""), new Turn(5, "Both", List.of("stun:z", "turn:z"), "joe", "fixed")));
+        assertEquals(List.of("stun:s", "stun:x", "stun:y"), urls(ice, "none"));
+        assertEquals(List.of("stun:s", "stun:x", "stun:y", "stun:z", "turn:z"), urls(ice, "5"));
+        assertEquals("", ice.choose("none", "p").orElseThrow().servers().get(1).getCredential());
+        assertTrue(ice.choose("4", "p").isEmpty());
+        assertEquals(2, ice.choices().size(), "STUN is no choice");
         assertFalse(ice.choose("auto", "p").toString().contains("fixed"));
 
         IceServers empty = new IceServers(List.of(), List.of(), "", () -> 0);

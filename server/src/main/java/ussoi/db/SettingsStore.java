@@ -11,8 +11,15 @@ public final class SettingsStore {
     /** For all phones. keepDays counts for telemetry and events alike. */
     public record Logs(boolean telemetry, int keepDays) {}
 
-    /** One server, which may have several addresses. Without a username the password is the shared secret of a coturn server. */
+    /**
+     * One server, which may have several addresses, STUN and TURN. Without a username the password is the shared secret
+     * of a coturn server. With STUN addresses only, both are empty. The id of a new one does not count.
+     */
     public record Turn(long id, String name, List<String> urls, String username, String password) {
+        public boolean stunOnly() {
+            return urls.stream().allMatch(url -> url.startsWith("stun"));
+        }
+
         /** The generated one would print the password. */
         @Override
         public String toString() {
@@ -67,14 +74,21 @@ public final class SettingsStore {
                 "SELECT * FROM turn_servers WHERE workspace_id=? ORDER BY id", workspace));
     }
 
-    public CompletableFuture<Adding> addTurnServer(String name, List<String> urls, String username, String password, int max) {
-        return db.call(c -> {
-            if (count(c, "SELECT count(*) FROM turn_servers WHERE workspace_id=? AND name=?", workspace, name) > 0) {
-                return Adding.NAME_TAKEN;
+    /** Adds all of them or none. */
+    public CompletableFuture<Adding> addTurnServers(List<Turn> servers, int max) {
+        return db.callAtomic(c -> {
+            for (Turn t : servers) {
+                if (count(c, "SELECT count(*) FROM turn_servers WHERE workspace_id=? AND name=?", workspace, t.name) > 0) {
+                    return Adding.NAME_TAKEN;
+                }
             }
-            if (count(c, "SELECT count(*) FROM turn_servers WHERE workspace_id=?", workspace) >= max) return Adding.TOO_MANY;
-            Sql.update(c, "INSERT INTO turn_servers(workspace_id,name,url,username,password) VALUES(?,?,?,?,?)",
-                    workspace, name, String.join("\n", urls), username, password); // a url has no line break
+            if (count(c, "SELECT count(*) FROM turn_servers WHERE workspace_id=?", workspace) + servers.size() > max) {
+                return Adding.TOO_MANY;
+            }
+            for (Turn t : servers) {
+                Sql.update(c, "INSERT INTO turn_servers(workspace_id,name,url,username,password) VALUES(?,?,?,?,?)",
+                        workspace, t.name, String.join("\n", t.urls), t.username, t.password); // a url has no line break
+            }
             return Adding.DONE;
         });
     }
