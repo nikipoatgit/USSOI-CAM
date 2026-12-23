@@ -4,7 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** Holds remote candidates until the remote description is set, because WebRTC rejects earlier ones. */
+/**
+ * Holds ICE candidates back until the description they belong to is in place: remote ones until the offer is
+ * applied, because WebRTC rejects earlier ones, and local ones until the answer is sent.
+ */
 final class PendingIce<T> {
     private final Consumer<T> sink;
     private List<T> waiting = new ArrayList<>();

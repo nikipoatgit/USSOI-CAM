@@ -137,13 +137,7 @@ final class Recorder {
                     recorder.stop();
                     complete = true;
                 } catch (RuntimeException e) {
-                    if (justStarted && part.document.length() < LEFTOVER_BYTES) {
-                        MediaLog.i(COMPONENT, "", "stopped before the first frame, so there is no file");
-                    } else {
-                        MediaLog.e(COMPONENT, "", "Cannot finalise the recording", e);
-                        error = MediaException.error(ErrorCode.ERROR_CODE_STORAGE,
-                                "The recording could not be completed. The last file may be missing or damaged.");
-                    }
+                    error = stopError(justStarted, e);
                 }
             }
             if (recorder != null) recorder.release();
@@ -154,6 +148,17 @@ final class Recorder {
             media.post(() -> result.done(outcome));
             thread.quitSafely();
         });
+    }
+
+    /** Null when there was simply nothing to save yet. */
+    private Error stopError(boolean justStarted, RuntimeException cause) {
+        if (justStarted && part.document.length() < LEFTOVER_BYTES) {
+            MediaLog.i(COMPONENT, "", "stopped before the first frame, so there is no file");
+            return null;
+        }
+        MediaLog.e(COMPONENT, "", "Cannot finalise the recording", cause);
+        return MediaException.error(ErrorCode.ERROR_CODE_STORAGE,
+                "The recording could not be completed. The last file may be missing or damaged.");
     }
 
     private void configure() throws IOException {
