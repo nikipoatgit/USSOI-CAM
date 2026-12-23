@@ -9,12 +9,12 @@ http.port=8080
 # TRACE, DEBUG, INFO, WARN or ERROR
 #log.level=INFO
 
-# Browsers allow the H.264 mode only on HTTPS or localhost, so give the LAN server a certificate to use it:
+# Browsers allow the H.264 mode only on HTTPS or localhost, so give the LAN server a certificate to use it.
+# Do not redirect HTTP with a self-signed certificate: phones do not trust it and keep using http.port.
 #tls.enabled=true
 #tls.port=8443
 #tls.cert=cert.pem
 #tls.key=key.pem
-#tls.redirectHttp=true
 
 # ---- VPS with a public address, TLS in this server ----
 #http.port=80
