@@ -162,4 +162,6 @@ Rules:
 - State machines: connection, stream, recording. Also backoff, kept signals, request router, camera plan, frame sender, packet layout, log rotation, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
 
-**Not tested on any device yet:** version 3 was written without one. This includes Camera2 and high-speed sessions, both video modes end to end, encoders, recording and file switching, USB and Bluetooth links, permissions, the foreground service on each Android version, network changes and the UI. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.
+**Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi.
+
+**Not tested on any device yet:** high-speed sessions, long recordings and file switching, USB and Bluetooth links, network changes, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.
