@@ -115,39 +115,46 @@ public final class SocketGate {
     }
 
     private CompletableFuture<Verdict> phoneControl(HttpRequest request) {
-        String token = bearer(request);
-        return store.deviceByToken(token).thenApply(found -> {
+        String tokenHash = bearerHash(request);
+        return store.deviceByToken(tokenHash).thenApply(found -> {
             if (found.isEmpty()) return refuse(CloseCode.LOGIN_AGAIN, "device token is not valid");
-            DeviceSession session = devices.session(found.get());
-            return new Verdict(new ControlSocket(new ControlSocket.Endpoint() {
-                @Override
-                public void opened(Peer peer) {
-                    session.phoneConnected(peer);
-                }
-
-                @Override
-                public void received(Peer peer, Envelope envelope) {
-                    session.fromPhone(peer, envelope);
-                }
-
-                @Override
-                public void closed(Peer peer) {
-                    session.phoneDisconnected(peer);
-                }
-            }), true, () -> store.deviceByToken(token).thenApply(Optional::isPresent));
+            return new Verdict(phoneSocket(devices.session(found.get())), true, () -> tokenWorks(tokenHash));
         });
     }
 
+    private static SocketHandler phoneSocket(DeviceSession device) {
+        return new ControlSocket(new ControlSocket.Endpoint() {
+            @Override
+            public void opened(Peer peer) {
+                device.phoneConnected(peer);
+            }
+
+            @Override
+            public void received(Peer peer, Envelope envelope) {
+                device.fromPhone(peer, envelope);
+            }
+
+            @Override
+            public void closed(Peer peer) {
+                device.phoneDisconnected(peer);
+            }
+        });
+    }
+
+    private CompletableFuture<Boolean> tokenWorks(String deviceTokenHash) {
+        return store.deviceByToken(deviceTokenHash).thenApply(Optional::isPresent);
+    }
+
     private CompletableFuture<Verdict> phoneData(HttpRequest request, String tunnelId) {
-        String token = bearer(request);
-        return store.deviceByToken(token).thenCompose(device -> {
+        String tokenHash = bearerHash(request);
+        return store.deviceByToken(tokenHash).thenCompose(device -> {
             if (device.isEmpty()) {
                 return CompletableFuture.completedFuture(refuse(CloseCode.LOGIN_AGAIN, "device token is not valid"));
             }
             return tunnels.ensure(device.get().deviceId(), tunnelId).thenApply(row -> row.isEmpty()
                     ? refuse(CloseCode.UNKNOWN_TARGET, "tunnelId is not valid")
                     : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE, null), false,
-                            () -> store.deviceByToken(token).thenApply(Optional::isPresent)));
+                            () -> tokenWorks(tokenHash)));
         });
     }
 
@@ -221,7 +228,7 @@ public final class SocketGate {
     }
 
     /** Hash of the Bearer token. A missing one hashes to something no device has. */
-    private static String bearer(HttpRequest request) {
+    private static String bearerHash(HttpRequest request) {
         String header = request.headers().get(HttpHeaderNames.AUTHORIZATION, "");
         return Tokens.hash(header.startsWith("Bearer ") ? header.substring(7) : "");
     }

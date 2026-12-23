@@ -18,7 +18,6 @@ import ussoi.Version;
 
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
 
 /** The last handler of an HTTP connection: sends each request to the sockets, the API, or the web files. */
 public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
@@ -26,18 +25,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
     private static final Logger log = LoggerFactory.getLogger(HttpHandler.class);
 
     /** What all connections share. redirectPort is the TLS port to send plain HTTP to, or 0. */
-    public record Shared(Routes routes, SocketGate sockets, StaticSite site, Proxy proxy, int redirectPort) {}
-
-    /** The web files with the thread pool that reads them. */
-    public static final class StaticSite {
-        private final StaticFiles files;
-        private final Executor reader;
-
-        public StaticSite(java.nio.file.Path root, Executor reader) {
-            this.files = new StaticFiles(root);
-            this.reader = reader;
-        }
-    }
+    public record Shared(Routes routes, SocketGate sockets, StaticFiles site, Proxy proxy, int redirectPort) {}
 
     private final Shared shared;
 
@@ -78,7 +66,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
                 api(channel, request, path, client);
             }
         } else if (request.method().equals(HttpMethod.GET) || request.method().equals(HttpMethod.HEAD)) {
-            respondLater(channel, request, CompletableFuture.supplyAsync(() -> shared.site.files.get(path), shared.site.reader));
+            respondLater(channel, request, shared.site.serve(path));
         } else {
             Http.send(channel, request, Http.text(405, "Method not allowed"));
         }

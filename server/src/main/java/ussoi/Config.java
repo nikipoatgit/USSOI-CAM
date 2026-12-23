@@ -6,6 +6,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -74,41 +75,45 @@ public record Config(
         for (String key : new TreeSet<>(properties.stringPropertyNames())) {
             if (!KEYS.contains(key)) p.problems.add("Unknown key " + key);
         }
-        boolean tls = p.bool("tls.enabled", false);
         Config config = new Config(
                 p.port("http.port", 8080), p.required("http.bind", "0.0.0.0"),
-                tls, p.port("tls.port", 8443),
-                Path.of(p.text("tls.cert", "")), Path.of(p.text("tls.key", "")),
+                p.bool("tls.enabled", false), p.port("tls.port", 8443),
+                p.path("tls.cert", p.text("tls.cert", ""), ""), p.path("tls.key", p.text("tls.key", ""), ""),
                 p.bool("tls.redirectHttp", false),
                 p.proxy("trustProxy"),
-                Path.of(p.required("web.root", "../web/dist")), Path.of(p.required("data.dir", "data")),
+                p.requiredPath("web.root", "../web/dist"), p.requiredPath("data.dir", "data"),
                 p.urls("ice.stun", DEFAULT_STUN, "stun:", "stuns:"), p.urls("ice.turn.urls", "", "turn:", "turns:"),
                 p.text("ice.turn.secret", ""),
                 p.bool("lan.announce", true), p.required("lan.name", computerName()),
                 p.text("log.level", "INFO").toUpperCase(Locale.ROOT));
 
-        if (tls) {
-            p.readable("tls.cert", config.tlsCert);
-            p.readable("tls.key", config.tlsKey);
-            if (config.httpPort != 0 && config.httpPort == config.tlsPort) {
-                p.problems.add("http.port and tls.port must differ");
-            }
-        } else if (config.tlsRedirectHttp) {
-            p.problems.add("tls.redirectHttp needs tls.enabled=true");
-        }
-        if (config.turnUrls.isEmpty() != config.turnSecret.isEmpty()) {
-            p.problems.add("ice.turn.urls and ice.turn.secret must be set together");
-        }
-        if (contains(config.webRoot, config.dataDir)) p.problems.add(published("data.dir"));
-        if (tls && contains(config.webRoot, config.tlsKey)) p.problems.add(published("tls.key"));
-        if (config.lanName.getBytes(StandardCharsets.UTF_8).length > MAX_LAN_NAME) {
-            p.problems.add("lan.name is too long, use at most " + MAX_LAN_NAME + " letters");
-        }
-        if (!LOG_LEVELS.contains(config.logLevel)) {
-            p.problems.add("log.level must be one of TRACE, DEBUG, INFO, WARN, ERROR");
-        }
+        config.check(p);
         if (!p.problems.isEmpty()) throw new InvalidConfig(p.problems);
         return config;
+    }
+
+    /** The rules that need the finished settings, most of them more than one. */
+    private void check(Parser p) {
+        if (tlsEnabled) {
+            p.readable("tls.cert", tlsCert);
+            p.readable("tls.key", tlsKey);
+            if (httpPort != 0 && httpPort == tlsPort) {
+                p.problems.add("http.port and tls.port must differ");
+            }
+        } else if (tlsRedirectHttp) {
+            p.problems.add("tls.redirectHttp needs tls.enabled=true");
+        }
+        if (turnUrls.isEmpty() != turnSecret.isEmpty()) {
+            p.problems.add("ice.turn.urls and ice.turn.secret must be set together");
+        }
+        if (contains(webRoot, dataDir)) p.problems.add(published("data.dir"));
+        if (tlsEnabled && contains(webRoot, tlsKey)) p.problems.add(published("tls.key"));
+        if (lanName.getBytes(StandardCharsets.UTF_8).length > MAX_LAN_NAME) {
+            p.problems.add("lan.name is too long, use at most " + MAX_LAN_NAME + " letters");
+        }
+        if (!LOG_LEVELS.contains(logLevel)) {
+            p.problems.add("log.level must be one of TRACE, DEBUG, INFO, WARN, ERROR");
+        }
     }
 
     private static String computerName() {
@@ -212,6 +217,19 @@ public record Config(
                 }
             }
             return urls;
+        }
+
+        Path requiredPath(String key, String fallback) {
+            return path(key, required(key, fallback), fallback);
+        }
+
+        Path path(String key, String value, String fallback) {
+            try {
+                return Path.of(value);
+            } catch (InvalidPathException e) {
+                problems.add(key + " is not a valid path: " + e.getReason());
+                return Path.of(fallback);
+            }
         }
 
         void readable(String key, Path path) {

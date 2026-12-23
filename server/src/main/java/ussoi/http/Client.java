@@ -44,7 +44,7 @@ public record Client(String address, boolean secure) {
         if (host == null) return false;
         try {
             URI uri = URI.create(origin);
-            if (uri.getHost() == null) return false;
+            if (uri.getScheme() == null || uri.getHost() == null) return false;
             String suffix = uri.getScheme().equalsIgnoreCase("https") ? ":443" : ":80";
             return withoutSuffix(uri.getRawAuthority(), suffix).equals(withoutSuffix(host, suffix));
         } catch (IllegalArgumentException e) {

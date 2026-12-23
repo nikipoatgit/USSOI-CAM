@@ -6,7 +6,6 @@ import org.slf4j.LoggerFactory;
 import ussoi.Text;
 import ussoi.db.DeviceStore;
 import ussoi.db.DeviceStore.TunnelRow;
-import ussoi.ws.CloseCode;
 
 import java.util.Map;
 import java.util.Optional;
@@ -65,14 +64,9 @@ public final class Tunnels {
         for (Tunnel tunnel : live.values()) tunnel.closeUser(userId);
     }
 
-    private void drop(Key key) {
-        Tunnel tunnel = live.remove(key);
-        if (tunnel != null) tunnel.closeAll(CloseCode.UNKNOWN_TARGET, "this device was removed");
-    }
-
     public void removeDevice(String deviceId) {
-        for (Key key : live.keySet()) {
-            if (key.deviceId.equals(deviceId)) drop(key);
-        }
+        live.forEach((key, tunnel) -> {
+            if (key.deviceId.equals(deviceId) && live.remove(key, tunnel)) tunnel.deviceRemoved();
+        });
     }
 }

@@ -6,6 +6,9 @@ import ussoi.db.UserStore.Session;
 
 /** One API request. session is null on public routes. */
 public record Call(JsonNode body, Session session, Client client) {
+    /** The longest id or name of a user, room or device. */
+    public static final int MAX_NAME = 64;
+
     /** A required text field without surrounding spaces. */
     public String text(String field, int maxLength) {
         String value = raw(field, maxLength).strip();

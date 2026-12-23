@@ -52,6 +52,16 @@ class ConfigTest {
     }
 
     @Test
+    void aPathThatTheSystemCannotUseIsReportedLikeOtherProblems() {
+        Properties p = new Properties();
+        p.setProperty("data.dir", "da\0ta");
+        p.setProperty("http.port", "abc");
+        String message = assertThrows(Config.InvalidConfig.class, () -> Config.parse(p, Map.of())).getMessage();
+        assertTrue(message.contains("data.dir is not a valid path"));
+        assertTrue(message.contains("http.port must be"));
+    }
+
+    @Test
     void secretsMayNotLieInTheWebFolder(@TempDir Path dir) throws Exception {
         Properties p = new Properties();
         p.setProperty("web.root", dir.resolve("dist/../").toString());

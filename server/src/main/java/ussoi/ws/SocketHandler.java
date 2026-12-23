@@ -1,7 +1,6 @@
 package ussoi.ws;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
@@ -97,9 +96,5 @@ public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocke
 
     protected static boolean closing(Channel channel) {
         return channel.attr(CLOSING).get() != null;
-    }
-
-    protected static ByteBuf wrap(byte[] bytes) {
-        return Unpooled.wrappedBuffer(bytes);
     }
 }

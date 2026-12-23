@@ -54,6 +54,7 @@ class HttpLogicTest {
         assertFalse(Client.sameOrigin(request("Host", "10.0.0.5:8080", "Origin", "http://10.0.0.5:3000")));
         assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "https://evil.example")));
         assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "null")));
+        assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "//gs.example.com")));
     }
 
     @Test
@@ -63,16 +64,16 @@ class HttpLogicTest {
         Files.writeString(root.resolve("assets/app-1a2b.js"), "js");
         Files.writeString(dir.resolve("secret.txt"), "secret");
         Files.createSymbolicLink(root.resolve("link.txt"), dir.resolve("secret.txt"));
-        StaticFiles files = new StaticFiles(root);
+        StaticFiles files = new StaticFiles(root, Runnable::run);
 
-        FullHttpResponse asset = files.get("/assets/app-1a2b.js");
+        FullHttpResponse asset = files.serve("/assets/app-1a2b.js").join();
         assertTrue(asset.headers().get("Cache-Control").contains("immutable"));
         assertEquals("text/javascript; charset=utf-8", asset.headers().get("Content-Type"));
-        assertEquals("no-cache", files.get("/").headers().get("Cache-Control"));
-        assertEquals("home", files.get("/admin").content().toString(StandardCharsets.UTF_8));
+        assertEquals("no-cache", files.serve("/").join().headers().get("Cache-Control"));
+        assertEquals("home", files.serve("/admin").join().content().toString(StandardCharsets.UTF_8));
         for (String path : new String[]{"/../secret.txt", "//../secret.txt", "/link.txt", "/missing.js", "/a\0.txt",
                 dir.resolve("secret.txt").toString()}) {
-            assertEquals(404, files.get(path).status().code(), path);
+            assertEquals(404, files.serve(path).join().status().code(), path);
         }
     }
 }

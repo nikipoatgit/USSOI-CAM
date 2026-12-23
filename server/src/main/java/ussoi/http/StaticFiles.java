@@ -10,9 +10,11 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
-/** The built web UI. Reads files, so call it off the event loops. */
-final class StaticFiles {
+/** The built web UI. Its files are read on a thread pool of their own, never on an event loop. */
+public final class StaticFiles {
     private static final Map<String, String> TYPES = Map.ofEntries(
             Map.entry("html", "text/html; charset=utf-8"), Map.entry("js", "text/javascript; charset=utf-8"),
             Map.entry("mjs", "text/javascript; charset=utf-8"), Map.entry("css", "text/css; charset=utf-8"),
@@ -25,13 +27,19 @@ final class StaticFiles {
     private static final Logger log = LoggerFactory.getLogger(StaticFiles.class);
 
     private final Path root;
+    private final Executor reader;
 
-    StaticFiles(Path root) {
+    public StaticFiles(Path root, Executor reader) {
         this.root = root;
+        this.reader = reader;
     }
 
     /** path is already decoded and has no query. */
-    FullHttpResponse get(String path) {
+    CompletableFuture<FullHttpResponse> serve(String path) {
+        return CompletableFuture.supplyAsync(() -> read(path), reader);
+    }
+
+    private FullHttpResponse read(String path) {
         try {
             Path file = resolve(path);
             if (file == null && !lastSegment(path).contains(".")) file = resolve("/index.html");  // a page of the UI

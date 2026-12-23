@@ -30,6 +30,7 @@ import ussoi.ws.CloseCode;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -39,8 +40,11 @@ import java.util.concurrent.TimeUnit;
  * called from any thread and only hand over to it.
  */
 public final class DeviceSession {
-    static final int REQUEST_TIMEOUT_S = 10;
+    private static final int REQUEST_TIMEOUT_S = 10;
+    private static final int MAX_REQUEST_ID = 64;
     private static final Logger log = LoggerFactory.getLogger("Device");
+
+    private record Refusal(ErrorCode code, String message) {}
 
     private final String deviceId;
     private final EventExecutor loop;
@@ -244,25 +248,11 @@ public final class DeviceSession {
     private void onRequest(Browser browser, Envelope envelope) {
         String rid = envelope.getRequestId();
         Request request = envelope.getRequest();
-        String command = request.getCmdCase().name().toLowerCase();
-        if (rid.isEmpty() || rid.length() > 64 || !rid.equals(Text.clean(rid, 64))) {
-            refuse(browser, rid, command, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "The request has no valid request_id.");
+        String command = commandName(request);
+        Refusal refusal = check(browser, rid, request);
+        if (refusal != null) {
+            refuse(browser, rid, command, refusal.code, refusal.message);
             return;
-        }
-        if (request.getCmdCase() == Request.CmdCase.CMD_NOT_SET) {
-            refuse(browser, rid, command, ErrorCode.ERROR_CODE_UNSUPPORTED, "This server does not know that command.");
-            return;
-        }
-        if (!request.hasGetInfo() && !browser.role().atLeast(Role.OPERATOR)) {
-            refuse(browser, rid, command, ErrorCode.ERROR_CODE_UNAUTHORIZED, "Viewers cannot control the phone. Ask an admin for the operator role.");
-            return;
-        }
-        if (phone == null) {
-            refuse(browser, rid, command, ErrorCode.ERROR_CODE_DEVICE_OFFLINE, "The phone is offline.");
-            return;
-        }
-        if (request.hasStartStream() && request.getStartStream().getTakeOver() && browser.role() != Role.ADMIN) {
-            request = request.toBuilder().setStartStream(request.getStartStream().toBuilder().clearTakeOver()).build();
         }
         String phoneId = pending.add(new Pending(browser.peerId(), rid, command)).orElse(null);
         if (phoneId == null) {
@@ -273,9 +263,40 @@ public final class DeviceSession {
         if (!request.hasGetInfo()) {
             events.add(EventLog.Level.INFO, "request", command, deviceId, browser.userId(), rid);
         }
-        loop.schedule(() -> pending.take(phoneId).ifPresent(p -> answerError(p, ErrorCode.ERROR_CODE_TIMEOUT,
-                "The phone did not answer within " + REQUEST_TIMEOUT_S + " seconds.")), REQUEST_TIMEOUT_S, TimeUnit.SECONDS);
-        phone.send(envelope.toBuilder().setPeerId(browser.peerId()).setRequestId(phoneId).setRequest(request).build());
+        loop.schedule(() -> onTimeout(phoneId), REQUEST_TIMEOUT_S, TimeUnit.SECONDS);
+        phone.send(envelope.toBuilder().setPeerId(browser.peerId()).setRequestId(phoneId)
+                .setRequest(limitTakeOver(browser, request)).build());
+    }
+
+    /** Why this request may not go to the phone, or null if it may. */
+    private Refusal check(Browser browser, String rid, Request request) {
+        if (rid.isEmpty() || !rid.equals(Text.clean(rid, MAX_REQUEST_ID))) {
+            return new Refusal(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "The request has no valid request_id.");
+        }
+        if (request.getCmdCase() == Request.CmdCase.CMD_NOT_SET) {
+            return new Refusal(ErrorCode.ERROR_CODE_UNSUPPORTED, "This server does not know that command.");
+        }
+        if (!request.hasGetInfo() && !browser.role().atLeast(Role.OPERATOR)) {
+            return new Refusal(ErrorCode.ERROR_CODE_UNAUTHORIZED, "Viewers cannot control the phone. Ask an admin for the operator role.");
+        }
+        if (phone == null) return new Refusal(ErrorCode.ERROR_CODE_DEVICE_OFFLINE, "The phone is offline.");
+        return null;
+    }
+
+    /** Only an admin may take a stream over from its owner. */
+    private static Request limitTakeOver(Browser browser, Request request) {
+        if (browser.role() == Role.ADMIN || !request.getStartStream().getTakeOver()) return request;
+        return request.toBuilder().setStartStream(request.getStartStream().toBuilder().clearTakeOver()).build();
+    }
+
+    private void onTimeout(String phoneId) {
+        pending.take(phoneId).ifPresent(p -> answerError(p, ErrorCode.ERROR_CODE_TIMEOUT,
+                "The phone did not answer within " + REQUEST_TIMEOUT_S + " seconds."));
+    }
+
+    /** The proto field name, for logs. */
+    static String commandName(Request request) {
+        return request.getCmdCase().name().toLowerCase(Locale.ROOT);
     }
 
     private void onBrowserSignal(Browser browser, Envelope envelope) {
@@ -367,7 +388,7 @@ public final class DeviceSession {
     private void refuse(Browser browser, String rid, String command, ErrorCode code, String message) {
         // Browsers also use get_info to test a silent connection, every 15 s while the phone is offline.
         Level level = command.equals("get_info") && code == ErrorCode.ERROR_CODE_DEVICE_OFFLINE ? Level.DEBUG : Level.WARN;
-        log.atLevel(level).log("{}: {} from {} failed: {} rid={}", deviceId, command, browser.peerId(), code, Text.clean(rid, 64));
+        log.atLevel(level).log("{}: {} from {} failed: {} rid={}", deviceId, command, browser.peerId(), code, Text.clean(rid, MAX_REQUEST_ID));
         browser.peer().send(envelope().setPeerId(browser.peerId()).setRequestId(rid)
                 .setResponse(Response.newBuilder().setError(Error.newBuilder().setCode(code).setMessage(message)))
                 .build());

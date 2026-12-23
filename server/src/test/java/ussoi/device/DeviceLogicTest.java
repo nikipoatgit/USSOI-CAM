@@ -10,11 +10,14 @@ import ussoi.device.DeviceLink.Event;
 import ussoi.device.DeviceLink.State;
 import ussoi.device.PendingRequests.Pending;
 import ussoi.v1.Envelope;
+import ussoi.v1.GetInfo;
 import ussoi.v1.IceServer;
+import ussoi.v1.Request;
 import ussoi.v1.ServerHello;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -37,6 +40,18 @@ class DeviceLogicTest {
         assertEquals(State.GREETING, link.state());
         assertTrue(link.on(Event.DISCONNECTED));
         assertFalse(link.online());
+    }
+
+    @Test
+    void commandNamesDoNotDependOnTheLanguageOfTheComputer() {
+        Locale before = Locale.getDefault();
+        Locale.setDefault(Locale.of("tr"));
+        try {
+            Request request = Request.newBuilder().setGetInfo(GetInfo.getDefaultInstance()).build();
+            assertEquals("get_info", DeviceSession.commandName(request));
+        } finally {
+            Locale.setDefault(before);
+        }
     }
 
     @Test
