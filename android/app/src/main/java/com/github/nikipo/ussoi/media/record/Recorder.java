@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.view.Surface;
 
 import androidx.documentfile.provider.DocumentFile;
@@ -56,6 +57,8 @@ final class Recorder {
     private static final long MAX_FILE_BYTES = 3_900_000_000L;
     /** An unfinished file above this size may hold video worth repairing, so it is kept. */
     private static final long LEFTOVER_BYTES = 64 * 1024;
+    /** A recorder that is stopped sooner may not have received its first frame yet. */
+    private static final long FIRST_FRAME_MS = 1_000;
     private static final int HIGH_SPEED_FPS = 100;
     private static final int AUDIO_SAMPLE_RATE = 48_000;
     private static final int AUDIO_BITRATE = 128_000;
@@ -74,6 +77,7 @@ final class Recorder {
     private Part part;
     private Part nextPart;
     private boolean started;
+    private long startedAtMs;
     private int partNumber;
 
     Recorder(Context context, Supplier<DocumentFile> folder, VideoConfig video, boolean audio,
@@ -112,6 +116,7 @@ final class Recorder {
             try {
                 recorder.start();
                 started = true;
+                startedAtMs = SystemClock.elapsedRealtime();
             } catch (RuntimeException e) {
                 MediaLog.e(COMPONENT, "", "Cannot start the recorder", e);
                 error = MediaException.error(ErrorCode.ERROR_CODE_ENCODER, "The phone's recorder could not start.");
@@ -127,13 +132,18 @@ final class Recorder {
             Error error = null;
             boolean complete = false;
             if (started) {
+                boolean justStarted = SystemClock.elapsedRealtime() - startedAtMs < FIRST_FRAME_MS;
                 try {
                     recorder.stop();
                     complete = true;
                 } catch (RuntimeException e) {
-                    MediaLog.e(COMPONENT, "", "Cannot finalise the recording", e);
-                    error = MediaException.error(ErrorCode.ERROR_CODE_STORAGE,
-                            "The recording could not be completed. The last file may be missing or damaged.");
+                    if (justStarted && part.document.length() < LEFTOVER_BYTES) {
+                        MediaLog.i(COMPONENT, "", "stopped before the first frame, so there is no file");
+                    } else {
+                        MediaLog.e(COMPONENT, "", "Cannot finalise the recording", e);
+                        error = MediaException.error(ErrorCode.ERROR_CODE_STORAGE,
+                                "The recording could not be completed. The last file may be missing or damaged.");
+                    }
                 }
             }
             if (recorder != null) recorder.release();

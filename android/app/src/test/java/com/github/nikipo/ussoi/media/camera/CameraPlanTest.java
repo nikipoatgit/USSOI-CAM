@@ -55,6 +55,12 @@ public class CameraPlanTest {
     }
 
     @Test
+    public void highSpeedLeavesTheStreamThirtyFramesPerSecond() {
+        assertEquals(ErrorCode.ERROR_CODE_UNSUPPORTED, error(video("0", 1080, 240), video("0", 1080, 240)));
+        assertEquals(ErrorCode.ERROR_CODE_UNSUPPORTED, error(video("0", 720, 60), video("0", 1080, 240)));
+    }
+
+    @Test
     public void conflictsAreRefused() {
         assertEquals(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, error(video("0", 720, 30), video("1", 720, 30)));
         assertEquals(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, error(video("0", 720, 60), video("0", 1080, 30)));

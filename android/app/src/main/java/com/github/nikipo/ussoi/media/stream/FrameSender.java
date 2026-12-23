@@ -10,8 +10,6 @@ import java.util.function.LongSupplier;
 final class FrameSender {
     static final long KEYFRAME_INTERVAL_MS = 250;
     private static final int MAX_BUFFERED_MS = 150;
-    /** At low bitrates one keyframe exceeds 150 ms, and skipping after each one would never end. */
-    static final long MIN_BUFFER_LIMIT = 64_000;
 
     interface Channel {
         boolean isOpen();
@@ -28,6 +26,8 @@ final class FrameSender {
     private boolean needKeyframe = true;
     private boolean paused;
     private int frameNumber;
+    /** Size of the last keyframe while it may still be waiting in the channel. */
+    private long keyframeBacklog;
     private long lastKeyframeRequestMs = -KEYFRAME_INTERVAL_MS;
 
     FrameSender(Channel channel, Runnable keyframeRequest, LongSupplier clockMs, int bitrateBps) {
@@ -64,7 +64,11 @@ final class FrameSender {
             needKeyframe = true;
             return;
         }
-        if (channel.bufferedAmount() > Math.max(MIN_BUFFER_LIMIT, (long) bitrateBps * MAX_BUFFERED_MS / 8_000)) {
+        long buffered = channel.bufferedAmount();
+        long limit = (long) bitrateBps * MAX_BUFFERED_MS / 8_000;
+        if (buffered <= limit) keyframeBacklog = 0;
+        // One keyframe can exceed the limit by itself. Skipping because of it would only cause the next keyframe.
+        if (buffered > limit + (keyframe ? 0 : keyframeBacklog)) {
             needKeyframe = true;
             return;
         }
@@ -73,7 +77,9 @@ final class FrameSender {
             return;
         }
         needKeyframe = false;
+        if (keyframe) keyframeBacklog = 0;
         for (ByteBuffer packet : H264Packetizer.split(frame, keyframe, frameNumber++, captureEpochMs)) {
+            if (keyframe) keyframeBacklog += packet.remaining();
             if (!channel.send(packet)) {
                 needKeyframe = true;
                 return;

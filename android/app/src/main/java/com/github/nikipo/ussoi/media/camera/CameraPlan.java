@@ -11,6 +11,9 @@ import ussoi.v1.VideoConfig;
  */
 public final class CameraPlan {
 
+    /** Android sends the second output of a high-speed session only this many frames. */
+    static final int HIGH_SPEED_STREAM_FPS = 30;
+
     public interface Capabilities {
         boolean supports(String cameraId, int width, int height, int fps, boolean highSpeed);
     }
@@ -55,6 +58,11 @@ public final class CameraPlan {
                             + " at " + lead.getFps() + " fps.");
         }
         boolean shared = stream != null && recording != null;
+        if (shared && highSpeed && stream.getFps() > HIGH_SPEED_STREAM_FPS) {
+            throw new MediaException(ErrorCode.ERROR_CODE_UNSUPPORTED,
+                    "While the phone records at " + lead.getFps() + " fps, it can stream at most "
+                            + HIGH_SPEED_STREAM_FPS + " fps. Lower the stream rate or the recording rate.");
+        }
         // High-speed sessions want one size for all outputs. Otherwise scale only if the camera
         // cannot deliver the stream's size at the recording's rate.
         VideoConfig source = shared && (highSpeed || !supports(caps, stream, lead.getFps(), false)) ? lead

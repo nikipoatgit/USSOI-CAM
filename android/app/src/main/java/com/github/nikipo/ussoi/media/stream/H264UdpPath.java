@@ -13,7 +13,6 @@ import com.github.nikipo.ussoi.media.camera.CameraPlan;
 import org.webrtc.DataChannel;
 
 import java.nio.ByteBuffer;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -36,8 +35,10 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     private final AvcEncoder encoder;
     private final int maxFramesInFlight;
     private final AtomicInteger framesInFlight = new AtomicInteger();
-    private final AtomicBoolean frameLost = new AtomicBoolean();
     private final VideoConfig video;
+
+    /** Encoder thread only: a frame was dropped since the last one that was queued. */
+    private boolean frameLost;
 
     // Created on the camera thread, released on the media thread after the camera is detached.
     private volatile FrameRelay relay;
@@ -118,14 +119,16 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
         long captureMs = CaptureClock.epochMs(presentationUs * 1000, System.nanoTime(),
                 SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis());
         if (framesInFlight.get() >= maxFramesInFlight) {
-            frameLost.set(true);
+            frameLost = true;
             return;
         }
+        boolean afterLoss = frameLost;
+        frameLost = false;
         framesInFlight.incrementAndGet();
         media.post(() -> {
             framesInFlight.decrementAndGet();
             if (sender == null) return;
-            if (frameLost.getAndSet(false)) sender.onFrameLost();
+            if (afterLoss) sender.onFrameLost();
             sender.offer(annexB, keyframe, captureMs);
         });
     }
@@ -162,8 +165,9 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     @Override
     public void release() {
         released = true;
-        if (relay != null) relay.release(sink::release);
+        // First, because a dead encoder can block the relay's GL thread until its input surface is gone.
         encoder.release();
+        if (relay != null) relay.release(sink::release);
     }
 
     private static final class RtcChannel implements FrameSender.Channel {

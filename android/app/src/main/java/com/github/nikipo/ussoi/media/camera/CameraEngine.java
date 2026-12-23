@@ -31,8 +31,8 @@ import ussoi.v1.VideoConfig;
 
 /**
  * The only class that opens or configures a camera. Callers say which outputs they want and the engine
- * reconfigures, one change at a time. A change that fails is rolled back, so it does not cost the other
- * output its video.
+ * reconfigures, one change at a time. A change that fails is reported at once, because the server waits only 10 s,
+ * and then rolled back, so it does not cost the other output its video.
  */
 public final class CameraEngine {
     public enum Role {STREAM, RECORDING}
@@ -189,29 +189,38 @@ public final class CameraEngine {
                 endAll(after, error);
                 finishChange(change, null);
             } else {
-                rollBack(change, before, error);
+                report(change, error);
+                rollBack(before);
             }
         });
     }
 
-    private void rollBack(Change change, Map<Role, Output> before, Error error) {
+    private void rollBack(Map<Role, Output> before) {
         CameraPlan plan = null;
         try {
             if (!before.isEmpty()) plan = plan(before);
         } catch (MediaException e) {
             endAll(before, e.toProto());
-            finishChange(change, error);
+            continueWithNext();
             return;
         }
         MediaLog.i(COMPONENT, requestId, "restoring the previous camera outputs");
         apply(plan, before, second -> {
             if (second != null) endAll(before, second);
-            finishChange(change, error);
+            continueWithNext();
         });
     }
 
     private void finishChange(Change change, Error error) {
+        report(change, error);
+        continueWithNext();
+    }
+
+    private void report(Change change, Error error) {
         callbackHandler.post(() -> change.completion.done(error));
+    }
+
+    private void continueWithNext() {
         changing = false;
         nextChange();
     }
@@ -377,7 +386,8 @@ public final class CameraEngine {
             case CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE:
                 return "Another app is using the camera.";
             case CameraDevice.StateCallback.ERROR_CAMERA_DISABLED:
-                return "The camera is disabled by the phone's settings or policy.";
+                return "Android blocks the camera. Open the app on the phone once; if that does not help, "
+                        + "check the camera setting of the phone.";
             default:
                 return "The phone's camera failed. Restart the phone if this repeats.";
         }

@@ -56,7 +56,7 @@ public class FrameSenderTest {
     @Test
     public void congestionSkipsToTheNextKeyframe() {
         key();
-        buffered = 150_001;
+        buffered = 150_027; // the limit and the 26 bytes of the keyframe, plus one
         delta();
         key();
         buffered = 0;
@@ -68,10 +68,29 @@ public class FrameSenderTest {
     }
 
     @Test
-    public void lowBitratesStillFitOneKeyframe() {
-        sender.setBitrate(500_000);
+    public void aLargeKeyframeMayDrainButDeltasMayNotPileUp() {
+        sender.setBitrate(500_000); // 150 ms are 9,375 bytes
+        sender.offer(new byte[1_000], true, 0); // one packet of 1,016 bytes
+        buffered = 9_375 + 1_016;
+        delta();
+        buffered++;
+        delta();
+        assertEquals(List.of("K0", "D1"), sent);
+
+        buffered = 0;
         key();
-        buffered = FrameSender.MIN_BUFFER_LIMIT;
+        delta();
+        buffered = 9_376 + 26;
+        delta();
+        assertEquals(List.of("K0", "D1", "K2", "D3"), sent);
+    }
+
+    @Test
+    public void afterTheKeyframeHasDrainedOnlyTheLimitCounts() {
+        sender.setBitrate(500_000);
+        sender.offer(new byte[1_000], true, 0);
+        delta();
+        buffered = 9_376;
         delta();
         assertEquals(List.of("K0", "D1"), sent);
     }
