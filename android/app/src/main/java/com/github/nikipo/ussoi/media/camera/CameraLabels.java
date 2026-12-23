@@ -7,6 +7,8 @@ import java.util.Map;
 
 /** Names cameras for people. The first camera on a side is the main one; the others are compared with it. */
 final class CameraLabels {
+    /** Lenses whose fields of view differ by less than this factor get the same name. */
+    private static final double CLEARLY_DIFFERENT = 1.15;
 
     static final class Lens {
         final String side;
@@ -31,9 +33,9 @@ final class CameraLabels {
             String label = lens.side;
             if (main == null) {
                 mains.put(lens.side, lens);
-            } else if (lens.fieldOfView > main.fieldOfView * 1.15 && main.fieldOfView > 0) {
+            } else if (lens.fieldOfView > main.fieldOfView * CLEARLY_DIFFERENT && main.fieldOfView > 0) {
                 label += " wide";
-            } else if (lens.fieldOfView > 0 && lens.fieldOfView < main.fieldOfView / 1.15) {
+            } else if (lens.fieldOfView > 0 && lens.fieldOfView < main.fieldOfView / CLEARLY_DIFFERENT) {
                 label += " telephoto";
             }
             int use = uses.containsKey(label) ? uses.get(label) + 1 : 1;

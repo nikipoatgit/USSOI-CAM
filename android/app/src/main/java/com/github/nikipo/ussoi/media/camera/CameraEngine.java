@@ -35,6 +35,9 @@ import ussoi.v1.VideoConfig;
  * and then rolled back, so it does not cost the other output its video.
  */
 public final class CameraEngine {
+    private static final String COMPONENT = "camera";
+    private static final long CONFIGURE_TIMEOUT_MS = 5_000;
+
     public enum Role {STREAM, RECORDING}
 
     public interface FaultListener {
@@ -57,9 +60,6 @@ public final class CameraEngine {
         /** Runs on the camera thread, when the camera no longer writes to a surface of the other kind. */
         protected abstract Surface surface(CameraPlan plan, boolean direct) throws MediaException;
     }
-
-    private static final String COMPONENT = "camera";
-    private static final long CONFIGURE_TIMEOUT_MS = 5_000;
 
     private static final class Change {
         final Role role;
@@ -173,9 +173,9 @@ public final class CameraEngine {
             finishChange(change, null);
             return;
         }
-        CameraPlan plan = null;
+        CameraPlan plan;
         try {
-            if (!after.isEmpty()) plan = plan(after);
+            plan = plan(after);
         } catch (MediaException e) {
             if (change.output == null) endAll(after, e.toProto());
             finishChange(change, e.toProto());
@@ -196,9 +196,9 @@ public final class CameraEngine {
     }
 
     private void rollBack(Map<Role, Output> before) {
-        CameraPlan plan = null;
+        CameraPlan plan;
         try {
-            if (!before.isEmpty()) plan = plan(before);
+            plan = plan(before);
         } catch (MediaException e) {
             endAll(before, e.toProto());
             continueWithNext();
@@ -231,8 +231,10 @@ public final class CameraEngine {
         for (Role role : outputs.keySet()) callbackHandler.post(() -> faults.onCameraFault(role, error));
     }
 
+    /** Null when nothing wants the camera. */
     private CameraPlan plan(Map<Role, Output> outputs) throws MediaException {
-        return CameraPlan.resolve(video(outputs, Role.STREAM), video(outputs, Role.RECORDING), catalog);
+        return outputs.isEmpty() ? null : CameraPlan.resolve(
+                video(outputs, Role.STREAM), video(outputs, Role.RECORDING), catalog);
     }
 
     private static VideoConfig video(Map<Role, Output> outputs, Role role) {
