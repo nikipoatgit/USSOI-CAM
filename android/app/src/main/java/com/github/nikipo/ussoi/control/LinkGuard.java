@@ -1,5 +1,7 @@
 package com.github.nikipo.ussoi.control;
 
+import java.util.Arrays;
+
 /**
  * Makes video give way to commands, telemetry and tunnels. It measures how long a small message takes to the server
  * and back, because data also waits in Android's buffers and in the radio, where the app cannot see it. When that
@@ -18,6 +20,10 @@ final class LinkGuard {
     private static final long VERY_WEAK_MS = 1_500;
     /** A connection that begins on a crowded link must not take that for normal. */
     private static final long MAX_NORMAL_MS = 600;
+    /** With a delay above this, commands hardly work, so video stays paused. */
+    private static final long MAX_NORMAL_WITHOUT_VIDEO_MS = 2_000;
+    /** Answers without video from which the normal delay is learned again. */
+    private static final int LEARN_FROM = 8;
 
     /** One late answer is common on mobile networks, a second of them is not. */
     private static final long WEAK_FOR_MS = 1_000;
@@ -29,17 +35,27 @@ final class LinkGuard {
     private static final long MAX_RAISE_WAIT_MS = 60_000;
     /** A step up that has to be taken back this soon was too early, so the next one waits longer. */
     private static final long RAISE_TRIAL_MS = 10_000;
+    /** After this long at a lowered share with a delay that is neither good nor weak, the normal one may be too low. */
+    private static final long STUCK_MS = 30_000;
 
     private int probeId;
     private boolean waiting;
     private long sentAtMs;
     private long lastDelayMs;
+    private long previousDelayMs;
     private long normalMs;
+    /** The normal delay as far as it is certain that video did not cause it. */
+    private long provenMs;
     private boolean measured;
+    /** Whether no video is on its way, so that a delay belongs to the link itself. */
+    private boolean withoutVideo;
+    private final long[] delaysWithoutVideo = new long[LEARN_FROM];
+    private int learned;
 
     private int step;
     private boolean weak;
     private long weakSinceMs;
+    private long lastWeakMs;
     private boolean good;
     private long goodSinceMs;
     private long changedAtMs;
@@ -50,6 +66,7 @@ final class LinkGuard {
     void connected() {
         waiting = false;
         measured = false;
+        learned = 0;
         weak = false;
         good = false;
     }
@@ -69,12 +86,35 @@ final class LinkGuard {
         if (!waiting || id != probeId) return;
         waiting = false;
         lastDelayMs = nowMs - sentAtMs;
-        normalMs = Math.min(measured ? normalMs : MAX_NORMAL_MS, lastDelayMs);
+        if (measured) {
+            // Two in a row, because one lucky answer in hours says nothing about the link.
+            normalMs = Math.min(normalMs, Math.max(lastDelayMs, previousDelayMs));
+            provenMs = Math.min(provenMs, normalMs);
+        } else {
+            normalMs = provenMs = Math.min(MAX_NORMAL_MS, lastDelayMs);
+        }
+        previousDelayMs = lastDelayMs;
         measured = true;
+        if (withoutVideo) learnFrom(lastDelayMs);
+    }
+
+    /** The link itself can become slower for good, for example from LTE to 3G. Then a pause does not help. */
+    private void learnFrom(long delayMs) {
+        delaysWithoutVideo[learned++] = delayMs;
+        if (learned < LEARN_FROM) return;
+        learned = 0;
+        Arrays.sort(delaysWithoutVideo);
+        normalMs = provenMs = Math.min(MAX_NORMAL_WITHOUT_VIDEO_MS, delaysWithoutVideo[1]);
+    }
+
+    private void setWithoutVideo(boolean now) {
+        if (!now) learned = 0;
+        withoutVideo = now;
     }
 
     /** Called every {@link #TICK_MS} while connected. Returns the percentage of its bitrate that video may use. */
     int update(long nowMs, boolean streaming) {
+        setWithoutVideo(!streaming || step == SHARES.length - 1 && nowMs - changedAtMs >= LOWER_WAIT_MS);
         if (!streaming) {
             step = 0;
             raiseWaitMs = RAISE_WAIT_MS;
@@ -92,6 +132,12 @@ final class LinkGuard {
             weakSinceMs = nowMs;
         } else if (nowMs - weakSinceMs >= WEAK_FOR_MS) {
             lower(nowMs, extraMs >= VERY_WEAK_MS);
+        }
+        if (weak) lastWeakMs = nowMs;
+        if (step > 0 && step < SHARES.length - 1 && nowMs - Math.max(changedAtMs, lastWeakMs) >= STUCK_MS) {
+            // Only this far: a queue that video itself keeps up must not become normal little by little.
+            normalMs = Math.max(normalMs, Math.min(provenMs + GOOD_MS, delayMs(nowMs)));
+            extraMs = delayMs(nowMs) - normalMs;
         }
         if (extraMs >= GOOD_MS) {
             good = false;

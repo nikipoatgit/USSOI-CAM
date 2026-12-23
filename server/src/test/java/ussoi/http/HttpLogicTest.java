@@ -1,5 +1,6 @@
 package ussoi.http;
 
+import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.DefaultHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpMethod;
@@ -9,10 +10,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ussoi.Config.Proxy;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -75,5 +78,50 @@ class HttpLogicTest {
                 dir.resolve("secret.txt").toString()}) {
             assertEquals(404, files.serve(path).join().status().code(), path);
         }
+    }
+
+    @Test
+    void aFileIsReadAgainOnlyAfterItChanged(@TempDir Path root) throws Exception {
+        Path page = Files.writeString(root.resolve("index.html"), "old");
+        StaticFiles files = new StaticFiles(root, Runnable::run);
+        byte[] first = files.serve("/").join().content().array();
+        assertSame(first, files.serve("/").join().content().array(), "all downloads share one copy");
+        Files.writeString(page, "newer");
+        assertEquals("newer", files.serve("/").join().content().toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void connectionsAreLimitedPerAddressAndInTotal() throws Exception {
+        ConnectionLimit limit = new ConnectionLimit(5, 2);
+        InetAddress one = InetAddress.getByName("192.0.2.1");
+        InetAddress local = InetAddress.getByName("127.0.0.1");
+        assertTrue(limit.tryOpen(one) && limit.tryOpen(one));
+        assertFalse(limit.tryOpen(one));
+        limit.release(one);
+        assertTrue(limit.tryOpen(one));
+        assertTrue(limit.tryOpen(InetAddress.getByName("2001:db8::1")));
+        assertTrue(limit.tryOpen(local) && limit.tryOpen(local), "everybody behind a proxy has this address");
+        assertFalse(limit.tryOpen(local), "but the total counts");
+    }
+
+    @Test
+    void anUnfinishedRequestEndsTheConnectionHoweverItTrickles() {
+        EmbeddedChannel channel = new EmbeddedChannel(new RequestDeadline(1000));
+        channel.freezeTime();
+        RequestDeadline deadline = channel.pipeline().get(RequestDeadline.class);
+        channel.writeInbound("complete");
+        deadline.requestComplete();
+        channel.advanceTimeBy(5, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+        assertTrue(channel.isOpen(), "waiting for the next request is no offence");
+        for (int i = 0; i < 9; i++) {
+            channel.writeInbound("x");
+            channel.advanceTimeBy(100, TimeUnit.MILLISECONDS);
+            channel.runScheduledPendingTasks();
+            assertTrue(channel.isOpen());
+        }
+        channel.advanceTimeBy(100, TimeUnit.MILLISECONDS);
+        channel.runScheduledPendingTasks();
+        assertFalse(channel.isOpen());
     }
 }

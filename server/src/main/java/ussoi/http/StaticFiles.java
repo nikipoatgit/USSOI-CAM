@@ -9,11 +9,17 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
-/** The built web UI. Its files are read on a thread pool of their own, never on an event loop. */
+/**
+ * The built web UI. Its files are read on a thread pool of their own, never on an event loop. They stay in memory, so
+ * that many slow downloads share one copy.
+ */
 public final class StaticFiles {
     private static final Map<String, String> TYPES = Map.ofEntries(
             Map.entry("html", "text/html; charset=utf-8"), Map.entry("js", "text/javascript; charset=utf-8"),
@@ -26,6 +32,9 @@ public final class StaticFiles {
             Map.entry("txt", "text/plain; charset=utf-8"));
     private static final Logger log = LoggerFactory.getLogger(StaticFiles.class);
 
+    private record Loaded(FileTime changed, long size, byte[] content) {}
+
+    private final Map<Path, Loaded> loaded = new ConcurrentHashMap<>();
     private final Path root;
     private final Executor reader;
 
@@ -49,7 +58,7 @@ public final class StaticFiles {
             }
             String name = file.getFileName().toString();
             String type = TYPES.getOrDefault(name.substring(name.lastIndexOf('.') + 1), "application/octet-stream");
-            FullHttpResponse response = Http.response(200, type, Files.readAllBytes(file));
+            FullHttpResponse response = Http.response(200, type, content(file));
             // Vite puts a content hash in every name under assets/.
             boolean hashed = path.startsWith("/assets/") && !name.equals("index.html");
             response.headers().set(HttpHeaderNames.CACHE_CONTROL,
@@ -59,6 +68,16 @@ public final class StaticFiles {
             log.warn("cannot read a web file: {}", e.toString());
             return Http.text(500, "Cannot read the file");
         }
+    }
+
+    private byte[] content(Path file) throws IOException {
+        BasicFileAttributes now = Files.readAttributes(file, BasicFileAttributes.class);
+        Loaded known = loaded.get(file);
+        if (known == null || known.size != now.size() || !known.changed.equals(now.lastModifiedTime())) {
+            known = new Loaded(now.lastModifiedTime(), now.size(), Files.readAllBytes(file));
+            loaded.put(file, known);
+        }
+        return known.content;
     }
 
     /** The file inside the root, or null. Links that lead outside do not count. */

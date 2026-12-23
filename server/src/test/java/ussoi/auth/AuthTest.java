@@ -85,4 +85,25 @@ class AuthTest {
         assertFalse(limiter.tryAcquire("2001:db8:1:2:ffff::9"));
         assertTrue(limiter.tryAcquire("2001:db8:1:3::1"));
     }
+
+    @Test
+    void oneIpv6SiteCannotGuessWithAllItsNetworks() {
+        RateLimiter limiter = new RateLimiter(2, 1000, now::get);
+        int allowed = 0;
+        for (int i = 0; i < 50; i++) if (limiter.tryAcquire("2001:db8:1:" + Integer.toHexString(i) + "::1")) allowed++;
+        assertEquals(10, allowed);
+        assertTrue(limiter.tryAcquire("2001:db8:2:1::1"), "another site is not affected");
+        limiter.release("2001:db8:1:0::1");
+        assertTrue(limiter.tryAcquire("2001:db8:1:99::1"), "a success gives the attempt back to the site too");
+        now.addAndGet(1000);
+        assertTrue(limiter.tryAcquire("2001:db8:1:0::1"));
+    }
+
+    @Test
+    void manyAddressesDoNotLockOthersOut() {
+        RateLimiter limiter = new RateLimiter(1, 1000, now::get);
+        for (int i = 0; i < 12_000; i++) assertTrue(limiter.tryAcquire("10." + (i >> 16) + "." + (i >> 8 & 255) + "." + (i & 255)));
+        assertTrue(limiter.tryAcquire("192.0.2.1"));
+        assertFalse(limiter.tryAcquire("192.0.2.1"));
+    }
 }

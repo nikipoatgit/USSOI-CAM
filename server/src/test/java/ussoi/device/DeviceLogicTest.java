@@ -54,25 +54,56 @@ class DeviceLogicTest {
         }
     }
 
+    private static String add(PendingRequests pending, String peer, String user, String id, String command) {
+        return pending.add(new Pending(peer, user, id, command)).orElseThrow().phoneId();
+    }
+
     @Test
     void sameIdFromTwoBrowsersStaysApart() {
         PendingRequests pending = new PendingRequests();
-        String a = pending.add(new Pending("p-a", "1", "get_info")).orElseThrow();
-        String b = pending.add(new Pending("p-b", "1", "get_info")).orElseThrow();
+        String a = add(pending, "p-a", "u", "1", "stop_stream");
+        String b = add(pending, "p-b", "u", "1", "stop_stream");
         assertNotEquals(a, b);
         assertEquals("1", PendingRequests.originalId(a));
-        assertEquals("p-b", pending.take(b).orElseThrow().peerId());
-        assertTrue(pending.take(b).isEmpty());
+        assertEquals("p-b", pending.take(b).getFirst().peerId());
+        assertNull(pending.take(b));
         pending.dropPeer("p-a");
         assertTrue(pending.takeAll().isEmpty());
     }
 
     @Test
-    void waitingRequestsAreLimited() {
+    void waitingCommandsAreLimitedPerUserAndInTotal() {
         PendingRequests pending = new PendingRequests();
-        for (int i = 0; i < PendingRequests.MAX; i++) assertTrue(pending.add(new Pending("p", "r" + i, "c")).isPresent());
-        assertTrue(pending.add(new Pending("p", "x", "c")).isEmpty());
-        assertEquals(PendingRequests.MAX, pending.takeAll().size());
+        for (int i = 0; i < PendingRequests.MAX; i++) {
+            add(pending, "p" + i, "u" + i / PendingRequests.MAX_PER_USER, "r" + i, "c");
+            if (i == PendingRequests.MAX_PER_USER - 1) {
+                assertTrue(pending.add(new Pending("p-other", "u0", "x", "c")).isEmpty(), "another connection does not help");
+            }
+        }
+        assertTrue(pending.add(new Pending("p", "new", "x", "c")).isEmpty());
+        assertTrue(pending.add(new Pending("p", "new", "x", "get_info")).isPresent());
+        assertEquals(PendingRequests.MAX + 1, pending.takeAll().size());
+    }
+
+    @Test
+    void viewersAskingForDetailsCannotKeepOperatorsOut() {
+        PendingRequests pending = new PendingRequests();
+        int forwarded = 0;
+        for (int user = 0; user < 20; user++) {
+            for (int i = 0; i < 50; i++) {
+                var added = pending.add(new Pending("p" + user, "viewer" + user, "i" + i, "get_info"));
+                if (added.isPresent() && added.get().forward()) forwarded++;
+            }
+        }
+        assertEquals(1, forwarded, "the phone gets one at a time");
+        String stop = add(pending, "p-op", "op", "1", "stop_stream");
+        assertEquals(1, pending.take(stop).size());
+
+        // The one who asked first leaves; its answer still serves the others, and only then the phone is asked again.
+        pending.dropPeer("p0");
+        String info = add(pending, "p-op", "op", "2", "get_info");
+        assertEquals(19 * PendingRequests.MAX_PER_USER + 1, pending.take(info).size());
+        assertTrue(pending.add(new Pending("p-op", "op", "3", "get_info")).orElseThrow().forward());
     }
 
     @Test

@@ -41,6 +41,7 @@ Both use `StateMachine.js`: a transition table, illegal events ignored and logge
   - All resources of one try live in an `attempt`, closed by `#release()`. Its `MediaConnection` calls nobody after `close()`; code that awaited something must check `#current(attempt)`.
   - Stop waits for a pending `start_stream` before sending `stop_stream`.
   - If only the control link drops, the picture stays as long as the phone sends. When the link is back and the phone reports `OFF`, the same stream is started again.
+  - The phone's state counts only while it is online. Before that the server sends the last one it knows, which may be old.
   - Lost media goes to `RECOVERING` for 10 s, because the phone's reason or the news of a dropped control link may arrive after the media closed.
 
 ## Look

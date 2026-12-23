@@ -7,6 +7,7 @@ import com.github.nikipo.ussoi.logging.AppLog;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
 import ussoi.v1.Telemetry;
@@ -20,9 +21,10 @@ public final class TelemetryReader {
     private final TrafficMeter traffic = new TrafficMeter();
     private final Set<String> reported = new HashSet<>();
 
-    public TelemetryReader(Context context, Looper looper) {
+    /** @param slowReads for readings that would hold up the control thread */
+    public TelemetryReader(Context context, Looper looper, Executor slowReads) {
         power = new PowerReader(context);
-        radio = new RadioReader(context);
+        radio = new RadioReader(context, slowReads);
         location = new LocationReader(context, looper);
     }
 

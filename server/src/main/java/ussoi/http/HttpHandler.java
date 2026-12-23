@@ -36,6 +36,12 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, FullHttpRequest request) {
         Channel channel = ctx.channel();
+        channel.pipeline().get(RequestDeadline.class).requestComplete();
+        if (!Http.begin(channel)) {
+            log.debug("closing a connection that did not wait for its answer");
+            ctx.close();
+            return;
+        }
         if (!request.decoderResult().isSuccess()) {
             Http.send(channel, request, Http.text(400, "Bad request"));
             return;

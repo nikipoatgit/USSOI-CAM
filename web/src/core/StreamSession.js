@@ -63,6 +63,8 @@ export class StreamSession {
     this.iceServers = []
     this.peerId = ''
     this.linkUp = false
+    this.online = false
+    this.stopping = Promise.resolve()
     this.phonePhase = Phase.UNSPECIFIED
     this.held = false // the phone sends no video on purpose
     this.stallRestartAt = -Infinity
@@ -85,7 +87,13 @@ export class StreamSession {
     if (this.#fire('START', `mode ${StreamMode[config.mode]}`)) this.#begin(config)
   }
 
-  async stop() {
+  /** Resolves when the stream has stopped, also if it was already stopping. */
+  stop() {
+    if (!this.#in(Session.STOPPING)) this.stopping = this.#stop()
+    return this.stopping
+  }
+
+  async #stop() {
     const attempt = this.attempt
     if (!this.#fire('STOP', 'operator')) return
     this.#release(attempt)
@@ -117,17 +125,24 @@ export class StreamSession {
       // The picture may outlive the control link. The server tells the phone to stop this stream,
       // so it is started again as soon as the link is back and the phone is free.
       this.attempt.orphaned = true
+      this.attempt.restart = true
     }
   }
 
   // ---- Phone ----
+
+  /** Whether the phone is connected to the ground station. Its state is known only then. */
+  phoneOnline(online) {
+    this.online = online
+    if (!online) this.phonePhase = Phase.UNSPECIFIED
+  }
 
   deviceState(stream) {
     this.phonePhase = stream?.phase ?? Phase.UNSPECIFIED
     this.held = Boolean(stream?.paused || stream?.linkPaused)
     if (!stream || !this.#in(Session.NEGOTIATING, Session.LIVE, Session.RECOVERING)) return
     const { attempt } = this
-    if (attempt.orphaned) {
+    if (attempt.orphaned || (attempt.restart && this.#phoneFree())) {
       this.#restartIfPhoneFree()
     } else if (stream.phase === Phase.FAILED) {
       attempt.phoneActive = false
@@ -164,7 +179,8 @@ export class StreamSession {
       config,
       starting: null, // settles when start_stream is answered
       phoneActive: false, // the phone may be streaming for us and has to be told to stop
-      orphaned: false,
+      orphaned: false, // the server makes the phone stop it, so this browser does not
+      restart: false, // begin again once the phone reports that it is free
       media: null, // from the phone's Ok on
       timer: null,
       stallTimer: null,
@@ -244,7 +260,7 @@ export class StreamSession {
     attempt.stallTimer = setInterval(() => {
       const now = Date.now()
       const { framesDecoded } = attempt.media.player.counters()
-      if (framesDecoded !== decoded || this.held || !this.linkUp || !this.#in(Session.LIVE)) {
+      if (framesDecoded !== decoded || this.held || !this.linkUp || !this.online || !this.#in(Session.LIVE)) {
         decoded = framesDecoded
         since = now
       } else if (now - since >= STALLED_MS && now - this.stallRestartAt >= STALL_RESTART_GAP_MS) {
@@ -256,11 +272,17 @@ export class StreamSession {
 
   async #reconnect(attempt) {
     log('warn', COMPONENT, 'no picture for 5 s, connecting again')
-    attempt.orphaned = true // so the phone's OFF starts it again
+    attempt.restart = true
     try {
       await this.control.request('stopStream')
     } catch (error) {
-      if (this.linkUp && this.#current(attempt)) this.#fail(error)
+      if (!this.linkUp || !this.#current(attempt)) return
+      // A weak link also loses this request or its answer. The phone may still have stopped, or it is tried again.
+      if (error.code === ErrorCode.DEVICE_OFFLINE || error.code === ErrorCode.TIMEOUT) {
+        log('warn', COMPONENT, `the phone did not confirm the stop: ${error.message}`, error.requestId)
+      } else {
+        this.#fail(error)
+      }
     }
   }
 
@@ -271,7 +293,7 @@ export class StreamSession {
 
   #restartIfPhoneFree() {
     const { attempt } = this
-    if (!this.linkUp || !attempt?.orphaned || !this.#in(Session.LIVE, Session.RECOVERING)) return
+    if (!this.linkUp || !this.online || !attempt?.restart || !this.#in(Session.LIVE, Session.RECOVERING)) return
     if (!this.#phoneFree()) return
     this.#release(attempt)
     if (this.#fire('RESTART', 'the phone is free again')) this.#begin({ ...attempt.config, takeOver: false })

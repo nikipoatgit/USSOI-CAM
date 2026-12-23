@@ -54,6 +54,28 @@ public class FrameSenderTest {
     }
 
     @Test
+    public void aNewBitrateDoesNotInterruptTheVideo() {
+        key();
+        sender.setBitrate(BITRATE / 2);
+        sender.setPaused(false); // as with every step of the weak link control
+        delta();
+        assertEquals(List.of("K0", "D1"), sent);
+        assertEquals(0, keyframeRequests);
+    }
+
+    @Test
+    public void aPauseEndsWithAKeyframe() {
+        key();
+        sender.setPaused(true);
+        delta();
+        sender.setPaused(false);
+        delta();
+        key();
+        assertEquals(List.of("K0", "K1"), sent);
+        assertEquals(1, keyframeRequests);
+    }
+
+    @Test
     public void congestionSkipsToTheNextKeyframe() {
         key();
         buffered = 150_027; // the limit and the 26 bytes of the keyframe, plus one

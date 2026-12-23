@@ -24,8 +24,8 @@ Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone soc
 Video goes another way than control, but both share the phone's radio. So video has to give way:
 
 - The phone sends `LinkProbe` twice a second, never more than one at a time, and the server sends it straight back. The time this takes shows queues that the phone cannot see, such as those in the radio.
-- When the time grows, the phone lowers the video bitrate in steps (60, 35, 20, 10 % of the wanted one) and then, only if the lowest one is still too much, pauses the video. It comes back in the same steps when the link is good again. `StreamState.link_limit_bps` and `link_paused` tell the operator.
-- A data channel can stay nearly stopped after heavy loss. If live, unpaused H.264 video shows no picture for 5 s, the browser stops the stream and starts it again.
+- When the time grows, the phone lowers the video bitrate in steps (60, 35, 20, 10 % of the wanted one) and then, only if the lowest one is still too much, pauses the video. It comes back in the same steps when the link is good again, or when a pause shows that video was not the cause and the link itself is slower than before. `StreamState.link_limit_bps` and `link_paused` tell the operator.
+- A data channel can stay nearly stopped after heavy loss. If live, unpaused H.264 video shows no picture for 5 s, the browser stops the stream and starts it again. If the phone does not confirm the stop, the browser tries again later.
 - While video is paused and the control connection is lost, it stays paused until the phone is connected again.
 
 ## Finding the server on a LAN
@@ -68,6 +68,8 @@ This protects passwords from anyone who listens. It does not replace HTTPS: some
 - `Ok` means the work is done, not only accepted. For `start_stream` it means the phone is in `WAITING_PEER`.
 - State is never inferred from a response. Browsers draw `DeviceState`, which the phone sends as a full snapshot on every change. The server keeps the last `DeviceHello` and `DeviceState` and gives them to each new browser in `ServerHello`.
 - Viewers may send only `get_info`. All other requests and all `Signal` messages need operator or admin.
+- Only one `get_info` at a time goes to the phone, and its answer is for everyone who asked meanwhile. Each user may have 8 commands and 8 `get_info` waiting, and a phone 64 commands; more get `BUSY`.
+- A browser's message may have 64 KB, a phone's 1 MB. A larger one closes the socket.
 - `request_id` appears in the logs of all three sides.
 
 ## Streaming, both modes

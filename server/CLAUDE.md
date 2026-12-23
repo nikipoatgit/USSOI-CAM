@@ -28,9 +28,10 @@ Java root: `src/main/java/ussoi/`
 | `Version` | Server version (filled in from `build.gradle`) and `PROTOCOL` |
 | `http/HttpHandler` | Last handler of an HTTP connection: `/healthz`, redirect, origin check, then sockets, API or files |
 | `http/Routes` | The `/api` table: session and role check, errors to JSON |
+| `http/ConnectionLimit`, `http/RequestDeadline` | At most 2,000 connections, 100 from one address (loopback excepted), and 15 s for a request to arrive |
 | `http/SocketGate` | Who may open which WebSocket |
 | `http/Client` | Caller's address and whether it came over TLS, also behind a proxy |
-| `http/StaticFiles` | The web UI. A path without a dot in its last part gets `index.html` |
+| `http/StaticFiles` | The web UI, kept in memory until a file changes. A path without a dot in its last part gets `index.html` |
 | `api/` | Handlers: `UserApi`, `AdminApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords), challenges, rate limits |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
@@ -65,6 +66,8 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/devices/remove` | admin | `deviceId` | `{ok}` |
 | `/api/admin/connections` | admin | | `[{deviceId, name, roomId, online, browsers: [{peerId, userId, role}]}]` |
 
+- One request at a time on a connection: the next one before the answer closes it. A body may have 20 KB. Without these limits a client that never reads or never finishes could use up the memory.
+- Login attempts are limited per IPv4 address or IPv6 /64, and five times as many per /48.
 - Roles in JSON are lower case. Each role includes the ones before it: viewer, operator, admin.
 - `GET /healthz` answers `{ok, version}` without a login and is never redirected.
 - The login cookie lasts 7 days, `HttpOnly`, `SameSite=Strict`. It is `session` over HTTP, and `__Host-session` with `Secure` over HTTPS: with one name, an HTTPS login would block later HTTP logins on the same host. The database holds only hashes of session and phone tokens.
@@ -116,7 +119,7 @@ flowchart LR
 - `events` keeps logins, requests with their user, and warnings of phones for 14 days. No telemetry goes into the database.
 - `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
 - A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.
-- The last `DeviceHello` and `DeviceState` are saved, so a browser sees an offline phone's details also after a restart.
+- The last `DeviceHello` and `DeviceState` are saved when the phone connects or leaves and when the stream changes its phase, so a browser sees an offline phone's details also after a restart.
 
 ## Rules
 - Never log passwords, tokens, cookies, TURN credentials or SDP. Pass text from outside through `Text.clean` before logging or storing it.

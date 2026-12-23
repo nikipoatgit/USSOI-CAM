@@ -94,6 +94,63 @@ public class LinkGuardTest {
     }
 
     @Test
+    public void bringsVideoBackWhenTheLinkItselfBecameSlower() {
+        run(5, 60);
+        run(14, 400);
+        assertEquals(0, share);
+        run(60, 400);
+        assertEquals(100, share);
+        run(60, 400);
+        assertEquals(100, share);
+    }
+
+    @Test
+    public void worksOnALinkThatIsAlwaysVerySlow() {
+        run(14, 950);
+        run(90, 950);
+        assertEquals(100, share);
+    }
+
+    @Test
+    public void oneLuckyAnswerDoesNotKeepVideoDown() {
+        run(10, 190);
+        run(1, 30);
+        run(5, 190);
+        run(4, 700);
+        assertTrue(share < 100);
+        run(60, 190);
+        assertEquals(100, share);
+    }
+
+    @Test
+    public void severalLuckyAnswersDoNotKeepVideoDownForGood() {
+        run(10, 30);
+        run(3, 500);
+        int lowered = share;
+        assertTrue(lowered > 0 && lowered < 100);
+        run(25, 190);
+        assertEquals(lowered, share);
+        run(40, 190);
+        assertEquals(100, share);
+    }
+
+    @Test
+    public void aQueueOfTheVideoItselfDoesNotBecomeNormal() {
+        run(10, 50);
+        // Each time video goes up, the delay does too.
+        for (int i = 0; i < 20; i++) run(30, share == 100 ? 600 : share >= 35 ? 250 : 60);
+        run(3, 600);
+        assertTrue(share < 100);
+    }
+
+    @Test
+    public void staysPausedWhileCommandsHardlyGetThrough() {
+        run(5, 50);
+        run(60, 4_000);
+        assertEquals(0, share);
+    }
+
+    @Test
     public void doesNothingUntilTheServerHasAnswered() {
         run(20, NEVER);
         assertEquals(100, share);

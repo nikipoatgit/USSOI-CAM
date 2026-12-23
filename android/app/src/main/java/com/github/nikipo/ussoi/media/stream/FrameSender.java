@@ -42,6 +42,7 @@ final class FrameSender {
     }
 
     void setPaused(boolean paused) {
+        if (this.paused == paused) return;
         this.paused = paused;
         needKeyframe = true;
     }

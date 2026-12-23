@@ -91,7 +91,11 @@ public final class UssoiService extends Service {
         // Android restarts a killed service with a null intent.
         String action = intent == null ? null : intent.getAction();
         AppLog.i("service", "command " + (action == null ? "restart after process end" : action));
-        if (ACTION_STOP.equals(action)) {
+        if (session == null && !Settings.isAvailable(this)) {
+            enterForeground();
+            StayConnected.watch(this);
+            end("The phone's key store does not answer. The app tries again in 10 minutes, or when you open it.");
+        } else if (ACTION_STOP.equals(action)) {
             requestStop();
         } else if (ACTION_REFRESH.equals(action)) {
             if (session == null) {

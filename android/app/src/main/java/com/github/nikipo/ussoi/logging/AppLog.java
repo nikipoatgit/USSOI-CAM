@@ -119,7 +119,13 @@ public final class AppLog {
     }
 
     private static RotatingLog openChosen(Context app, Supplier<DocumentFile> folder) {
-        DocumentFile dir = folder.get();
+        DocumentFile dir;
+        try {
+            dir = folder.get();
+        } catch (RuntimeException e) {
+            Log.w("ussoi.log", "Cannot read which log folder was chosen; logging to app storage", e);
+            return null;
+        }
         return dir == null ? null : new RotatingLog(new SafLogStore(app, dir), MAX_FILES, MAX_BYTES);
     }
 

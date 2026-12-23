@@ -13,11 +13,22 @@ import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
+import io.netty.util.AttributeKey;
 
 import java.nio.charset.StandardCharsets;
 
-/** Sending responses. */
+/** Sending responses, one request at a time. */
 final class Http {
+    private static final AttributeKey<Boolean> ANSWERING = AttributeKey.valueOf("ussoi.answering");
+
+    /**
+     * False if the last request is not answered yet. Without this a client could send thousands of requests, read no
+     * answer and fill the memory with them. Browsers, phones and proxies wait for each answer.
+     */
+    static boolean begin(Channel channel) {
+        return !Boolean.TRUE.equals(channel.attr(ANSWERING).getAndSet(true));
+    }
+
     static FullHttpResponse response(int status, String type, byte[] body) {
         FullHttpResponse response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,
                 HttpResponseStatus.valueOf(status), Unpooled.wrappedBuffer(body));
@@ -45,6 +56,7 @@ final class Http {
         boolean keepAlive = HttpUtil.isKeepAlive(request);
         HttpUtil.setKeepAlive(response, keepAlive);
         ChannelFuture sent = channel.writeAndFlush(response);
+        sent.addListener(done -> channel.attr(ANSWERING).set(false));
         if (!keepAlive) sent.addListener(ChannelFutureListener.CLOSE);
     }
 

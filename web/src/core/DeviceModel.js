@@ -74,7 +74,9 @@ export class DeviceModel {
           device: value.device ?? this.view.device,
           state: value.deviceState ?? null,
         })
-        this.session.deviceState(value.deviceState?.stream)
+        this.session.phoneOnline(value.deviceOnline)
+        // Without the phone this is only what the server remembers.
+        if (value.deviceOnline) this.session.deviceState(value.deviceState?.stream)
         this.greeting = value
         // Repeated on a long connection, to replace TURN credentials before they expire.
         if (this.view.link === Link.READY) this.session.linkReady(value)
@@ -97,6 +99,7 @@ export class DeviceModel {
         break
       case 'deviceOnline':
         this.#set({ online: value.online })
+        this.session.phoneOnline(value.online)
         this.#note(value.online ? Level.INFO : Level.WARN, 'phone', value.online ? 'The phone is online.' : 'The phone went offline.')
         break
       default:

@@ -2,6 +2,7 @@ package ussoi;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.ByteString;
 import com.google.protobuf.UnknownFieldSet;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,12 +16,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -418,5 +423,58 @@ class ServerIntegrationTest {
         }
         assertEquals(429, status);
         assertEquals(404, post("/api/nothing", admin, Map.of()).status);
+    }
+
+    @Test
+    void aViewerCanSendThePhoneNothingButAPlainQuestion() throws Exception {
+        String viewer = addUser("view", "viewer");
+        TestSocket phone = phone(phoneToken());
+        TestSocket page = browser(viewer);
+        page.await(Envelope.BodyCase.SERVER_HELLO);
+        UnknownFieldSet padding = UnknownFieldSet.newBuilder().addField(500, UnknownFieldSet.Field.newBuilder()
+                .addLengthDelimited(ByteString.copyFrom(new byte[60_000])).build()).build();
+        page.send(request("1", info().setUnknownFields(padding)));
+        assertTrue(phone.await(Envelope.BodyCase.REQUEST).getSerializedSize() < 100);
+        page.send(request("2", info().setUnknownFields(padding)).setUnknownFields(padding));
+        page.closeCode();
+        assertEquals(Envelope.BodyCase.PEER_GONE, Envelope.parseFrom(phone.nextBytes()).getBodyCase(),
+                "too large, so the phone sees only that the browser left");
+    }
+
+    @Test
+    void aRunningStreamIsRememberedAtOnce() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().setStream(
+                StreamState.newBuilder().setPhase(StreamState.Phase.PHASE_LIVE))));
+        // Read past the server, as after a crash, when it had no chance to save anything more.
+        StreamState.Phase saved = null;
+        try (Connection db = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("data/ussoi.db"))) {
+            for (int i = 0; i < 100 && saved != StreamState.Phase.PHASE_LIVE; i++) {
+                Thread.sleep(20);
+                try (ResultSet row = db.createStatement().executeQuery("SELECT last_state FROM devices")) {
+                    byte[] state = row.next() ? row.getBytes(1) : null;
+                    if (state != null) saved = DeviceState.parseFrom(state).getStream().getPhase();
+                }
+            }
+        }
+        assertEquals(StreamState.Phase.PHASE_LIVE, saved);
+    }
+
+    @Test
+    void aClientThatDoesNotWaitForAnswersIsClosed() throws Exception {
+        try (Socket raw = new Socket("127.0.0.1", server.httpPort())) {
+            raw.setSoTimeout(5000);
+            byte[] requests = "GET / HTTP/1.1\r\nHost: x\r\n\r\n".repeat(1000).getBytes(StandardCharsets.US_ASCII);
+            int answers = 0;
+            try {
+                raw.getOutputStream().write(requests);
+                BufferedReader in = new BufferedReader(new InputStreamReader(raw.getInputStream()));
+                for (String line = in.readLine(); line != null; line = in.readLine()) if (line.startsWith("HTTP/1.1")) answers++;
+            } catch (SocketException reset) {
+                // closed while it was still sending
+            }
+            assertTrue(answers <= 1, answers + " answers");
+        }
+        assertEquals("admin", post("/api/user/me", admin, Map.of()).body.get("role").asText());
     }
 }

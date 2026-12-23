@@ -32,7 +32,9 @@ import ussoi.db.EventLog;
 import ussoi.db.UserStore;
 import ussoi.device.Devices;
 import ussoi.device.IceServers;
+import ussoi.http.ConnectionLimit;
 import ussoi.http.HttpHandler;
+import ussoi.http.RequestDeadline;
 import ussoi.http.Routes;
 import ussoi.http.SocketGate;
 import ussoi.http.StaticFiles;
@@ -54,7 +56,8 @@ import java.util.stream.Collectors;
 
 /** Builds the parts, connects them and opens the ports. */
 public final class Server implements AutoCloseable {
-    private static final int MAX_HTTP_BODY = 64 * 1024;
+    /** The largest is an encrypted call, see SealedRequests. */
+    private static final int MAX_HTTP_BODY = 20 * 1024;
     private static final int HTTP_IDLE_S = 60;
     private static final int CLOSE_WAIT_S = 4;  // a little longer than SocketHandler waits for its peer
     private static final Logger log = LoggerFactory.getLogger(Server.class);
@@ -66,6 +69,7 @@ public final class Server implements AutoCloseable {
             Thread.ofPlatform().name("files-", 0).daemon().factory());
     private final EventLoopGroup acceptor = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
     private final EventLoopGroup loops = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
+    private final ConnectionLimit limit = new ConnectionLimit();
     private final ChannelGroup connections = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
     /** Null when nothing is announced. */
     private LanAnnouncer lan;
@@ -171,10 +175,15 @@ public final class Server implements AutoCloseable {
                 .childHandler(new ChannelInitializer<>() {
                     @Override
                     protected void initChannel(Channel channel) {
+                        if (!limit.accept(channel)) {
+                            channel.close();
+                            return;
+                        }
                         connections.add(channel);
                         ChannelPipeline p = channel.pipeline();
                         p.addLast(HttpHandler.IDLE, new IdleStateHandler(0, 0, HTTP_IDLE_S));
                         if (tls != null) p.addLast(tls.newHandler(channel.alloc()));
+                        p.addLast(new RequestDeadline(RequestDeadline.LIMIT_MS));
                         p.addLast(new HttpServerCodec(), new HttpObjectAggregator(MAX_HTTP_BODY), new HttpHandler(shared));
                     }
                 });

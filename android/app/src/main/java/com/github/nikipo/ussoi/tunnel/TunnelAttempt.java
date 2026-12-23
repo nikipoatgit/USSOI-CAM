@@ -52,7 +52,9 @@ final class TunnelAttempt {
         this.link = link;
         this.connector = connector;
         this.listener = listener;
-        reader = new Thread(() -> openAndRead(previous), id + "-read");
+        // Not the attempt itself: Android keeps what a finished thread ran, so each retry would keep all earlier ones.
+        CountDownLatch before = previous == null ? null : previous.released;
+        reader = new Thread(() -> openAndRead(before), id + "-read");
         writer = new Thread(this::writeToDevice, id + "-write");
     }
 
@@ -86,9 +88,10 @@ final class TunnelAttempt {
         released.countDown();
     }
 
-    private void openAndRead(TunnelAttempt previous) {
+    /** @param before opens when the previous attempt has let go of the device; may be null */
+    private void openAndRead(CountDownLatch before) {
         try {
-            if (previous != null) previous.awaitRelease(PREVIOUS_RELEASE_LIMIT_MS);
+            if (before != null) before.await(PREVIOUS_RELEASE_LIMIT_MS, TimeUnit.MILLISECONDS);
             if (over.get()) return;
             link.open();
             if (over.get()) return;

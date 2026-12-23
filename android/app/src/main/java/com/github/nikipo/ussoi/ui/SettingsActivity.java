@@ -22,6 +22,7 @@ import com.github.nikipo.ussoi.databinding.RowActionBinding;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.network.VersionChecker;
 import com.github.nikipo.ussoi.service.SessionStatus;
+import com.github.nikipo.ussoi.service.StayConnected;
 import com.github.nikipo.ussoi.service.UssoiService;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.storage.StorageFolder;
@@ -61,7 +62,7 @@ public final class SettingsActivity extends AppCompatActivity {
         view = ActivitySettingsBinding.inflate(getLayoutInflater());
         setContentView(view.getRoot());
         Screens.keepClearOfSystemBars(view.getRoot());
-        settings = Settings.get(this);
+        settings = Settings.getOrReset(this);
         folder = new StorageFolder(this, settings);
 
         view.back.setOnClickListener(v -> finish());
@@ -75,6 +76,7 @@ public final class SettingsActivity extends AppCompatActivity {
         view.stayConnected.setChecked(settings.stayConnected());
         view.stayConnected.setOnCheckedChangeListener((button, on) -> {
             settings.setStayConnected(on);
+            if (StayConnected.isWanted(this)) StayConnected.watch(this);
             showNeeds();
         });
         view.autoLaunch.title.setText(R.string.auto_launch);

@@ -121,7 +121,7 @@ any -> CLOSED                                        stop
 | `ussoi-recorder` | MediaRecorder and its files |
 | `FrameRelay`'s GL thread | textures, `EncoderSink` |
 | `<tunnel id>-read`, `-write` | blocking serial I/O of one attempt |
-| `device-info`, `log-writer` | slow reads for `get_info`; log files |
+| `device-info`, `log-writer` | slow reads for `get_info`, cells before Android 10; log files |
 | OkHttp, libwebrtc | their callbacks, which only post to `control` or `ussoi-media` |
 
 Rules:
@@ -152,7 +152,8 @@ Rules:
 - From Android 11 a service restarted in the background gets no camera, sound or location. `WakeActivity`, an empty screen, opens for a moment to regain them. That needs *Display over other apps*; Android 7 to 10 need neither.
 - After Android ends the process, the restart opens the tunnels that were open. Stream and recording are not resumed.
 - An encoder never gets both camera and drawn frames: MediaTek ones keep the first pixel format and then show lines. `H264UdpPath` makes a new encoder when a recording joins.
-- `Settings` resets itself if the keystore key no longer matches. The phone then has a new `deviceId` and empty fields.
+- `Settings` resets itself if the keystore key no longer matches. The phone then has a new `deviceId` and empty fields. The key store also fails for a moment at times, mostly after a reboot: `Settings.get` then tries again for 2 s and throws `Unavailable` without deleting anything. Only the screens use `getOrReset`.
+- Android keeps the `Runnable` of a finished thread as long as the `Thread` object. Do not let it hold an earlier attempt.
 - Backup is off, so that a second phone cannot get the same `deviceId`.
 - Clear text traffic is allowed for `http://` servers on a LAN; the UI warns when the address is not a private one.
 - `ServerFinder` runs only while the setup screen is visible. Android before 14 resolves one service at a time, so `ResolveQueue` asks in turn, and up to Android 13 a multicast lock is needed. Each run needs a new listener.

@@ -93,7 +93,7 @@ public final class Session {
         login = new LoginClient(client, config);
         media = new DefaultMediaController(this.context, control.looper(),
                 new StorageFolder(this.context, settings)::videos, new MediaEvents());
-        telemetry = new TelemetryReader(this.context, control.looper());
+        telemetry = new TelemetryReader(this.context, control.looper(), slowReads);
         network = new NetworkWatcher(this.context, () -> control.post(this::onNetworkChanged));
         tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,
                 new TunnelEvents());

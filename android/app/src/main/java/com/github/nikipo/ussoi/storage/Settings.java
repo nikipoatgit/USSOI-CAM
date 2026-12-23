@@ -3,10 +3,12 @@ package com.github.nikipo.ussoi.storage;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.SystemClock;
 
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
 
+import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.tunnel.TunnelConfig;
 
 import java.io.IOException;
@@ -16,6 +18,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+
+import javax.crypto.AEADBadTagException;
 
 /** Everything the app remembers, encrypted. Safe on any thread. */
 public final class Settings {
@@ -36,6 +40,8 @@ public final class Settings {
     private static final String WAS_RUNNING = "was_running";
     private static final String ASKED_PERMISSIONS = "asked_permissions";
 
+    private static final long[] RETRY_AFTER_MS = {100, 300, 600, 1_000};
+
     private static Settings instance;
 
     private final SharedPreferences prefs;
@@ -44,25 +50,74 @@ public final class Settings {
         this.prefs = prefs;
     }
 
+    /** Android's key store did not answer. The settings are still there, so a later call may work. */
+    public static final class Unavailable extends IllegalStateException {
+        Unavailable(Throwable cause) {
+            super("Encrypted settings are not available: " + cause, cause);
+        }
+    }
+
+    /** @throws Unavailable without losing anything; for everything that runs without the user */
     public static synchronized Settings get(Context context) {
-        if (instance == null) instance = new Settings(openOrReset(context.getApplicationContext()));
+        if (instance == null) instance = new Settings(openPatiently(context.getApplicationContext()));
         return instance;
     }
 
-    private static SharedPreferences openOrReset(Context app) {
+    /** For the screens: if the key store stays broken, the user can only start again with empty settings. */
+    public static synchronized Settings getOrReset(Context context) {
         try {
-            return open(app);
-        } catch (GeneralSecurityException | IOException | RuntimeException e) {
-            // The key no longer matches the file, so its contents are lost either way.
+            return get(context);
+        } catch (Unavailable e) {
+            AppLog.e("settings", "The key store does not work, so the settings start empty", e);
+            instance = new Settings(reset(context.getApplicationContext()));
+            return instance;
+        }
+    }
+
+    public static boolean isAvailable(Context context) {
+        try {
+            get(context);
+            return true;
+        } catch (Unavailable e) {
+            return false;
+        }
+    }
+
+    /** The key store sometimes fails for a moment, mostly just after a reboot. That is no reason to delete anything. */
+    private static SharedPreferences openPatiently(Context app) {
+        for (int attempt = 0; ; attempt++) {
             try {
-                app.deleteSharedPreferences(FILE);
-                KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
-                keys.load(null);
-                keys.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS);
                 return open(app);
-            } catch (GeneralSecurityException | IOException again) {
-                throw new IllegalStateException("Encrypted settings are not available", again);
+            } catch (GeneralSecurityException | IOException | RuntimeException e) {
+                if (contentsAreLost(e)) {
+                    AppLog.e("settings", "The stored settings cannot be decrypted any more, so they start empty", e);
+                    return reset(app);
+                }
+                if (attempt == RETRY_AFTER_MS.length) throw new Unavailable(e);
+                SystemClock.sleep(RETRY_AFTER_MS[attempt]);
             }
+        }
+    }
+
+    /** Whether the key does not match the file, or the file is damaged. */
+    static boolean contentsAreLost(Throwable error) {
+        for (Throwable e = error; e != null; e = e.getCause()) {
+            // The second one is inside the encryption library, under a name of its own.
+            if (e instanceof AEADBadTagException
+                    || e.getClass().getSimpleName().equals("InvalidProtocolBufferException")) return true;
+        }
+        return false;
+    }
+
+    private static SharedPreferences reset(Context app) {
+        try {
+            app.deleteSharedPreferences(FILE);
+            KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
+            keys.load(null);
+            keys.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS);
+            return open(app);
+        } catch (GeneralSecurityException | IOException e) {
+            throw new Unavailable(e);
         }
     }
 

@@ -9,10 +9,18 @@ import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.SystemClock;
 import android.telephony.CellInfo;
 import android.telephony.CellSignalStrength;
 import android.telephony.SignalStrength;
 import android.telephony.TelephonyManager;
+
+import com.github.nikipo.ussoi.logging.AppLog;
+
+import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import ussoi.v1.Telemetry;
 
@@ -20,13 +28,21 @@ import ussoi.v1.Telemetry;
 final class RadioReader {
 
     private static final int WIFI_UNKNOWN = -127;
+    private static final long CELLS_OLD_MS = 15_000;
 
     private final Context context;
     private final ConnectivityManager connectivity;
     private final TelephonyManager telephony;
+    private final Executor slowReads;
+    private final AtomicBoolean readingCells = new AtomicBoolean();
+    /** The strongest cell of the last background reading. */
+    private volatile Integer cellsDbm;
+    private volatile long cellsReadAtMs;
 
-    RadioReader(Context context) {
+    /** @param slowReads for calls that may wait for the modem */
+    RadioReader(Context context, Executor slowReads) {
         this.context = context;
+        this.slowReads = slowReads;
         connectivity = context.getSystemService(ConnectivityManager.class);
         telephony = context.getSystemService(TelephonyManager.class);
     }
@@ -60,21 +76,44 @@ final class RadioReader {
         return info == null || info.getRssi() <= WIFI_UNKNOWN ? null : info.getRssi();
     }
 
-    @SuppressLint("MissingPermission")
     private Integer cellDbm() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return cellDbmBeforeAndroid10();
         int best = Integer.MIN_VALUE;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            SignalStrength signal = telephony.getSignalStrength();
-            if (signal != null) {
-                for (CellSignalStrength cell : signal.getCellSignalStrengths()) best = better(best, cell.getDbm());
-            }
-        } else if (Permissions.has(context, Manifest.permission.ACCESS_FINE_LOCATION)
-                && telephony.getAllCellInfo() != null) {
-            for (CellInfo cell : telephony.getAllCellInfo()) {
-                if (cell.isRegistered()) best = better(best, CellReader.dbm(cell));
-            }
+        SignalStrength signal = telephony.getSignalStrength();
+        if (signal != null) {
+            for (CellSignalStrength cell : signal.getCellSignalStrengths()) best = better(best, cell.getDbm());
         }
         return best == Integer.MIN_VALUE ? null : best;
+    }
+
+    /** Here Android may ask the modem and wait seconds for it, so this returns what the last reading found. */
+    private Integer cellDbmBeforeAndroid10() {
+        if (!Permissions.has(context, Manifest.permission.ACCESS_FINE_LOCATION)) return null;
+        if (readingCells.compareAndSet(false, true)) {
+            try {
+                slowReads.execute(this::readCells);
+            } catch (RejectedExecutionException e) {
+                readingCells.set(false); // the session is ending
+            }
+        }
+        return SystemClock.elapsedRealtime() - cellsReadAtMs < CELLS_OLD_MS ? cellsDbm : null;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void readCells() {
+        int best = Integer.MIN_VALUE;
+        try {
+            List<CellInfo> cells = telephony.getAllCellInfo();
+            if (cells != null) {
+                for (CellInfo cell : cells) if (cell.isRegistered()) best = better(best, CellReader.dbm(cell));
+            }
+        } catch (RuntimeException e) {
+            AppLog.w("telemetry", "cells cannot be read: " + e);
+        } finally {
+            cellsDbm = best == Integer.MIN_VALUE ? null : best;
+            cellsReadAtMs = SystemClock.elapsedRealtime();
+            readingCells.set(false);
+        }
     }
 
     private static int better(int best, int dbm) {

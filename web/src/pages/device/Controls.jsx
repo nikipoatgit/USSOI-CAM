@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { RecordingState_Phase as RecPhase } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { duration } from '../../core/format.js'
 import { Session } from '../../core/StreamSession.js'
@@ -74,10 +75,13 @@ export default function Controls({ model, view, reasons, choices, listening, set
 /** Recording runs on the phone and is independent of the stream and of this browser. */
 function Recording({ model, view, reasons, choices, stopsStream }) {
   const recording = view.state?.recording
+  const [waiting, setWaiting] = useState(false)
   const start = async () => {
     const request = { video: choices.record, audio: choices.recordAudio, mode: choices.streamMode }
     if (stopsStream) {
+      setWaiting(true)
       await model.session.stop()
+      setWaiting(false)
       if (model.session.snapshot().state !== Session.IDLE) return // it says why
     }
     await model.command('Starting the recording', 'startRecording', request)
@@ -100,7 +104,7 @@ function Recording({ model, view, reasons, choices, stopsStream }) {
   }
   if (reasons.viewer) return null
   return (
-    <Button reason={reasons.startRecording || choices.missing} onClick={start}>
+    <Button reason={(waiting && 'The stream is stopping.') || reasons.startRecording || choices.missing} onClick={start}>
       Record
     </Button>
   )

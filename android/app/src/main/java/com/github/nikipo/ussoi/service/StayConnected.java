@@ -36,7 +36,8 @@ public final class StayConnected extends BroadcastReceiver {
         return Settings.canDrawOverlays(context);
     }
 
-    static void watch(Context context) {
+    /** Also when the user turns Stay connected on while the service runs: the alarm ends while it is off. */
+    public static void watch(Context context) {
         context.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
                 SystemClock.elapsedRealtime() + CHECK_MS, alarm(context));
     }
@@ -52,7 +53,13 @@ public final class StayConnected extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (!isWanted(context)) return;
+        try {
+            if (!isWanted(context)) return;
+        } catch (com.github.nikipo.ussoi.storage.Settings.Unavailable e) {
+            AppLog.w("service", "settings cannot be read yet, looking again later: " + e.getMessage());
+            watch(context);
+            return;
+        }
         watch(context);
         if (UssoiService.isRunning()) return;
         AppLog.i("service", "starting again after " + intent.getAction());

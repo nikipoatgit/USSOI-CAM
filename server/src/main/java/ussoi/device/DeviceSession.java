@@ -19,6 +19,7 @@ import ussoi.v1.DeviceState;
 import ussoi.v1.Envelope;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
+import ussoi.v1.GetInfo;
 import ussoi.v1.PeerGone;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
@@ -150,6 +151,7 @@ public final class DeviceSession {
         state = envelope.getDeviceState();
         if (previous == null || previous.getStream().getPhase() != state.getStream().getPhase()) {
             log.info("{}: stream is now {}", deviceId, state.getStream().getPhase());
+            save();  // after a crash browsers would otherwise be told that a running stream is off
         }
         broadcast(envelope);
         registerTunnels();
@@ -195,15 +197,20 @@ public final class DeviceSession {
 
     private void onResponse(Envelope envelope) {
         String phoneId = envelope.getRequestId();
-        pending.take(phoneId).ifPresentOrElse(p -> {
-            boolean failed = envelope.getResponse().hasError();
+        List<Pending> waiting = pending.take(phoneId);
+        if (waiting == null) {
+            log.warn("{}: answer nobody waits for, dropped rid={}", deviceId, Text.clean(phoneId, 80));
+            return;
+        }
+        boolean failed = envelope.getResponse().hasError();
+        for (Pending p : waiting) {
             log.info("{}: {} answered {} rid={}", deviceId, p.command(),
                     failed ? envelope.getResponse().getError().getCode() : "ok", p.requestId());
             Browser asker = browsers.get(p.peerId());
             if (asker != null) {
                 asker.peer().send(envelope.toBuilder().setPeerId(p.peerId()).setRequestId(p.requestId()).build());
             }
-        }, () -> log.warn("{}: answer nobody waits for, dropped rid={}", deviceId, Text.clean(phoneId, 80)));
+        }
     }
 
     private void onPhoneSignal(Envelope envelope) {
@@ -255,18 +262,22 @@ public final class DeviceSession {
             refuse(browser, rid, command, refusal.code, refusal.message);
             return;
         }
-        String phoneId = pending.add(new Pending(browser.peerId(), rid, command)).orElse(null);
-        if (phoneId == null) {
+        PendingRequests.Added added = pending.add(new Pending(browser.peerId(), browser.userId(), rid, command)).orElse(null);
+        if (added == null) {
             refuse(browser, rid, command, ErrorCode.ERROR_CODE_BUSY, "Too many requests are waiting for the phone. Try again shortly.");
             return;
         }
+        if (!added.forward()) return;
         log.info("{}: {} from {} user={} rid={}", deviceId, command, browser.peerId(), browser.userId(), rid);
         if (!request.hasGetInfo()) {
             events.add(EventLog.Level.INFO, "request", command, deviceId, browser.userId(), rid);
         }
-        loop.schedule(() -> onTimeout(phoneId), REQUEST_TIMEOUT_S, TimeUnit.SECONDS);
-        phone.send(envelope.toBuilder().setPeerId(browser.peerId()).setRequestId(phoneId)
-                .setRequest(limitTakeOver(browser, request)).build());
+        loop.schedule(() -> onTimeout(added.phoneId()), REQUEST_TIMEOUT_S, TimeUnit.SECONDS);
+        // Viewers may send get_info, so nothing of theirs is passed on.
+        Envelope.Builder forPhone = request.hasGetInfo()
+                ? envelope().setRequest(Request.newBuilder().setGetInfo(GetInfo.getDefaultInstance()))
+                : envelope.toBuilder().setRequest(limitTakeOver(browser, request));
+        phone.send(forPhone.setPeerId(browser.peerId()).setRequestId(added.phoneId()).build());
     }
 
     /** Why this request may not go to the phone, or null if it may. */
@@ -291,8 +302,11 @@ public final class DeviceSession {
     }
 
     private void onTimeout(String phoneId) {
-        pending.take(phoneId).ifPresent(p -> answerError(p, ErrorCode.ERROR_CODE_TIMEOUT,
-                "The phone did not answer within " + REQUEST_TIMEOUT_S + " seconds."));
+        List<Pending> waiting = pending.take(phoneId);
+        if (waiting == null) return;
+        for (Pending p : waiting) {
+            answerError(p, ErrorCode.ERROR_CODE_TIMEOUT, "The phone did not answer within " + REQUEST_TIMEOUT_S + " seconds.");
+        }
     }
 
     /** The proto field name, for logs. */
@@ -388,7 +402,7 @@ public final class DeviceSession {
 
     private void refuse(Browser browser, String rid, String command, ErrorCode code, String message) {
         // Browsers also use get_info to test a silent connection, every 15 s while the phone is offline.
-        Level level = command.equals("get_info") && code == ErrorCode.ERROR_CODE_DEVICE_OFFLINE ? Level.DEBUG : Level.WARN;
+        Level level = command.equals(PendingRequests.GET_INFO) ? Level.DEBUG : Level.WARN;
         log.atLevel(level).log("{}: {} from {} failed: {} rid={}", deviceId, command, browser.peerId(), code, Text.clean(rid, MAX_REQUEST_ID));
         browser.peer().send(envelope().setPeerId(browser.peerId()).setRequestId(rid)
                 .setResponse(Response.newBuilder().setError(Error.newBuilder().setCode(code).setMessage(message)))

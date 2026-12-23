@@ -56,7 +56,7 @@ public final class MainActivity extends AppCompatActivity {
         view = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(view.getRoot());
         Screens.keepClearOfSystemBars(view.getRoot());
-        settings = Settings.get(this);
+        settings = Settings.getOrReset(this);
         startAfterPermissions = state != null && state.getBoolean(START_AFTER_PERMISSIONS);
 
         picker = new ServerPicker(view, settings, state != null && state.getBoolean(TYPING_ADDRESS));

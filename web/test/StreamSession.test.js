@@ -42,6 +42,7 @@ beforeEach(() => {
     createPlayer: (options) => players[players.push({ options, packets: [], start() { this.started = true }, push(p) { this.packets.push(p) }, decoded: 0, counters() { return { framesDecoded: this.decoded } }, close() { this.closed = true } }) - 1],
     checkH264: () => h264Problem,
   })
+  session.phoneOnline(true)
   session.linkReady({ peerId: 'me', iceServers: [] })
   session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
 })
@@ -231,6 +232,74 @@ describe('StreamSession', () => {
     expect(names()).toEqual(['startStream', 'stopStream', 'startStream'])
     expect(state()).toBe(Session.NEGOTIATING)
     expect(peers[0].closed).toBe(true)
+  })
+
+  it.each([ErrorCode.DEVICE_OFFLINE, ErrorCode.TIMEOUT])('survives a stalled picture when the phone misses the stop, code %i', async (code) => {
+    await live(StreamMode.H264_UDP)
+    control.answers.stopStream = () => Promise.reject(new OperatorError(code, 'lost'))
+    await vi.advanceTimersByTimeAsync(7_000)
+    expect(names()).toEqual(['startStream', 'stopStream'])
+    expect(state()).toBe(Session.LIVE)
+    session.phoneOnline(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(names().length).toBe(2)
+    session.phoneOnline(true)
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me' })
+    await vi.advanceTimersByTimeAsync(7_000)
+    expect(names()).toEqual(['startStream', 'stopStream', 'stopStream'])
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    expect(names().at(-1)).toBe('startStream')
+    expect(state()).toBe(Session.NEGOTIATING)
+  })
+
+  it('still tells the phone when the operator stops after a missed stop, and notices a take over', async () => {
+    const lost = () => Promise.reject(new OperatorError(ErrorCode.TIMEOUT, 'lost'))
+    await live(StreamMode.H264_UDP)
+    control.answers.stopStream = lost
+    await vi.advanceTimersByTimeAsync(7_000)
+    control.answers = {}
+    await session.stop()
+    expect(names()).toEqual(['startStream', 'stopStream', 'stopStream'])
+    expect(state()).toBe(Session.IDLE)
+
+    await vi.advanceTimersByTimeAsync(20_000)
+    await live(StreamMode.H264_UDP)
+    control.answers.stopStream = lost
+    await vi.advanceTimersByTimeAsync(7_000)
+    session.deviceState({ phase: Phase.STARTING, ownerPeerId: 'other' })
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { code: ErrorCode.BUSY } })
+  })
+
+  it('does not trust the last known state while the phone is away', async () => {
+    await live()
+    session.linkLost()
+    session.phoneOnline(false)
+    session.linkReady({ peerId: 'me2', iceServers: [] })
+    expect(state()).toBe(Session.LIVE)
+    session.phoneOnline(true)
+    session.linkReady({ peerId: 'me2', iceServers: [] })
+    expect(state()).toBe(Session.LIVE)
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me' })
+    expect(state()).toBe(Session.LIVE)
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    expect(state()).toBe(Session.NEGOTIATING)
+  })
+
+  it('lets everyone who stops wait for the same stop', async () => {
+    await live()
+    let confirm
+    control.answers.stopStream = () => new Promise((resolve) => { confirm = resolve })
+    session.stop()
+    let done = false
+    const second = session.stop().then(() => { done = true })
+    await flush()
+    expect(done).toBe(false)
+    confirm(null)
+    await second
+    expect(state()).toBe(Session.IDLE)
+    expect(names()).toEqual(['startStream', 'stopStream'])
   })
 
   it('fails when the control link drops during negotiation', async () => {

@@ -39,10 +39,13 @@ import java.util.function.Supplier;
  */
 public final class SocketGate {
     private static final int MAX_FRAME = 1024 * 1024;
+    /** Browsers send commands and SDP, which are much smaller. What a browser sends goes on to the phone's slow link. */
+    private static final int MAX_BROWSER_MESSAGE = 64 * 1024;
     private static final Logger log = LoggerFactory.getLogger(SocketGate.class);
 
     /** stillValid is asked again after opening: the login may have ended while the socket was being set up. */
-    private record Verdict(SocketHandler handler, boolean wholeMessages, Supplier<CompletableFuture<Boolean>> stillValid) {}
+    private record Verdict(SocketHandler handler, boolean wholeMessages, int maxMessage,
+                           Supplier<CompletableFuture<Boolean>> stillValid) {}
 
     private final UserStore users;
     private final DeviceStore store;
@@ -89,16 +92,17 @@ public final class SocketGate {
         Channel channel = ctx.channel();
         if (!channel.isActive()) return;
         WebSocketServerHandshaker handshaker = new WebSocketServerHandshakerFactory(
-                "ws://" + request.headers().get(HttpHeaderNames.HOST, "localhost") + path, null, false, MAX_FRAME)
+                "ws://" + request.headers().get(HttpHeaderNames.HOST, "localhost") + path, null, false, verdict.maxMessage)
                 .newHandshaker(request);
         if (handshaker == null) {
             WebSocketServerHandshakerFactory.sendUnsupportedVersionResponse(channel);
             return;
         }
         ctx.pipeline().replace(HttpHandler.IDLE, HttpHandler.IDLE, new IdleStateHandler(SocketHandler.SILENCE_LIMIT_S, 0, 0));
+        ctx.pipeline().remove(RequestDeadline.class);
         ctx.pipeline().addLast(verdict.handler);
         if (verdict.wholeMessages) {
-            ctx.pipeline().addBefore(ctx.name(), "messages", new WebSocketFrameAggregator(MAX_FRAME));
+            ctx.pipeline().addBefore(ctx.name(), "messages", new WebSocketFrameAggregator(verdict.maxMessage));
         }
         ChannelHandlerContext socketContext = ctx.pipeline().context(verdict.handler);
         ctx.pipeline().remove(ctx.name());
@@ -118,7 +122,7 @@ public final class SocketGate {
         String tokenHash = bearerHash(request);
         return store.deviceByToken(tokenHash).thenApply(found -> {
             if (found.isEmpty()) return refuse(CloseCode.LOGIN_AGAIN, "device token is not valid");
-            return new Verdict(phoneSocket(devices.session(found.get())), true, () -> tokenWorks(tokenHash));
+            return new Verdict(phoneSocket(devices.session(found.get())), true, MAX_FRAME, () -> tokenWorks(tokenHash));
         });
     }
 
@@ -153,7 +157,7 @@ public final class SocketGate {
             }
             return tunnels.ensure(device.get().deviceId(), tunnelId).thenApply(row -> row.isEmpty()
                     ? refuse(CloseCode.UNKNOWN_TARGET, "tunnelId is not valid")
-                    : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE, null), false,
+                    : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE, null), false, MAX_FRAME,
                             () -> tokenWorks(tokenHash)));
         });
     }
@@ -166,7 +170,7 @@ public final class SocketGate {
             }
             return store.device(deviceId).thenApply(device -> device.isEmpty()
                     ? refuse(CloseCode.UNKNOWN_TARGET, "there is no such device")
-                    : new Verdict(browserSocket(session.get(), devices.session(device.get())), true,
+                    : new Verdict(browserSocket(session.get(), devices.session(device.get())), true, MAX_BROWSER_MESSAGE,
                             () -> users.findSession(tokenHash).thenApply(Optional::isPresent)));
         });
     }
@@ -207,7 +211,7 @@ public final class SocketGate {
         }
         return store.tunnelByToken(token).thenApply(found -> found.isEmpty()
                 ? refuse(CloseCode.UNKNOWN_TARGET, "there is no such tunnel")
-                : new Verdict(new TunnelSocket(tunnels.tunnel(found.get().tunnel()), access, found.get().userId()), false,
+                : new Verdict(new TunnelSocket(tunnels.tunnel(found.get().tunnel()), access, found.get().userId()), false, MAX_FRAME,
                         () -> store.tunnelByToken(token).thenApply(Optional::isPresent)));
     }
 
@@ -224,7 +228,7 @@ public final class SocketGate {
 
             @Override
             protected void closed(Channel channel) {}
-        }, false, () -> CompletableFuture.completedFuture(true));
+        }, false, MAX_FRAME, () -> CompletableFuture.completedFuture(true));
     }
 
     /** Hash of the Bearer token. A missing one hashes to something no device has. */
