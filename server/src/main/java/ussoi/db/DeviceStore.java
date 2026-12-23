@@ -52,24 +52,18 @@ public final class DeviceStore {
         return db.call(c -> Sql.one(c, DeviceStore::room, "SELECT * FROM rooms WHERE room_id=?", roomId));
     }
 
-    /** The user who adds a room may enter it. False if the id or the name is taken. */
-    public CompletableFuture<Boolean> addRoom(String roomId, String name, String passwordHash, String userId) {
-        return db.callAtomic(c -> {
-            String key = Tokens.random(16);
-            if (Sql.update(c, "INSERT OR IGNORE INTO rooms(room_key,room_id,name,password_hash) VALUES(?,?,?,?)",
-                    key, roomId, name, passwordHash) == 0) return false;
-            Sql.update(c, "INSERT INTO user_rooms(user_id,room_key) SELECT user_id,? FROM users WHERE user_id=? AND all_rooms=0",
-                    key, userId);
-            return true;
-        });
+    /** False if the id or the name is taken. */
+    public CompletableFuture<Boolean> addRoom(String roomId, String name, String passwordHash) {
+        return db.call(c -> Sql.update(c, "INSERT OR IGNORE INTO rooms(room_key,room_id,name,password_hash) VALUES(?,?,?,?)",
+                Tokens.random(16), roomId, name, passwordHash) == 1);
     }
 
-    /** Removes the room with its devices and returns their ids. Empty if the user knows no such room. */
-    public CompletableFuture<Optional<List<String>>> removeRoom(String roomKey, String userId) {
+    /** Removes the room with its devices and returns their ids. Empty if there is no such room. */
+    public CompletableFuture<Optional<List<String>>> removeRoom(String roomKey) {
         return db.call(c -> {
             List<String> devices = Sql.list(c, rs -> rs.getString(1),
                     "SELECT device_id FROM devices WHERE room_key=?", roomKey);
-            return Sql.update(c, "DELETE FROM rooms WHERE room_key=? AND" + allowed("rooms", "?"), roomKey, userId) == 1
+            return Sql.update(c, "DELETE FROM rooms WHERE room_key=?", roomKey) == 1
                     ? Optional.of(devices) : Optional.empty();
         });
     }

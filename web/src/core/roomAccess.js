@@ -36,6 +36,5 @@ export function describeRooms(user, rooms) {
 /** What the home page says when it has no rooms to show. */
 export function noRoomsText(role) {
   if (role === 'admin') return 'No rooms yet. Phones sign in to a room, so add one first.'
-  if (role === 'operator') return 'No rooms yet. Add one for your phones, or ask an admin for access to a room.'
   return 'No rooms yet. Ask an admin for access to a room.'
 }

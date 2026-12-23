@@ -23,7 +23,7 @@ class DatabaseTest {
         Files.writeString(dir.resolve("users.db"), "old");
         try (Database db = new Database()) {
             db.open(dir);
-            assertTrue(new DeviceStore(db).addRoom("r", "Room", "h", "u").join());
+            assertTrue(new DeviceStore(db).addRoom("r", "Room", "h").join());
         }
         assertEquals("old", Files.readString(dir.resolve("users.db.v2-backup")));
         assertFalse(Files.exists(dir.resolve("users.db")));
@@ -38,7 +38,7 @@ class DatabaseTest {
         try (Database db = new Database()) {
             db.open(dir);
             DeviceStore store = new DeviceStore(db);
-            store.addRoom("r", "Room", "h", "u").join();
+            store.addRoom("r", "Room", "h").join();
             assertEquals(Enrollment.ROOM_GONE, store.enroll("d", "nowhere", "Phone", "t").join());
             assertEquals(Enrollment.DONE, store.enroll("d", key(store, "r"), "Phone", "t1").join());
             store.ensureTunnel("d", "usb-0").join().orElseThrow();
@@ -55,11 +55,11 @@ class DatabaseTest {
             assertEquals("u", store.tunnelByToken(token).join().orElseThrow().userId());
             assertTrue(store.deviceByToken("t1").join().isEmpty());
 
-            store.addRoom("other", "Other", "h", "u").join();
+            store.addRoom("other", "Other", "h").join();
             assertEquals(Enrollment.IN_OTHER_ROOM, store.enroll("d", key(store, "other"), "Impostor", "t3").join());
             assertTrue(store.deviceByToken("t2").join().isPresent());
 
-            assertEquals(List.of("d"), store.removeRoom(key(store, "r"), "u").join().orElseThrow());
+            assertEquals(List.of("d"), store.removeRoom(key(store, "r")).join().orElseThrow());
             assertTrue(store.devices().join().isEmpty());
             assertTrue(store.tunnelByToken(token).join().isEmpty());
         }
@@ -87,7 +87,7 @@ class DatabaseTest {
             SettingsStore settings = new SettingsStore(db);
             TelemetryLog log = new TelemetryLog(db, settings);
             DeviceStore store = new DeviceStore(db);
-            store.addRoom("r", "Room", "h", "u").join();
+            store.addRoom("r", "Room", "h").join();
             store.enroll("d", key(store, "r"), "Phone", "t").join();
             long now = System.currentTimeMillis();
             long day = TimeUnit.DAYS.toMillis(1);

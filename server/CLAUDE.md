@@ -55,8 +55,8 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/user/logout` | viewer | | `{ok}` |
 | `/api/user/me` | viewer | | `{userId, name, role}` |
 | `/api/user/devices` | viewer | | Only rooms the user may enter: `[{roomKey, roomId, roomName, devices: [{deviceId, name, online, lastSeenMs}]}]` |
-| `/api/user/rooms/add` * | operator | `roomId, roomName, password` | `{ok}`. ID and name must be new. Whoever adds a room may enter it |
-| `/api/user/rooms/remove` | operator | `roomKey` | `{ok}`, removes its devices too |
+| `/api/user/rooms/add` * | admin | `roomId, roomName, password` | `{ok}`. ID and name must be new. |
+| `/api/user/rooms/remove` | admin | `roomKey` | `{ok}`, removes its devices too |
 | `/api/device/tunnels` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]`. The token is the caller's own |
 | `/api/device/authenticate` * | open | see `../proto/README.md` | |
 | `/api/admin/users` | admin | | `[{userId, name, role, createdAt, allRooms, roomKeys}]` |

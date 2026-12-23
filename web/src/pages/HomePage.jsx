@@ -14,7 +14,7 @@ export default function HomePage() {
   const { user } = useUser()
   const { data: rooms, error, reload } = useApi('/api/user/devices', { everyMs: 5000 })
   const [adding, setAdding] = useState(false)
-  const mayEdit = user.role !== 'viewer'
+  const mayEdit = user.role === 'admin'
   const empty = rooms?.length === 0
   return (
     <>

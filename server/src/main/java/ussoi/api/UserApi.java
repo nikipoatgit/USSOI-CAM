@@ -63,8 +63,8 @@ public final class UserApi {
         routes.secured("/api/user/logout", Role.VIEWER, this::logout);
         routes.secured("/api/user/me", Role.VIEWER, this::me);
         routes.secured("/api/user/devices", Role.VIEWER, this::devices);
-        routes.secured("/api/user/rooms/add", Role.OPERATOR, sealed.opened("/api/user/rooms/add", this::addRoom));
-        routes.secured("/api/user/rooms/remove", Role.OPERATOR, this::removeRoom);
+        routes.secured("/api/user/rooms/add", Role.ADMIN, sealed.opened("/api/user/rooms/add", this::addRoom));
+        routes.secured("/api/user/rooms/remove", Role.ADMIN, this::removeRoom);
         routes.secured("/api/device/tunnels", Role.OPERATOR, this::tunnels);
     }
 
@@ -142,7 +142,7 @@ public final class UserApi {
         String name = call.text("roomName", Call.MAX_NAME);
         String password = call.raw("password", MAX_PASSWORD);
         requireStrong(password);
-        return passwords.hash(password).thenCompose(hash -> store.addRoom(roomId, name, hash, call.session().userId()))
+        return passwords.hash(password).thenCompose(hash -> store.addRoom(roomId, name, hash))
                 .thenApply(added -> {
                     if (!added) throw new ApiException(409, "A room with this ID or name already exists.");
                     record(call, "added room " + roomId);
@@ -152,7 +152,7 @@ public final class UserApi {
 
     private CompletableFuture<Reply> removeRoom(Call call) {
         String roomKey = call.text("roomKey", Call.MAX_NAME);
-        return store.removeRoom(roomKey, call.session().userId()).thenApply(removed -> {
+        return store.removeRoom(roomKey).thenApply(removed -> {
             List<String> ids = removed.orElseThrow(() -> new ApiException(404, "There is no such room."));
             ids.forEach(devices::remove);
             record(call, "removed room " + roomKey + " with " + ids.size() + " devices");

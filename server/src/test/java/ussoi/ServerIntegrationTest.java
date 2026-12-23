@@ -588,7 +588,8 @@ class ServerIntegrationTest {
         assertEquals("Second", seen.get(0).get("roomName").asText());
         assertEquals(4404, browser(cookie).closeCode());
         assertEquals(404, post("/api/device/tunnels", cookie, Map.of("deviceId", DEVICE)).status);
-        assertEquals(404, post("/api/user/rooms/remove", cookie, Map.of("roomKey", field)).status);
+        assertEquals(403, post("/api/user/rooms/remove", cookie, Map.of("roomKey", second)).status, "only admins, also in the own room");
+        assertEquals(403, postSealed(add, cookie, Map.of("roomId", "r3", "roomName", "Own", "password", "room-password")).status);
         String change = "/api/admin/users/rooms";
         assertEquals(403, post(change, cookie, Map.of("userId", "joe", "allRooms", true)).status);
 
@@ -613,11 +614,6 @@ class ServerIntegrationTest {
         assertEquals(4404, socket(serial).closeCode());
         assertEquals(0, post("/api/user/devices", cookie, Map.of()).body.size());
 
-        // Someone who adds a room may enter it.
-        assertEquals(200, postSealed(add, cookie, Map.of("roomId", "r3", "roomName", "Own", "password", "room-password")).status);
-        JsonNode own = post("/api/user/devices", cookie, Map.of()).body;
-        assertEquals("r3", own.get(0).get("roomId").asText());
-        assertEquals(200, post("/api/user/rooms/remove", cookie, Map.of("roomKey", own.get(0).get("roomKey").asText())).status);
         JsonNode list = post("/api/admin/users", admin, Map.of()).body;
         assertTrue(list.get(0).get("allRooms").asBoolean());
         assertFalse(list.get(1).get("allRooms").asBoolean());

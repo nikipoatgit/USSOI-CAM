@@ -18,15 +18,15 @@ Open <http://localhost:8080>.
 
 Then:
 
-1. On the home page, **add a room** with an ID and a password of at least 8 characters.
+1. As an admin, **add a room** on the home page with an ID and a password of at least 8 characters.
 2. In the phone app, pick this server from the list, or type its address if it is not there. Enter the room ID and the room password, and press **Start**. The phone appears in the room.
 3. Under **Admin > Users**, add accounts for other people:
 
 | Role | May |
 |---|---|
 | viewer | See phones, telemetry and events. No video |
-| operator | Also stream, record, open tunnels, add and remove rooms |
-| admin | Also manage users and devices, and take over a stream |
+| operator | Also stream, record and open tunnels |
+| admin | Also manage rooms, users and devices, choose which rooms each user may enter, and take over a stream |
 
 One operator at a time can stream from a phone.
 
