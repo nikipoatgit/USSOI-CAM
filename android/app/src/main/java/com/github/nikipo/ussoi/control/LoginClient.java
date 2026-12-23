@@ -45,6 +45,8 @@ final class LoginClient {
     }
 
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
+    /** The most that the server's RSA-2048 key can carry with OAEP and SHA-256. */
+    private static final int MAX_SECRET_BYTES = 190;
 
     private final OkHttpClient client;
     private final SessionConfig config;
@@ -94,11 +96,16 @@ final class LoginClient {
         }
 
         private void sendCredentials(JSONObject key) throws JSONException, GeneralSecurityException {
-            String secret = new JSONObject()
+            byte[] secret = new JSONObject()
                     .put("roomId", config.room)
                     .put("roomPwd", config.password)
                     .put("challenge", key.getString("challenge"))
-                    .toString();
+                    .toString().getBytes(StandardCharsets.UTF_8);
+            if (secret.length > MAX_SECRET_BYTES) {
+                // The server creates no such room, so trying again cannot help.
+                listener.onRefused("The room and password are too long together. Check them in the app.");
+                return;
+            }
             post(new JSONObject()
                             .put("type", "login")
                             .put("deviceId", config.deviceId)
@@ -170,7 +177,7 @@ final class LoginClient {
         }
     }
 
-    private static String encrypt(String secret, String publicKeyPem) throws GeneralSecurityException {
+    private static String encrypt(byte[] secret, String publicKeyPem) throws GeneralSecurityException {
         String base64 = publicKeyPem.replaceAll("-----[A-Z ]+-----", "").replaceAll("\\s", "");
         PublicKey key = KeyFactory.getInstance("RSA")
                 .generatePublic(new X509EncodedKeySpec(Base64.decode(base64, Base64.DEFAULT)));
@@ -178,6 +185,6 @@ final class LoginClient {
         // Android's default for this name uses SHA-1 in MGF1; the server expects SHA-256.
         cipher.init(Cipher.ENCRYPT_MODE, key, new OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256,
                 PSource.PSpecified.DEFAULT));
-        return Base64.encodeToString(cipher.doFinal(secret.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
+        return Base64.encodeToString(cipher.doFinal(secret), Base64.NO_WRAP);
     }
 }
