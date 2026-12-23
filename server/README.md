@@ -1,102 +1,166 @@
-# GS (ground-Server) for USSOI
-> **⚠️ Important Note:**
-> *  See https://github.com/nikipoatgit/USSOI-CAM for Android Client  
-> *  See ../server for Host Implementation
-> *  See https://github.com/nikipoatgit/FlightController_H743 if want make ur own FC
+# USSOI ground station
 
-#### Future Updates :
-- Multi client support  
-- P2P Connection Support (via NAT Traversal)
+Phones connect to this server, and you watch and control them from a browser. It carries the controls, the telemetry and the serial data of a flight controller. Video goes straight from the phone to the browser over UDP and never through this server.
 
-## 📑 Table of Contents
-- [Documentation](https://github.com/nikipoatgit/GS_For_USSOI/wiki)
-- [System Architecture](#system-architecture)
-- [Tunnel Setup Example](#tunnel-setup-example)
-- [Getting Started](#getting-started)
-  - [Login](#1-login)
-  - [Control Panel](#2-control-panel)
-  - [SERIAL Tunnel](#3-serial-tunnel)
+You need Java 21. Building the web interface is not necessary: a built copy is in `../web/dist`.
 
-##  System Architecture
-![GCS FLOW CHART IMAGE ](doc/FlowChartDjangoBackend.png)
-
-## Tunnel Setup Example 
-- This is tutorial video:  https://youtu.be/BnWfbv7Fy-k?si=R0Wx2TWKwuTyaIH1 by 
-`Piyush Garg` to setup Basic tunnel with cloudflare if you own a domain then watch from `11:25 min`.
-
-## Getting Started
-
-The application supports two execution modes:
-
-### Standalone executable
-
-- Download the latest prebuilt executable from the project's Releases (this will redirect to the latest release tag): https://github.com/nikipoatgit/GS_For_USSOI/releases/latest
-
-- Alternatively, run the copy bundled in the `executable/` directory. On first run the application will create `gs_config.json` and `db.sqlite3` in the directory where the executable is launched (usually `executable/`).
-
-
-
-### Manual Django server
-
-Start the ASGI server from the project root:
-
-<div style="margin-left:5%">
+## Start
 
 ```bash
-daphne -b 127.0.0.1 -p 8000 server_manager.asgi:application
+cd server
+./gradlew installDist
+./build/install/ussoi/bin/ussoi
 ```
 
-Or use the runner script:
+Open <http://localhost:8080>.
+
+**First login:** the first start prints a password for the user `admin`, once. Log in and change it under **Admin > Users**. If you lose it before you have a second admin, stop the server and delete the `data` folder; everything starts empty again.
+
+Then:
+
+1. On the home page, **add a room** with an ID and a password of at least 8 characters.
+2. In the phone app, enter the address of this server, the room ID and the room password, and press **Start**. The phone appears in the room.
+3. Under **Admin > Users**, add accounts for other people:
+
+| Role | May |
+|---|---|
+| viewer | See phones, telemetry and events. No video |
+| operator | Also stream, record, open tunnels, add and remove rooms |
+| admin | Also manage users and devices, and take over a stream |
+
+One operator at a time can stream from a phone.
+
+## Settings
+
+Copy `server.properties.example` to `server.properties` in the folder you start the server from, or name another file with `--config=path`. Every key is optional. An environment variable overrides a key: `http.port` becomes `USSOI_HTTP_PORT`. The server refuses to start if a key is unknown or wrong, and says which.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `http.port`, `http.bind` | `8080`, `0.0.0.0` | Where plain HTTP listens. `http.bind` also applies to HTTPS |
+| `tls.enabled`, `tls.port` | `false`, `8443` | HTTPS in this server |
+| `tls.cert`, `tls.key` | | PEM files, read only at start |
+| `tls.redirectHttp` | `false` | Send HTTP visitors to HTTPS |
+| `trustProxy` | `false` | Believe the headers of a proxy on this machine |
+| `ice.stun` | Google and Cloudflare | STUN servers, comma separated. Empty for none |
+| `ice.turn.urls`, `ice.turn.secret` | | Your TURN server and its shared secret |
+| `web.root`, `data.dir` | `../web/dist`, `data` | Web interface, and the database |
+| `log.level` | `INFO` | `DEBUG` shows more. The log goes to the console |
+
+Relative paths start at the folder you run the server from.
+
+## Which setup?
+
+| | LAN | VPS | Cloudflare tunnel |
+|---|---|---|---|
+| Works without internet | yes | no | no |
+| Open ports needed | no | yes | no |
+| Video works | always | nearly always, with TURN | if both networks allow direct UDP |
+
+### LAN
+
+The defaults are enough. Give the phone `http://<server ip>:8080`, and allow TCP port 8080 in the firewall of the server. Plain HTTP is not encrypted, so use it only on a network you trust.
+
+Browsers allow the *H.264 over UDP* mode only over HTTPS or on `localhost`. To use it from another computer, make a certificate:
 
 ```bash
-python run_gs.py
+openssl req -x509 -newkey rsa:2048 -nodes -days 825 -keyout key.pem -out cert.pem \
+  -subj "/CN=ussoi" -addext "subjectAltName=IP:192.168.1.10"
 ```
 
-Note: configuration and database files are created in the current working directory.
-
-#### Configuration hints
-
-To enable domain-based access and secure cookies, adjust these settings (in `gs_config.json` or your deployment settings):
-
-```json
-{
-  "session_cookie_secure": true,
-  "csrf_cookie_secure": true,
-  "csrf_trusted_origins": ["https://your-domain.com"],
-  "secure_proxy_ssl_header": null,
-  "use_x_forwarded_host": true
-}
+```properties
+tls.enabled=true
+tls.cert=cert.pem
+tls.key=key.pem
 ```
 
-Replace `https://your-domain.com` with your actual domain and configure proxy headers as needed when behind a reverse proxy.
+Open `https://<server ip>:8443` and accept the browser's warning. The phone does not trust this certificate and stays on `http://<server ip>:8080`, so leave `tls.redirectHttp` off.
 
-</div>
+### VPS
 
-### 1. Login
-Host-side logins are persistent until the user logs out.
+You need a domain that points to the VPS, for example `gs.example.com`, and these open ports: TCP 80 and 443, UDP 3478 and UDP 49152-65535.
 
-<img src="doc/GS_LOGIN_PAGE.png" alt="GCS Login" width="400" style="display:block; margin:0 auto; margin-bottom:1rem;"/>
+1. Get a certificate. Port 80 must be free while this runs:
 
-### 2. Control Panel
+   ```bash
+   sudo certbot certonly --standalone -d gs.example.com
+   ```
 
-<img src="doc/GS_MAIN_PAGE.png" alt="GCS Main Page" style="display:block; margin:0 auto; margin-bottom:1rem;" />
+2. Install [coturn](https://github.com/coturn/coturn), which relays video when phone and browser cannot reach each other directly. Make a secret with `openssl rand -hex 32` and put this in `/etc/turnserver.conf`:
 
-<img src="doc/GS_CLIENT_INFO_PAGE.png" alt="GCS Client Info" style="display:block; margin:0 auto; margin-bottom:1rem;" />
+   ```
+   listening-port=3478
+   realm=gs.example.com
+   use-auth-secret
+   static-auth-secret=<the secret>
+   min-port=49152
+   max-port=65535
+   no-cli
+   no-tcp-relay
+   denied-peer-ip=10.0.0.0-10.255.255.255
+   denied-peer-ip=172.16.0.0-172.31.255.255
+   denied-peer-ip=192.168.0.0-192.168.255.255
+   denied-peer-ip=127.0.0.0-127.255.255.255
+   ```
 
-### 3. Serial Tunnel
+   If the VPS has a private address behind its public one, add `external-ip=<public>/<private>`.
 
-Tunnel settings are configurable in `gs_config.json`. Example:
+3. Write `server.properties`. Only you should be able to read it (`chmod 600`), because it holds the secret:
 
-```json
-  "TCP_host": "127.0.0.1",
-  "TCP_port": 8001
+   ```properties
+   http.port=80
+   tls.enabled=true
+   tls.port=443
+   tls.cert=/etc/letsencrypt/live/gs.example.com/fullchain.pem
+   tls.key=/etc/letsencrypt/live/gs.example.com/privkey.pem
+   tls.redirectHttp=true
+   ice.turn.urls=turn:gs.example.com:3478?transport=udp
+   ice.turn.secret=<the secret>
+   ```
+
+4. Start it. The account that runs it must be allowed to read the certificate and to use ports below 1024. With systemd, a dedicated user gets the second right from `AmbientCapabilities=CAP_NET_BIND_SERVICE`.
+
+The phone uses `https://gs.example.com`. Restart the server after each certificate renewal.
+
+A web proxy on the same VPS also works instead of TLS in this server. Use the settings of the next section. The proxy must pass on `Host` and WebSocket upgrades, and set `X-Forwarded-Proto` and `CF-Connecting-IP` (the visitor's address) itself, replacing what the visitor sent.
+
+### Cloudflare tunnel
+
+This needs no open port. Run the server and `cloudflared` on the same machine:
+
+```properties
+http.bind=127.0.0.1
+trustProxy=true
 ```
 
-Set `TCP_host` and `TCP_port` to match your network. To expose the tunnel on all interfaces use `"TCP_host": "0.0.0.0"`.
+Point the tunnel at `http://localhost:8080`. For a first test without a domain:
 
-<img src="doc/config_details.png" alt="GCS Client Info" style="display:block; margin:0 auto; margin-bottom:1rem;" />
+```bash
+cloudflared tunnel --url http://localhost:8080
+```
 
+Phone and browser use the `https://` address that Cloudflare gives you. The tunnel carries no video. If one of the networks blocks direct UDP, which is common for mobile networks, there is no video, unless you add a TURN server that is reachable from the internet with `ice.turn.urls`.
 
+## Serial tunnel
 
+Press **Open** at a serial device on the page of the phone. Two addresses appear:
 
-##### end of file
+- **Control**: reads and writes. A second program that connects here replaces the first.
+- **Listen**: only reads, any number of programs.
+
+Both are WebSocket addresses that carry the raw serial bytes, so the ground control program needs WebSocket support or a small bridge. Whoever knows the address can use it: treat it like a password. It stays the same until the phone is removed.
+
+## If something does not work
+
+| What you see | What to do |
+|---|---|
+| "cannot listen on ..." | Another program uses the port, or it is below 1024 |
+| "The web UI is not built" | Start the server from `server/`, or set `web.root` |
+| Phone online, "No UDP path" | The message names the likely cause. A TURN server usually helps |
+| H.264 mode greyed out | Open the page over HTTPS, in a current Chrome or Edge |
+| "Too many attempts" | Wait 5 minutes |
+
+## Backup and update
+
+Stop the server and copy the `data` folder. It holds the accounts, rooms and tunnel addresses. A database of version 2 is not taken over: it is renamed to `users.db.v2-backup`, and you start with an empty one.
+
+Server, app and web interface must have the same version. For developers: [CLAUDE.md](CLAUDE.md) and [../proto/README.md](../proto/README.md).
