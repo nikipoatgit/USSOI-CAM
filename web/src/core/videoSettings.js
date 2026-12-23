@@ -1,15 +1,27 @@
 import { StreamMode } from '../gen/ussoi/v1/ussoi_pb.js'
 
+/** Which of a camera's frame rates to offer. High speed ones work with the MediaCodec path and recordings only. */
+export const Rates = { NORMAL: 'normal', HIGH: 'high', ALL: 'all' }
+
+/** The operator's modes. The last two are the same stream mode for the phone, at different frame rates. */
+export const VideoMode = {
+  webrtc: { label: 'WebRTC, with sound', stream: StreamMode.WEBRTC, rates: Rates.NORMAL },
+  h264: { label: 'H.264, no sound', stream: StreamMode.H264_UDP, rates: Rates.NORMAL },
+  h264High: { label: 'H.264, high frame rate', stream: StreamMode.H264_UDP, rates: Rates.HIGH },
+}
+
 const DEFAULTS = { width: 1280, height: 720, fps: 30 }
 
 export const sizeKey = ({ width, height }) => `${width}x${height}`
 
 export const cameraName = ({ cameraId, label }) => label || `Camera ${cameraId}`
 
-/** Sizes of a camera with their frame rates, largest first. High speed rates are added on request. */
-export function sizesOf(camera, highSpeed) {
+/** Sizes of a camera with their frame rates, largest first. */
+export function sizesOf(camera, rates) {
+  const normal = rates === Rates.HIGH ? [] : camera.sizes
+  const high = rates === Rates.NORMAL ? [] : camera.highSpeedSizes
   const merged = new Map()
-  for (const size of [...(camera?.sizes ?? []), ...(highSpeed ? camera?.highSpeedSizes ?? [] : [])]) {
+  for (const size of [...normal, ...high]) {
     const known = merged.get(sizeKey(size))
     const fps = new Set([...(known?.fps ?? []), ...size.fps])
     merged.set(sizeKey(size), { width: size.width, height: size.height, fps: [...fps].sort((a, b) => a - b) })
@@ -17,11 +29,20 @@ export function sizesOf(camera, highSpeed) {
   return [...merged.values()].sort((a, b) => b.width * b.height - a.width * a.height)
 }
 
-/** The nearest choice this phone really offers to what was asked. Null when it reported no camera. */
-export function fitVideo(cameras, wanted, highSpeed) {
-  const camera = cameras.find((c) => c.cameraId === wanted.cameraId) ?? cameras[0]
-  const sizes = sizesOf(camera, highSpeed)
-  if (!sizes.length) return null
+export const camerasWith = (cameras, rates) => cameras.filter((camera) => sizesOf(camera, rates).length > 0)
+
+/** The key of the mode to use: high frame rate falls back to normal H.264 on a phone without it. */
+export function fitMode(cameras, key) {
+  if (!VideoMode[key]) return 'webrtc'
+  return key === 'h264High' && !camerasWith(cameras, Rates.HIGH).length ? 'h264' : key
+}
+
+/** The nearest choice this phone really offers to what was asked. Null when no camera has such rates. */
+export function fitVideo(cameras, wanted, rates) {
+  const usable = camerasWith(cameras, rates)
+  if (!usable.length) return null
+  const camera = usable.find((c) => c.cameraId === wanted.cameraId) ?? usable[0]
+  const sizes = sizesOf(camera, rates)
   const { width, height, fps } = { ...DEFAULTS, ...wanted }
   const distance = (size) => Math.abs(size.width * size.height - width * height)
   const size =
@@ -37,16 +58,13 @@ export function fitVideo(cameras, wanted, highSpeed) {
  */
 export function recordingVideo(cameras, choices, stream) {
   if (!stream || !choices.recordOwn) return stream
-  return fitVideo(cameras, { ...choices.record, cameraId: stream.cameraId }, true)
+  return fitVideo(cameras, { ...choices.record, cameraId: stream.cameraId }, Rates.ALL)
 }
-
-/** High speed sizes exist for the MediaCodec path only. */
-export const allowsHighSpeed = (mode) => mode === StreamMode.H264_UDP
 
 const storageKey = (deviceId) => `ussoi.v3.video.${deviceId}`
 
 export function loadChoices(deviceId) {
-  const fallback = { mode: StreamMode.WEBRTC, audio: false, stream: {}, recordOwn: false, record: {}, recordAudio: false }
+  const fallback = { mode: 'webrtc', audio: false, stream: {}, recordOwn: false, record: {}, recordAudio: false }
   try {
     return { ...fallback, ...JSON.parse(localStorage.getItem(storageKey(deviceId))) }
   } catch {

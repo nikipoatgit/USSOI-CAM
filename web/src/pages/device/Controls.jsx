@@ -10,7 +10,7 @@ export default function Controls({ model, view, reasons, choices, listening, set
   const stream = view.state?.stream
   const { mine, sound, cameras } = choices
   const update = (label, change) => model.command(label, 'updateStream', change)
-  const begin = (takeOver) => model.session.start({ mode: choices.mode, video: choices.stream, audio: choices.audio, takeOver })
+  const begin = (takeOver) => model.session.start({ mode: choices.streamMode, video: choices.stream, audio: choices.audio, takeOver })
 
   return (
     <section className={css.controls} aria-label="Controls">

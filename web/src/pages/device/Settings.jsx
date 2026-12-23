@@ -1,6 +1,6 @@
 import { StreamMode } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { h264Unavailable } from '../../core/errors.js'
-import { allowsHighSpeed, cameraName, fitVideo, sizeKey, sizesOf } from '../../core/videoSettings.js'
+import { Rates, VideoMode, cameraName, fitVideo, sizeKey, sizesOf } from '../../core/videoSettings.js'
 import { Check, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
@@ -8,11 +8,11 @@ import css from './Panel.module.css'
 const BITRATES = [0.5, 1, 2, 3, 4, 6, 8, 12, 20, 30, 50, 100].map((mbps) => mbps * 1e6)
 
 export default function Settings({ reasons, choices }) {
-  const { cameras, mine, mode, stream, record, set, setStream } = choices
+  const { cameras, mine, mode, modes, stream, record, set, setStream } = choices
   if (reasons.viewer) return <p className={ui.muted}>{reasons.general}</p>
   if (!stream) return <p className={ui.muted}>{choices.missing}</p>
   const h264Problem = h264Unavailable()
-  const setRecord = (changes) => set({ record: fitVideo(cameras, { ...record, ...changes }, true) })
+  const setRecord = (changes) => set({ record: fitVideo(cameras, { ...record, ...changes }, Rates.ALL) })
 
   return (
     <>
@@ -20,11 +20,12 @@ export default function Settings({ reasons, choices }) {
         <h2>Video</h2>
         {mine && <p className={ui.muted}>{reasons.editStream}</p>}
         <Field label="Mode">
-          <select value={mode} disabled={mine} onChange={(e) => set({ mode: Number(e.target.value) })}>
-            <option value={StreamMode.WEBRTC}>Steady, with sound (WebRTC)</option>
-            <option value={StreamMode.H264_UDP} disabled={Boolean(h264Problem)}>
-              High frame rate (H.264)
-            </option>
+          <select value={mode} disabled={mine} onChange={(e) => set({ mode: e.target.value })}>
+            {modes.map((key) => (
+              <option key={key} value={key} disabled={h264Problem && VideoMode[key].stream === StreamMode.H264_UDP}>
+                {VideoMode[key].label}
+              </option>
+            ))}
           </select>
         </Field>
         {h264Problem && <p className={`${ui.muted} ${ui.small}`}>{h264Problem}</p>}
@@ -37,9 +38,9 @@ export default function Settings({ reasons, choices }) {
             ))}
           </select>
         </Field>
-        <SizeFields cameras={cameras} video={stream} highSpeed={allowsHighSpeed(mode)} disabled={mine} onChange={setStream} />
+        <SizeFields cameras={cameras} video={stream} rates={VideoMode[mode].rates} disabled={mine} onChange={setStream} />
         <BitrateField value={stream.bitrateBps} onChange={setStream} />
-        {mode === StreamMode.WEBRTC && <Check label="Sound" checked={choices.audio} disabled={mine} onChange={(audio) => set({ audio })} />}
+        {VideoMode[mode].stream === StreamMode.WEBRTC && <Check label="Sound" checked={choices.audio} disabled={mine} onChange={(audio) => set({ audio })} />}
       </section>
       <section className={css.group}>
         <h2>Recording on the phone</h2>
@@ -51,7 +52,7 @@ export default function Settings({ reasons, choices }) {
         />
         {choices.recordOwn && (
           <>
-            <SizeFields cameras={cameras} video={record} highSpeed disabled={reasons.recording} onChange={setRecord} />
+            <SizeFields cameras={cameras} video={record} rates={Rates.ALL} disabled={reasons.recording} onChange={setRecord} />
             <BitrateField value={record.bitrateBps} disabled={reasons.recording} onChange={setRecord} />
           </>
         )}
@@ -62,8 +63,8 @@ export default function Settings({ reasons, choices }) {
 }
 
 /** Size and frame rate, limited to what the phone offers for this camera. */
-function SizeFields({ cameras, video, highSpeed, disabled, onChange }) {
-  const sizes = sizesOf(cameras.find((camera) => camera.cameraId === video.cameraId), highSpeed)
+function SizeFields({ cameras, video, rates, disabled, onChange }) {
+  const sizes = sizesOf(cameras.find((camera) => camera.cameraId === video.cameraId), rates)
   const size = sizes.find((s) => sizeKey(s) === sizeKey(video))
   const pickSize = (event) => {
     const [width, height] = event.target.value.split('x').map(Number)

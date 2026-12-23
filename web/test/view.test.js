@@ -7,7 +7,7 @@ import { noticeOf } from '../src/core/notice.js'
 import { Session } from '../src/core/StreamSession.js'
 import { readTotals, summarise } from '../src/core/streamStats.js'
 import { readings } from '../src/core/telemetry.js'
-import { fitVideo, recordingVideo, sizesOf } from '../src/core/videoSettings.js'
+import { Rates, fitMode, fitVideo, recordingVideo, sizesOf } from '../src/core/videoSettings.js'
 import { DeviceEvent_Level as Level, RecordingState_Phase as RecPhase, Role, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
 
 const camera = {
@@ -18,14 +18,22 @@ const camera = {
 
 describe('video settings', () => {
   it('offers high speed rates only when asked', () => {
-    expect(sizesOf(camera, false).map((s) => s.fps)).toEqual([[30], [30, 60]])
-    expect(sizesOf(camera, true)[1].fps).toEqual([30, 60, 120, 240])
+    expect(sizesOf(camera, Rates.NORMAL).map((s) => s.fps)).toEqual([[30], [30, 60]])
+    expect(sizesOf(camera, Rates.HIGH).map((s) => s.fps)).toEqual([[120, 240]])
+    expect(sizesOf(camera, Rates.ALL)[1].fps).toEqual([30, 60, 120, 240])
+  })
+  it('offers the high frame rate mode only with a camera that can do it', () => {
+    const plain = { ...camera, cameraId: '1', highSpeedSizes: [] }
+    expect(fitMode([plain, camera], 'h264High')).toBe('h264High')
+    expect(fitVideo([plain, camera], { cameraId: '1' }, Rates.HIGH)).toMatchObject({ cameraId: '0', fps: 120 })
+    expect(fitMode([plain], 'h264High')).toBe('h264')
+    expect(fitMode([plain], 1)).toBe('webrtc')
   })
   it('falls back to the nearest real choice', () => {
     const wanted = { cameraId: 'gone', width: 1280, height: 720, fps: 240, bitrateBps: 9 }
-    expect(fitVideo([camera], wanted, true)).toEqual({ cameraId: '0', width: 1280, height: 720, fps: 240, bitrateBps: 9 })
-    expect(fitVideo([camera], wanted, false).fps).toBe(60)
-    expect(fitVideo([], wanted, false)).toBeNull()
+    expect(fitVideo([camera], wanted, Rates.HIGH)).toEqual({ cameraId: '0', width: 1280, height: 720, fps: 240, bitrateBps: 9 })
+    expect(fitVideo([camera], wanted, Rates.NORMAL).fps).toBe(60)
+    expect(fitVideo([], wanted, Rates.NORMAL)).toBeNull()
   })
   it('records like the stream, or with its own size but the same camera', () => {
     const stream = { cameraId: '0', width: 1280, height: 720, fps: 30, bitrateBps: 0 }
