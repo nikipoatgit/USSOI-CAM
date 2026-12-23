@@ -30,7 +30,7 @@ public class ServerHttpsInitializer extends ChannelInitializer<Channel> {
 
     private final SslContext sslContext;
 
-    Path root = Path.of("..", "web", "dist")
+    Path root = Path.of("..", "..", "web", "dist")
             .toAbsolutePath()
             .normalize();
 

@@ -1,0 +1,13 @@
+# Each part has its own .gitignore. This one covers the root only.
+/.idea/
+/.gradle/
+.DS_Store
+Thumbs.db
+
+# Never commit data, keys or private notes: this repo is public
+*.db
+*.db-*
+*.pem
+*.jks
+*.keystore
+*.local.md

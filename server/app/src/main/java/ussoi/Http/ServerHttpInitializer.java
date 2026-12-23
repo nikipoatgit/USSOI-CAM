@@ -32,7 +32,7 @@ import java.nio.file.Path;
 
 public class ServerHttpInitializer extends ChannelInitializer<Channel> {
 
-    Path root = Path.of("..", "web", "dist")
+    Path root = Path.of("..", "..", "web", "dist")
             .toAbsolutePath()
             .normalize();
 

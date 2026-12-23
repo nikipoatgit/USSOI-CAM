@@ -1,7 +1,7 @@
 # GS (ground-Server) for USSOI
 > **⚠️ Important Note:**
 > *  See https://github.com/nikipoatgit/USSOI-CAM for Android Client  
-> *  See https://github.com/nikipoatgit/GS_For_USSOI for Host Implementation
+> *  See ../server for Host Implementation
 > *  See https://github.com/nikipoatgit/FlightController_H743 if want make ur own FC
 
 #### Future Updates :

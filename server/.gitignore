@@ -9,3 +9,11 @@ replay_pid*.log
 
 # Optional local data
 # app/data/*.db
+
+# Build output and IDE
+build/
+/app/bin/
+/app/data/
+.idea/
+*.iml
+__pycache__/
