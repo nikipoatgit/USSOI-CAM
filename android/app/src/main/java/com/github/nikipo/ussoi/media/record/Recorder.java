@@ -217,12 +217,13 @@ final class Recorder {
         String time = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         String name = time + "_" + video.getWidth() + "x" + video.getHeight() + "_" + video.getFps() + "fps"
                 + (++partNumber == 1 ? "" : "_part" + partNumber) + ".mp4";
-        DocumentFile document = parent.createFile("video/mp4", name);
+        DocumentFile document = null;
         ParcelFileDescriptor descriptor = null;
-        IOException cause = null;
+        Exception cause = null;
         try {
+            document = parent.createFile("video/mp4", name);
             if (document != null) descriptor = context.getContentResolver().openFileDescriptor(document.getUri(), "rw");
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) { // storage providers also throw SecurityException and others
             cause = e;
         }
         if (descriptor == null) {
