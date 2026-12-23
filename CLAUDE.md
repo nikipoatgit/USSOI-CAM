@@ -25,6 +25,21 @@ A phone (UAV camera and telemetry node) sends telemetry and USB/Bluetooth serial
 - Branches made before the move (such as `origin/tunnel-fix`) use the old paths. Merge them with `git merge -X subtree=android <branch>`; a plain merge conflicts.
 - **The GitHub repo is public.** Never commit databases, keys, tokens or passwords. Open security problems go in `SECURITY_TODO.local.md` (gitignored), not in tracked files.
 
+## Look and feel (owner's rule)
+
+The UI is minimal and simple on every side: uncluttered, and easy to use without explanation. When unsure, choose the plainer option. The inspiration is the owner's Widget Overlay app: flat, quiet, greys only. That app is white; the web UI stays dark, and the phone app follows the phone's light or dark setting.
+
+- **One screen, one main task.** Its main action is the most visible thing on it. Everything needed now is visible; everything rarely needed is one tap away behind a clearly named control. Never more than two levels.
+- **Fewer choices.** A good default beats another option. If the software can find something out by itself, do not ask for it.
+- **Nothing important is hidden.** Connection state, recording, errors and Stop are always in view. Minimal means no noise, not missing information.
+- **Flat.** Separate areas with space or a thin line, never boxes inside boxes. No gradients, shadows, badges with borders or decoration.
+- **Greys carry the design.** Colour only says something about state: green is live or online, amber needs attention, red is an error or recording. Never colour alone, always with a word. Blue marks the keyboard focus and nothing else.
+- **Few text sizes, one font family**, the system's sans-serif. Fixed-width digits for values that change.
+- **Plain, short words.** Labels stay visible outside the field, with errors next to what they concern. No help text that repeats the label.
+- **Accessible:** touch targets of at least 48 dp on the phone, text contrast of at least 4.5:1, scalable text, one column for forms.
+
+Sources: NN/g on [minimalist design](https://www.nngroup.com/articles/aesthetic-minimalist-design/), [progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/) and [form load](https://www.nngroup.com/articles/4-principles-reduce-cognitive-load/), and the [Android accessibility guide](https://developer.android.com/design/ui/mobile/guides/foundations/accessibility).
+
 ## Direction
 
 Decided:
@@ -34,7 +49,7 @@ Decided:
 - **Two video modes, both over UDP and never through the server:** `WEBRTC` (adaptive, with audio) and `H264_UDP` (MediaCodec H.264 over an unreliable WebRTC data channel, for high frame rates). If there is no UDP path the stream fails; there is no fallback. Video over WebSocket and the JPEG mode are removed.
 - **State machines** drive the connection, stream, recording and tunnels; state is pushed as snapshots, never guessed from replies.
 - Must work on a LAN, on a public VPS and behind a Cloudflare tunnel.
-- Proper debugging support and versioning on every side, including the messages. The web UI's look is discussed later.
+- Proper debugging support and versioning on every side, including the messages.
 - One repo, with the four folders above.
 - The whole application will be redesigned, **Android first**; the server and web then follow the Android design.
 - Internal messages move to Protocol Buffers, with the schema in `proto/` as the single source for all sides.

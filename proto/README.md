@@ -19,6 +19,19 @@ Close codes: `4401` token not valid, log in again. `4404` unknown device or tunn
 
 Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone socket silent for 25 s. Online means the control socket is open; it does not depend on telemetry. Telemetry is sent every 2 s.
 
+## Finding the server on a LAN
+
+The server announces itself with mDNS / DNS-SD (Bonjour) as service type `_ussoi._tcp`, on every private IPv4 address it listens on. Nothing is announced when it listens on loopback only, when `http.port` redirects to HTTPS, or when `lan.announce=false`.
+
+| Part | Content |
+|---|---|
+| Instance name | `lan.name`, by default the computer's name |
+| Address and port | the server's private IPv4 address and its real HTTP port |
+| TXT `protocol` | `PROTOCOL_VERSION`; the phone marks other versions as not compatible |
+| TXT `version` | server version, for people |
+
+The phone listens only while its setup screen is visible and builds `http://<address>:<port>` from the answer. The announcement is a convenience, not proof of identity: anyone on the network can send one. So the phone shows name and address, never connects or sends the room password until the user picks a server and presses Start, and the announcement carries no secret or room name.
+
 ## Phone login (HTTP, JSON)
 
 `POST /api/device/authenticate`
