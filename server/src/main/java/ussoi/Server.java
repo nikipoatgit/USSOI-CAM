@@ -34,6 +34,7 @@ import ussoi.device.IceServers;
 import ussoi.http.HttpHandler;
 import ussoi.http.Routes;
 import ussoi.http.SocketGate;
+import ussoi.http.StaticFiles;
 import ussoi.lan.LanAddresses;
 import ussoi.lan.LanAnnouncer;
 import ussoi.tunnel.Tunnels;
@@ -101,7 +102,7 @@ public final class Server implements AutoCloseable {
             log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
         }
         SocketGate sockets = new SocketGate(users, store, devices, tunnels, logins);
-        HttpHandler.StaticSite site = new HttpHandler.StaticSite(config.webRoot(), fileReader);
+        StaticFiles site = new StaticFiles(config.webRoot(), fileReader);
         int tlsPort = 0;
         if (tls != null) {
             tlsPort = listen("https", config.tlsPort(), tls,
