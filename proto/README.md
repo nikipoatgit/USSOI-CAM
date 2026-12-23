@@ -56,6 +56,23 @@ A LAN server has no HTTPS, so every call that carries a password encrypts its bo
 
 This protects passwords from anyone who listens. It does not replace HTTPS: someone who can change the traffic could swap the key or the web page, and on plain HTTP the session cookie and the device token stay readable.
 
+## Encrypted TURN credentials
+
+The server sends TURN credentials only for one stream, only to its browser and its phone, and always encrypted, also over HTTPS. It is the same box as for passwords in the other direction: the receiver makes the key pair.
+
+| Receiver | Its public key (1216 bytes) | The box | Additional data |
+|---|---|---|---|
+| browser | `StartStream.ice_key`, a new pair for each `start_stream` | `Ok.sealed_ice` | `ice for browser` |
+| phone | `DeviceHello.ice_key`, a new pair for each control connection | `StartStream.sealed_ice` | `ice for phone ` followed by the `request_id` that the phone sees |
+
+- The box is raw bytes, not base64: X-Wing ciphertext (1120 bytes), then the AES-256-GCM output with its tag. Key, nonce and info are the same as above. Inside is an `IceServers` message. It may be empty, and then has 0 bytes.
+- Every box has its own encapsulation. Private keys stay in memory and are forgotten with the stream request or the connection.
+- The server takes `ice_key` out of `DeviceHello` before it stores or passes it on. In `StartStream` it removes whatever the browser put into `sealed_ice`, and the phone gets neither `turn_server` nor the browser's `ice_key`.
+- A phone that cannot open its box answers with an error and does not start. A browser that cannot open its box stops the stream.
+- `sealed-ice-test.properties` holds one box for each receiver, for the tests of all three sides.
+
+The limits are those above. On plain HTTP somebody who copies the cookie or the device token and uses it can ask for credentials like its owner.
+
 ## Phone login (HTTP, JSON)
 
 `POST /api/device/authenticate` with `{protocolVersion, sealed}` returns `{deviceToken, deviceId}`. Inside `sealed`: `{roomId, roomPwd, deviceId, deviceName, appVersion, challenge}`. The version stays outside so that it can be checked first.
@@ -64,7 +81,7 @@ This protects passwords from anyone who listens. It does not replace HTTPS: some
 
 ## Request rules
 
-- Every `Request` gets exactly one `Response` with the same `request_id`, sent only to the browser that asked. The server answers itself with `UNAUTHORIZED`, `DEVICE_OFFLINE`, or `TIMEOUT` after 10 s.
+- Every `Request` gets exactly one `Response` with the same `request_id`, sent only to the browser that asked. The server answers itself with `UNAUTHORIZED`, `INVALID_ARGUMENT`, `NOT_FOUND`, `BUSY`, `DEVICE_OFFLINE`, or `TIMEOUT` after 10 s.
 - `Ok` means the work is done, not only accepted. For `start_stream` it means the phone is in `WAITING_PEER`.
 - State is never inferred from a response. Browsers draw `DeviceState`, which the phone sends as a full snapshot on every change. The server keeps the last `DeviceHello` and `DeviceState` and gives them to each new browser in `ServerHello`.
 - Viewers may send only `get_info`. All other requests and all `Signal` messages need operator or admin.
@@ -74,13 +91,27 @@ This protects passwords from anyone who listens. It does not replace HTTPS: some
 
 ## Streaming, both modes
 
-1. Browser sends `start_stream`. Phone goes `OFF -> STARTING -> WAITING_PEER` and answers `Ok`.
+1. Browser sends `start_stream` with its choice of TURN server. The server adds the phone's ICE servers. Phone goes `OFF -> STARTING -> WAITING_PEER` and answers `Ok`, to which the server adds the browser's ICE servers.
 2. Browser sends `offer_sdp`; phone sends `answer_sdp`; both trickle ICE. Phone goes `LIVE` when connected.
 3. The browser that started it owns the stream (`owner_peer_id`). Another operator gets `BUSY` until it stops; an admin may set `take_over`; the server clears that field for anyone else.
 4. No connection within 15 s, or ICE `failed`, ends in `FAILED` with `NO_UDP_PATH`. There is **no fallback** through the server. `disconnected` gets 10 s to recover.
 5. `PeerGone` from the owner stops the stream. Recording is never affected by stream or network events.
 
-ICE servers come from the server's config and its admins, in `ServerHello`, to the phone and to browsers that may start video, not to viewers. The server may repeat `ServerHello` on an open socket to renew them; that does not disturb a running stream. TURN credentials in it are as readable as the rest of the socket, so on plain HTTP prefer a shared secret, whose credentials expire, to a fixed password.
+### ICE servers
+
+Only admins add TURN servers, in the web UI or the config file. `ServerHello.turn_servers` gives operators and admins their ids and names, and the server repeats `ServerHello` to browsers when the list changes; that does not disturb a running stream. `start_stream` names the choice in `turn_server`:
+
+| Value | ICE servers of this stream |
+|---|---|
+| `auto` | STUN and every TURN server |
+| `none` | STUN only, so the path is direct or there is none |
+| `config` | STUN and the TURN server of the config file |
+| a number | STUN and that added TURN server |
+
+- TURN is a way out, not a detour: with every choice a direct path is used when there is one.
+- An empty value or a missing or unusable `ice_key` is an `INVALID_ARGUMENT`. An id that does not exist, or no longer, is a `NOT_FOUND`. The server never uses another choice instead. Ids are not used again.
+- Browser and phone get the same list. A stream that starts again by itself sends a new `start_stream` with the same choice and gets new credentials.
+- Credentials made from a shared secret last 12 h; the secret itself never leaves the server. A stream may run longer, but if its network changes after that, it may have to be started again. A fixed user name and password stay valid for everyone who once got them, so prefer a long random shared secret.
 
 ### `WEBRTC`
 Offer has receive-only video and, if wanted, audio.

@@ -32,18 +32,29 @@ message DeviceHello {
   string app_version = 1;
   DeviceIdentity identity = 2;
   repeated Camera cameras = 3;
+  bytes ice_key = 4;  // X-Wing public key for StartStream.sealed_ice, new for each connection. The server keeps it to itself
 }
 
 message ServerHello {
+  reserved 2;
   string server_version = 1;
-  repeated IceServer ice_servers = 2;
   // Browser only:
   string peer_id = 3;
   Role role = 4;
   bool device_online = 5;
   DeviceHello device = 6;        // last known, absent if never connected
   DeviceState device_state = 7;  // last known, absent if never connected
+  repeated TurnServer turn_servers = 8;  // to choose from, empty for viewers
 }
+
+// What an operator may know of a TURN server. Never its address or credentials.
+message TurnServer {
+  string id = 1;  // for StartStream.turn_server
+  string name = 2;
+}
+
+// Travels only encrypted, as sealed_ice, see proto/README.md. Never log it.
+message IceServers { repeated IceServer servers = 1; }
 
 message IceServer {
   repeated string urls = 1;
@@ -96,6 +107,9 @@ message StartStream {
   VideoConfig video = 2;
   bool audio = 3;  // WEBRTC only
   bool take_over = 4;  // stop another owner's stream first. The server clears it unless the sender is admin
+  string turn_server = 5;  // "auto", "none" or TurnServer.id. Required
+  bytes ice_key = 6;       // the browser's X-Wing public key for Ok.sealed_ice, new for each start_stream
+  bytes sealed_ice = 7;    // server -> phone: IceServers for this stream. The server clears 5 and 6 and always sets 7 itself
 }
 message StopStream {}
 
@@ -128,7 +142,9 @@ message Response {
     DeviceInfo info = 3;
   }
 }
-message Ok {}
+message Ok {
+  bytes sealed_ice = 1;  // server -> browser, only for start_stream: IceServers for this stream
+}
 
 message Error {
   ErrorCode code = 1;

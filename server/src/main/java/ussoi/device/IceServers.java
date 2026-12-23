@@ -2,6 +2,7 @@ package ussoi.device;
 
 import ussoi.db.SettingsStore.Turn;
 import ussoi.v1.IceServer;
+import ussoi.v1.TurnServer;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -10,15 +11,29 @@ import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.LongSupplier;
 
 /**
- * ICE servers for one peer: those of the config file and those that admins added. For a TURN server with a shared secret
- * the credentials follow coturn's use-auth-secret and last 12 hours, so they are sent again before that.
+ * The STUN servers, and the TURN servers of the config file and of the admins. For a TURN server with a shared secret the
+ * credentials follow coturn's use-auth-secret and last 12 hours. The secret itself never leaves this class.
  */
 public final class IceServers {
-    public static final int RENEW_H = 6;
+    /** How the TURN server of the config file is called, in lists and logs. */
+    public static final String CONFIG_NAME = "Config file";
+    static final String AUTO = "auto";
+    static final String NONE = "none";
+    private static final String CONFIG = "config";
     private static final long LIFETIME_S = 12 * 3600;
+
+    /** What one stream may use. name is that of the TURN server, empty for AUTO and NONE. */
+    record Choice(String name, List<IceServer> servers) {
+        /** The generated one would print the credentials. */
+        @Override
+        public String toString() {
+            return "Choice[" + name + "]";
+        }
+    }
 
     private final List<String> stunUrls;
     private final List<String> turnUrls;
@@ -37,25 +52,51 @@ public final class IceServers {
         return turnUrls;
     }
 
-    /** Peers that are connected get them with the next greeting, see Devices.renewIceServers. */
     public void setAdded(List<Turn> servers) {
         added = List.copyOf(servers);
     }
 
-    public List<IceServer> forPeer(String name) {
-        List<IceServer> servers = new ArrayList<>();
-        if (!stunUrls.isEmpty()) servers.add(IceServer.newBuilder().addAllUrls(stunUrls).build());
-        if (!turnUrls.isEmpty()) servers.add(withSecret(turnUrls, turnSecret, name));
+    /** What an operator can choose from: ids and names only. */
+    List<TurnServer> choices() {
+        List<TurnServer> choices = new ArrayList<>();
+        if (!turnUrls.isEmpty()) choices.add(TurnServer.newBuilder().setId(CONFIG).setName(CONFIG_NAME).build());
         for (Turn turn : added) {
-            servers.add(turn.username().isEmpty() ? withSecret(List.of(turn.url()), turn.password(), name)
-                    : IceServer.newBuilder().addUrls(turn.url())
-                            .setUsername(turn.username()).setCredential(turn.password()).build());
+            choices.add(TurnServer.newBuilder().setId(String.valueOf(turn.id())).setName(turn.name()).build());
         }
-        return servers;
+        return choices;
     }
 
-    private IceServer withSecret(List<String> urls, String secret, String name) {
-        String username = (clockMs.getAsLong() / 1000 + LIFETIME_S) + ":" + name;
+    static boolean isChoice(String choice) {
+        return choice.matches("auto|none|config|\\d+");
+    }
+
+    /** Empty if there is no such TURN server, or no longer. Nothing else is used instead. */
+    Optional<Choice> choose(String choice, String peerId) {
+        List<IceServer> servers = new ArrayList<>();
+        if (!stunUrls.isEmpty()) servers.add(IceServer.newBuilder().addAllUrls(stunUrls).build());
+        if (choice.equals(NONE)) return Optional.of(new Choice("", servers));
+        boolean all = choice.equals(AUTO);
+        String name = "";
+        if (!turnUrls.isEmpty() && (all || choice.equals(CONFIG))) {
+            servers.add(withSecret(turnUrls, turnSecret, peerId));
+            name = CONFIG_NAME;
+        }
+        for (Turn turn : added) {
+            if (!all && !choice.equals(String.valueOf(turn.id()))) continue;
+            servers.add(credentials(turn, peerId));
+            name = turn.name();
+        }
+        if (all) return Optional.of(new Choice("", servers));
+        return name.isEmpty() ? Optional.empty() : Optional.of(new Choice(name, servers));
+    }
+
+    private IceServer credentials(Turn turn, String peerId) {
+        if (turn.username().isEmpty()) return withSecret(List.of(turn.url()), turn.password(), peerId);
+        return IceServer.newBuilder().addUrls(turn.url()).setUsername(turn.username()).setCredential(turn.password()).build();
+    }
+
+    private IceServer withSecret(List<String> urls, String secret, String peerId) {
+        String username = (clockMs.getAsLong() / 1000 + LIFETIME_S) + ":" + peerId;
         return IceServer.newBuilder().addAllUrls(urls).setUsername(username).setCredential(sign(username, secret)).build();
     }
 

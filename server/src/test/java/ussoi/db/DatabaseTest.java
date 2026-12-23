@@ -4,13 +4,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ussoi.auth.Role;
 import ussoi.db.DeviceStore.Enrollment;
+import ussoi.db.SettingsStore.Adding;
+import ussoi.db.SettingsStore.Turn;
 import ussoi.db.UserStore.User;
 import ussoi.v1.Telemetry;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -66,7 +72,7 @@ class DatabaseTest {
     void oldEventsArePruned(@TempDir Path dir) throws Exception {
         try (Database db = new Database()) {
             db.open(dir);
-            SettingsStore settings = new SettingsStore(db);
+            SettingsStore settings = settings(db);
             EventLog events = new EventLog(db, settings);
             events.add(EventLog.Level.INFO, "test", "new", null, null, null);
             long old = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(SettingsStore.DEFAULT_LOGS.keepDays()) - TimeUnit.MINUTES.toMillis(1);
@@ -81,7 +87,7 @@ class DatabaseTest {
     void telemetryIsKeptUntilItIsOldOrItsPhoneIsRemoved(@TempDir Path dir) throws Exception {
         try (Database db = new Database()) {
             db.open(dir);
-            SettingsStore settings = new SettingsStore(db);
+            SettingsStore settings = settings(db);
             TelemetryLog log = new TelemetryLog(db, settings);
             DeviceStore store = new DeviceStore(db);
             store.addRoom(new DeviceStore.Room("r", "Room", "h")).join();
@@ -106,12 +112,63 @@ class DatabaseTest {
             db.call(c -> null).join();
             db.call(c -> null).join();
             assertEquals(2, log.read("d", 0, now + 1, 100).join().size());
-            SettingsStore reopened = new SettingsStore(db);
+            SettingsStore reopened = settings(db);
             reopened.load();
             assertEquals(new SettingsStore.Logs(false, 7), reopened.logs());
 
             store.removeDevice("d").join();
             assertTrue(log.read("d", 0, now, 100).join().isEmpty());
         }
+    }
+
+    @Test
+    void anOldDatabaseKeepsItsSettingsAndTurnServers(@TempDir Path dir) throws Exception {
+        try (Connection old = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("ussoi.db")); Statement st = old.createStatement()) {
+            for (String sql : Database.MIGRATIONS.stream().limit(3).flatMap(m -> Stream.of(m.split(";"))).toList()) {
+                if (!sql.isBlank()) st.execute(sql);
+            }
+            st.execute("INSERT INTO settings VALUES('log.telemetry','false'),('log.keepDays','30')");
+            st.execute("INSERT INTO turn_servers VALUES(2,'turn:a','joe','p'),(7,'turn:b','','s')");
+            st.execute("PRAGMA user_version=3");
+        }
+        try (Database db = new Database()) {
+            db.open(dir);
+            SettingsStore settings = settings(db);
+            settings.load();
+            assertEquals(new SettingsStore.Logs(false, 30), settings.logs());
+            assertEquals(List.of(new Turn(2, "TURN 2", "turn:a", "joe", "p"), new Turn(7, "TURN 7", "turn:b", "", "s")),
+                    settings.turnServers().join());
+            assertEquals("TURN 7", settings.removeTurnServer(7).join().orElseThrow());
+            assertEquals(Adding.DONE, settings.addTurnServer("new", "turn:c", "", "s", 5).join());
+            assertEquals(8, settings.turnServers().join().getLast().id(), "a removed id is not used again");
+        }
+    }
+
+    @Test
+    void workspacesDoNotSeeEachOther(@TempDir Path dir) throws Exception {
+        try (Database db = new Database()) {
+            db.open(dir);
+            SettingsStore mine = settings(db);
+            db.call(c -> Sql.update(c, "INSERT INTO workspaces(id) VALUES(2)")).join();
+            SettingsStore other = new SettingsStore(db, 2);
+            assertEquals(1, db.currentWorkspace().join());
+
+            assertEquals(Adding.DONE, mine.addTurnServer("Home", "turn:a", "", "s", 1).join());
+            assertEquals(Adding.NAME_TAKEN, mine.addTurnServer("hOME", "turn:b", "", "s", 5).join());
+            assertEquals(Adding.TOO_MANY, mine.addTurnServer("Two", "turn:b", "", "s", 1).join());
+            assertTrue(other.turnServers().join().isEmpty());
+            assertEquals(Adding.DONE, other.addTurnServer("Home", "turn:c", "", "s", 1).join());
+            assertTrue(other.removeTurnServer(mine.turnServers().join().getFirst().id()).join().isEmpty());
+            assertEquals(1, mine.turnServers().join().size());
+
+            other.setLogs(new SettingsStore.Logs(false, 3)).join();
+            mine.setLogs(new SettingsStore.Logs(true, 5)).join();
+            other.load();
+            assertEquals(new SettingsStore.Logs(false, 3), other.logs());
+        }
+    }
+
+    private static SettingsStore settings(Database db) {
+        return new SettingsStore(db, db.currentWorkspace().join());
     }
 }

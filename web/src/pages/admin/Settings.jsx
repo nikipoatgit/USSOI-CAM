@@ -54,6 +54,11 @@ function LogSettings({ settings: { logTelemetry, keepDays }, reload }) {
   )
 }
 
+const loginOf = ({ id, sharedSecret }) => {
+  if (id === null) return 'From the config file'
+  return sharedSecret ? 'Shared secret' : 'User name and password'
+}
+
 function TurnServers({ servers, reload }) {
   const { remove, removeError } = useRemove('/api/admin/settings/turn/remove', reload)
   const [adding, setAdding] = useState(false)
@@ -64,13 +69,15 @@ function TurnServers({ servers, reload }) {
       <ErrorText>{removeError}</ErrorText>
       <ul className={ui.list}>
         {servers.map((server) => (
-          <li key={server.id ?? server.url} className={ui.row}>
+          <li key={server.id ?? 'config'} className={ui.row}>
             <span className={ui.rowMain}>
-              <strong>{server.url.replace(/^turn:/, '')}</strong>
-              <small>{server.id === null ? 'From the config file' : server.username ? `User ${server.username}` : 'Shared secret'}</small>
+              <strong>{server.name}</strong>
+              <small>
+                {server.url.replace(/\bturn:/g, '')} · {loginOf(server)}
+              </small>
             </span>
             {server.id !== null && (
-              <Button kind="plain" aria-label={`Remove ${server.url}`} onClick={() => remove(`Remove "${server.url}"?`, { id: server.id })}>
+              <Button kind="plain" aria-label={`Remove ${server.name}`} onClick={() => remove(`Remove "${server.name}"?`, { id: server.id })}>
                 Remove
               </Button>
             )}
@@ -79,8 +86,11 @@ function TurnServers({ servers, reload }) {
       </ul>
       {adding ? (
         <ApiForm label="Add TURN server" path="/api/admin/settings/turn/add" onDone={reload} onClose={() => setAdding(false)}>
+          <Field label="Name">
+            <input name="name" maxLength={32} required autoFocus />
+          </Field>
           <Field label="Address, like turn.example.com:3478">
-            <input name="url" autoCapitalize="none" spellCheck="false" required autoFocus />
+            <input name="url" autoCapitalize="none" spellCheck="false" required />
           </Field>
           <Field label="User name, empty for a shared secret">
             <input name="username" autoCapitalize="none" spellCheck="false" />

@@ -1,7 +1,10 @@
 package ussoi.auth;
 
+import org.bouncycastle.crypto.SecretWithEncapsulation;
 import org.bouncycastle.pqc.crypto.xwing.XWingKEMExtractor;
+import org.bouncycastle.pqc.crypto.xwing.XWingKEMGenerator;
 import org.bouncycastle.pqc.crypto.xwing.XWingPrivateKeyParameters;
+import org.bouncycastle.pqc.crypto.xwing.XWingPublicKeyParameters;
 
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
@@ -14,8 +17,8 @@ import java.util.Arrays;
 import java.util.Base64;
 
 /**
- * Opens what phones and browsers encrypt for this server, as described in proto/README.md: X-Wing (ML-KEM-768 and
- * X25519 together) agrees on a key, AES-256-GCM encrypts with it. The key pair is new for each server process and never
+ * Opens what phones and browsers encrypt for this server, and encrypts for them, as described in proto/README.md: X-Wing
+ * (ML-KEM-768 and X25519 together) agrees on a key, AES-256-GCM encrypts with it. The key pair of the server is new for each server process and never
  * stored, so a recorded login stays closed even if this computer is taken later.
  */
 public final class SealedBox {
@@ -54,19 +57,37 @@ public final class SealedBox {
             byte[] sealed = Base64.getDecoder().decode(base64);
             if (sealed.length < ENCAPSULATION_BYTES + TAG_BYTES) throw new GeneralSecurityException("too short");
             byte[] secret = new XWingKEMExtractor(key).extractSecret(Arrays.copyOf(sealed, ENCAPSULATION_BYTES));
-            byte[] material = expand(secret);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(material, 0, KEY_BYTES, "AES"),
-                    new GCMParameterSpec(TAG_BYTES * 8, material, KEY_BYTES, NONCE_BYTES));
-            cipher.updateAAD(purpose.getBytes(StandardCharsets.UTF_8));
-            return cipher.doFinal(sealed, ENCAPSULATION_BYTES, sealed.length - ENCAPSULATION_BYTES);
+            return cipher(Cipher.DECRYPT_MODE, secret, purpose).doFinal(sealed, ENCAPSULATION_BYTES, sealed.length - ENCAPSULATION_BYTES);
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw new GeneralSecurityException("not a sealed box", e);
         }
     }
 
+    /** @param publicKey of the receiver, who can open the result only with the same purpose */
+    public static byte[] seal(byte[] publicKey, String purpose, byte[] message) throws GeneralSecurityException {
+        try {
+            SecretWithEncapsulation shared = new XWingKEMGenerator(new SecureRandom())
+                    .generateEncapsulated(new XWingPublicKeyParameters(publicKey));
+            byte[] encrypted = cipher(Cipher.ENCRYPT_MODE, shared.getSecret(), purpose).doFinal(message);
+            byte[] sealed = Arrays.copyOf(shared.getEncapsulation(), ENCAPSULATION_BYTES + encrypted.length);
+            System.arraycopy(encrypted, 0, sealed, ENCAPSULATION_BYTES, encrypted.length);
+            return sealed;
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw new GeneralSecurityException("not a usable public key", e);
+        }
+    }
+
+    private static Cipher cipher(int mode, byte[] secret, String purpose) throws GeneralSecurityException {
+        byte[] material = expand(secret);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(mode, new SecretKeySpec(material, 0, KEY_BYTES, "AES"),
+                new GCMParameterSpec(TAG_BYTES * 8, material, KEY_BYTES, NONCE_BYTES));
+        cipher.updateAAD(purpose.getBytes(StandardCharsets.UTF_8));
+        return cipher;
+    }
+
     /** HKDF with SHA-256 and no salt. The nonce may come from it too, because every message has its own key. */
-    static byte[] expand(byte[] secret) throws GeneralSecurityException {
+    private static byte[] expand(byte[] secret) throws GeneralSecurityException {
         byte[] pseudoRandomKey = hmac(new byte[32], secret);
         byte[] first = hmac(pseudoRandomKey, INFO, new byte[]{1});
         byte[] second = hmac(pseudoRandomKey, first, INFO, new byte[]{2});

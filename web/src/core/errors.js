@@ -32,9 +32,11 @@ export function fromProtoError(error, requestId = '') {
 }
 
 /** Says why ICE found no path, as far as this browser can tell. */
-export function explainNoUdpPath({ hasIceServers, localTypes, remoteTypes }) {
+export function explainNoUdpPath({ turnServer, hasIceServers, localTypes, remoteTypes }) {
   let why
-  if (!hasIceServers) {
+  if (turnServer === 'none') {
+    why = 'You chose no TURN server, so video needs a direct path. Set "TURN server" to Automatic in the video settings.'
+  } else if (!hasIceServers) {
     why = 'The ground station has no STUN or TURN server configured, so video only works when both are on the same network.'
   } else if (remoteTypes.size === 0) {
     why = 'The phone offered no network address. Its network may be down.'

@@ -21,7 +21,7 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/core/FrameAssembler.js` | H264_UDP packets to ordered frames, pure |
 | `src/core/H264Player.js` | WebCodecs decoder and canvas; asks for keyframes |
 | `src/core/DeviceModel.js` | Joins the above into one immutable snapshot for `useSyncExternalStore` |
-| `src/core/sealedBox.js` | Encrypts calls that carry a password (`sealedApi` in `src/api.js`), in JavaScript because plain HTTP has no `crypto.subtle` |
+| `src/core/sealedBox.js` | Encrypts calls that carry a password (`sealedApi` in `src/api.js`) and opens the ICE servers of a stream, in JavaScript because plain HTTP has no `crypto.subtle` |
 | `src/core/gating.js` | Why each control is disabled, as operator text |
 | `src/core/notice.js` | Which event shows by itself above the controls |
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
@@ -38,9 +38,10 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 ## State machines
 Both use `StateMachine.js`: a transition table, illegal events ignored and logged, each change logged as `component: OLD -> NEW (reason) rid=...`.
 
-- **Link** `STOPPED, CONNECTING, READY, WAITING_RETRY, ENDED`. READY means `ServerHello` arrived; a later one brings new TURN credentials. A request without an answer for 12 s means the link is dead (the server always answers within 10 s), so it reconnects. After 15 s without any message it sends `get_info` as a test, because the browser reports no error for a path that died silently. `ENDED` follows 4401, 4404, 4409 and 4426: no automatic reconnect.
+- **Link** `STOPPED, CONNECTING, READY, WAITING_RETRY, ENDED`. READY means `ServerHello` arrived; a later one brings a changed list of TURN servers to choose from (ids and names) and leaves a stream alone. A request without an answer for 12 s means the link is dead (the server always answers within 10 s), so it reconnects. After 15 s without any message it sends `get_info` as a test, because the browser reports no error for a path that died silently. `ENDED` follows 4401, 4404, 4409 and 4426: no automatic reconnect.
 - **Session** `IDLE, REQUESTING, NEGOTIATING, LIVE, RECOVERING, STOPPING, FAILED`.
   - All resources of one try live in an `attempt`, closed by `#release()`. Its `MediaConnection` calls nobody after `close()`; code that awaited something must check `#current(attempt)`.
+  - Each try makes a new key pair, sends the public key and the operator's TURN choice with `start_stream`, and opens the ICE servers in the `Ok`. An automatic restart keeps the choice and gets new credentials. A removed server is never replaced by another choice; the server's error says so.
   - Stop waits for a pending `start_stream` before sending `stop_stream`.
   - If only the control link drops, the picture stays as long as the phone sends. When the link is back and the phone reports `OFF`, the same stream is started again.
   - The phone's state counts only while it is online. Before that the server sends the last one it knows, which may be old.
@@ -64,5 +65,5 @@ The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here
 - H264_UDP decoding runs on the main thread. A frame is lost when a packet more than 2 frames newer arrives; the decoder skips to a keyframe when it is more than 8 frames behind.
 - Styles are CSS modules. `global.css` holds only tokens and bare elements.
 - No third-party hosts except map tiles (Esri, OpenStreetMap), and the map loads only when its tab is opened and the phone sent a location.
-- Never log SDP, ICE credentials or tunnel tokens.
+- Never log SDP, ICE servers, their keys and boxes, or tunnel tokens.
 - 64-bit proto fields are `bigint`; convert before arithmetic.

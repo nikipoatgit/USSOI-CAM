@@ -44,8 +44,9 @@ public final class Devices {
         return session != null && session.online();
     }
 
-    public void renewIceServers() {
-        for (DeviceSession session : sessions.values()) session.renewIceServers();
+    /** Browsers get the new names to choose from. */
+    public void turnServersChanged() {
+        for (DeviceSession session : sessions.values()) session.turnServersChanged();
     }
 
     /** Call after the device is deleted from the database. */

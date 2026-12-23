@@ -9,6 +9,7 @@ import java.util.List;
 
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
+import ussoi.v1.IceServer;
 import ussoi.v1.StartStream;
 
 /**
@@ -43,13 +44,17 @@ final class StreamFsm {
         public final String peerId;
         public final String requestId;
         public final StartStream command;
+        /** Holds credentials: never log it. */
+        public final List<IceServer> iceServers;
         private final Completion reply;
         private boolean answered;
 
-        public Start(String peerId, String requestId, StartStream command, Completion reply) {
+        public Start(String peerId, String requestId, StartStream command, List<IceServer> iceServers,
+                     Completion reply) {
             this.peerId = peerId;
             this.requestId = requestId;
             this.command = command;
+            this.iceServers = iceServers;
             this.reply = reply;
         }
 

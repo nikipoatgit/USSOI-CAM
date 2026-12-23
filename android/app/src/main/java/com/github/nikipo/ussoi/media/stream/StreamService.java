@@ -15,7 +15,6 @@ import com.github.nikipo.ussoi.media.camera.CameraPlan;
 import org.webrtc.DataChannel;
 import org.webrtc.PeerConnection;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -56,7 +55,6 @@ public final class StreamService {
     private final Listener listener;
     private final StreamFsm fsm;
 
-    private List<IceServer> iceServers = Collections.emptyList();
     private VideoPath path;
     private PeerSession peer;
     private boolean switchingCamera;
@@ -92,11 +90,8 @@ public final class StreamService {
         return fsm.state() == StreamFsm.State.OFF || fsm.state() == StreamFsm.State.FAILED;
     }
 
-    public void setIceServers(List<IceServer> servers) {
-        iceServers = servers;
-    }
-
-    public void start(String peerId, String requestId, StartStream command, Completion reply) {
+    public void start(String peerId, String requestId, StartStream command, List<IceServer> iceServers,
+                      Completion reply) {
         VideoConfig resolved = Bitrates.withStreamDefault(command.getVideo());
         try {
             validate(command, resolved);
@@ -104,7 +99,8 @@ public final class StreamService {
             reply.done(e.toProto());
             return;
         }
-        fsm.start(new StreamFsm.Start(peerId, requestId, command.toBuilder().setVideo(resolved).build(), reply));
+        fsm.start(new StreamFsm.Start(peerId, requestId, command.toBuilder().setVideo(resolved).build(),
+                iceServers, reply));
     }
 
     public void stop(String peerId, String requestId, Completion reply) {
@@ -288,7 +284,7 @@ public final class StreamService {
                 path = mode == StreamMode.STREAM_MODE_WEBRTC
                         ? new WebRtcPath(rtc, catalog, video, audio)
                         : new H264UdpPath(rtc, catalog, media, video, fsm::fail);
-                peer = new PeerSession(media, rtc, iceServers, start.requestId, new PeerEvents());
+                peer = new PeerSession(media, rtc, start.iceServers, start.requestId, new PeerEvents());
             } catch (MediaException e) {
                 MediaLog.e(COMPONENT, start.requestId, "Cannot start the stream", e);
                 fsm.fail(e.toProto());

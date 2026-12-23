@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
 import { Link } from '../src/core/ControlClient.js'
 import { explainNoUdpPath, h264Unavailable } from '../src/core/errors.js'
 import { controlReasons } from '../src/core/gating.js'
@@ -7,8 +9,9 @@ import { noticeOf } from '../src/core/notice.js'
 import { Session } from '../src/core/StreamSession.js'
 import { readTotals, summarise } from '../src/core/streamStats.js'
 import { readings } from '../src/core/telemetry.js'
-import { Rates, fitMode, fitVideo, recordingVideo, sizesOf } from '../src/core/videoSettings.js'
+import { Rates, fitMode, fitVideo, loadChoices, recordingVideo, saveChoices, sizesOf } from '../src/core/videoSettings.js'
 import { DeviceEvent_Level as Level, RecordingState_Phase as RecPhase, Role, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import Settings from '../src/pages/device/Settings.jsx'
 
 const camera = {
   cameraId: '0',
@@ -41,6 +44,41 @@ describe('video settings', () => {
     expect(recordingVideo([camera], { recordOwn: false, record }, stream)).toBe(stream)
     expect(recordingVideo([camera], { recordOwn: true, record }, stream)).toMatchObject({ cameraId: '0', width: 1920 })
     expect(recordingVideo([], { recordOwn: true, record }, null)).toBeNull()
+  })
+})
+
+describe('saved choices', () => {
+  it('start with automatic TURN and keep a chosen server, also one that was removed', () => {
+    const items = {}
+    vi.stubGlobal('localStorage', { getItem: (key) => items[key] ?? null, setItem: (key, value) => { items[key] = value } })
+    const first = loadChoices('phone')
+    expect(first.turnServer).toBe('auto')
+    saveChoices('phone', { ...first, turnServer: '7' })
+    expect(loadChoices('phone').turnServer).toBe('7')
+    expect(loadChoices('other').turnServer).toBe('auto')
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('TURN server field', () => {
+  const field = (turnServer, turnServers, viewer = false) => {
+    const stream = { cameraId: '0', width: 1280, height: 720, fps: 30, bitrateBps: 0 }
+    const choices = { cameras: [camera], modes: ['webrtc'], mode: 'webrtc', stream, record: stream, turnServer, turnServers }
+    const html = renderToStaticMarkup(createElement(Settings, { reasons: { viewer }, choices }))
+    const options = html.split('TURN server')[1]?.split('</select>')[0].match(/<option.*?<\/option>/g) ?? []
+    return options.map((option) => option.replace(/<.*?>/g, '') + (option.includes('selected') ? ' *' : ''))
+  }
+  const office = { id: '7', name: 'Office' }
+  it('offers the servers by name', () => {
+    expect(field('7', [office])).toEqual(['Automatic', 'Office *', 'None (direct only)'])
+  })
+  it('keeps a removed server selected', () => {
+    expect(field('8', [office])).toEqual(['Automatic', 'Removed server *', 'Office', 'None (direct only)'])
+  })
+  it('is left out without a choice, and for viewers', () => {
+    expect(field('auto', [])).toEqual([])
+    expect(field('none', [])).toEqual(['Automatic', 'None (direct only) *'])
+    expect(field('7', [office], true)).toEqual([])
   })
 })
 
@@ -129,6 +167,7 @@ describe('messages', () => {
     expect(why(true, ['host'], ['host'])).toMatch(/probably blocks UDP/)
     expect(why(true, ['srflx'], [])).toMatch(/phone offered no/)
     expect(why(true, ['srflx'], ['srflx'])).toMatch(/TURN/)
+    expect(explainNoUdpPath({ turnServer: 'none', hasIceServers: false, localTypes: new Set(), remoteTypes: new Set() }).message).toMatch(/You chose no TURN server/)
   })
   it('explains why H264_UDP is not possible here', () => {
     expect(h264Unavailable({ isSecureContext: false })).toMatch(/HTTPS or localhost/)

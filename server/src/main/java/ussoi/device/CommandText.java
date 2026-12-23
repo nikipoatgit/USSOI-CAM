@@ -10,7 +10,8 @@ import java.util.List;
 
 /** What a command asked for, in a few words for the log. */
 final class CommandText {
-    static String describe(Request request) {
+    /** @param turnName the chosen TURN server of a start_stream, if it is one */
+    static String describe(Request request, String turnName) {
         List<String> parts = new ArrayList<>();
         switch (request.getCmdCase()) {
             case START_STREAM -> {
@@ -19,6 +20,8 @@ final class CommandText {
                 video(parts, start.getVideo());
                 if (start.getAudio()) parts.add("with sound");
                 if (start.getTakeOver()) parts.add("take over");
+                if (start.getTurnServer().equals(IceServers.NONE)) parts.add("no TURN");
+                else if (!turnName.isEmpty()) parts.add("TURN " + turnName);
             }
             case UPDATE_STREAM -> update(parts, request.getUpdateStream());
             case START_RECORDING -> {

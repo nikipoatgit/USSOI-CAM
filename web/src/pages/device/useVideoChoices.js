@@ -38,6 +38,7 @@ export default function useVideoChoices({ deviceId, model, view, reasons }) {
     ...choices,
     cameras,
     modes: Object.keys(VideoMode).filter((key) => fitMode(allCameras, key) === key),
+    turnServers: view.turnServers,
     mine,
     mode,
     streamMode,

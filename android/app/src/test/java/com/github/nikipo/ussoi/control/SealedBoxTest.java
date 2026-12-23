@@ -1,10 +1,10 @@
 package com.github.nikipo.ussoi.control;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 
-import org.bouncycastle.pqc.crypto.xwing.XWingKEMExtractor;
-import org.bouncycastle.pqc.crypto.xwing.XWingPrivateKeyParameters;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -17,34 +17,32 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Properties;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
+import ussoi.v1.IceServers;
 
 public class SealedBoxTest {
 
-    private static final int ENCAPSULATION_BYTES = 1120;
-
-    /** The message that server and web test too. */
+    /** The messages that server and web test too. */
     private final Properties shared = new Properties();
+    private final Properties ice = new Properties();
 
     @Before
     public void load() throws Exception {
-        try (Reader file = Files.newBufferedReader(Paths.get("../../proto/sealed-box-test.properties"))) {
-            shared.load(file);
+        load(shared, "sealed-box-test.properties");
+        load(ice, "sealed-ice-test.properties");
+    }
+
+    private static void load(Properties target, String name) throws Exception {
+        try (Reader file = Files.newBufferedReader(Paths.get("../../proto", name))) {
+            target.load(file);
         }
     }
 
-    private String open(String purpose, String base64) throws GeneralSecurityException {
-        byte[] sealed = Base64.getDecoder().decode(base64);
-        byte[] seed = Base64.getDecoder().decode(shared.getProperty("seed"));
-        byte[] material = SealedBox.expand(new XWingKEMExtractor(new XWingPrivateKeyParameters(seed))
-                .extractSecret(Arrays.copyOf(sealed, ENCAPSULATION_BYTES)));
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(material, 0, 32, "AES"),
-                new GCMParameterSpec(128, material, 32, 12));
-        cipher.updateAAD(purpose.getBytes(StandardCharsets.UTF_8));
-        return new String(cipher.doFinal(sealed, ENCAPSULATION_BYTES, sealed.length - ENCAPSULATION_BYTES),
+    private static byte[] bytes(Properties from, String name) {
+        return Base64.getDecoder().decode(from.getProperty(name));
+    }
+
+    private String open(String purpose, String sealed) throws GeneralSecurityException {
+        return new String(new SealedBox.Key(bytes(shared, "seed")).open(purpose, Base64.getDecoder().decode(sealed)),
                 StandardCharsets.UTF_8);
     }
 
@@ -58,6 +56,45 @@ public class SealedBoxTest {
         String sealed = SealedBox.seal(shared.getProperty("publicKey"), "/api/a", "secret".getBytes(StandardCharsets.UTF_8));
         assertEquals("secret", open("/api/a", sealed));
         assertThrows(GeneralSecurityException.class, () -> open("/api/b", sealed));
+    }
+
+    @Test
+    public void opensTheIceServersThatTheOtherSidesTestToo() throws Exception {
+        SealedBox.Key key = new SealedBox.Key(bytes(ice, "seed"));
+        assertArrayEquals(bytes(ice, "publicKey"), key.publicKey());
+        assertEquals("ice for phone " + ice.getProperty("phoneRequestId"), ice.getProperty("phonePurpose"));
+        byte[] message = key.open(ice.getProperty("phonePurpose"), bytes(ice, "phoneSealed"));
+        assertArrayEquals(bytes(ice, "message"), message);
+        assertFalse(IceServers.parseFrom(message).getServersList().isEmpty());
+        assertArrayEquals(message, key.open(ice.getProperty("browserPurpose"), bytes(ice, "browserSealed")));
+    }
+
+    @Test
+    public void iceServersOpenOnlyForTheirReceiverRequestAndKey() {
+        SealedBox.Key key = new SealedBox.Key(bytes(ice, "seed"));
+        byte[] sealed = bytes(ice, "phoneSealed");
+        String purpose = ice.getProperty("phonePurpose");
+        assertThrows(GeneralSecurityException.class, () -> key.open(purpose + "0", sealed));
+        assertThrows(GeneralSecurityException.class, () -> key.open(ice.getProperty("browserPurpose"), sealed));
+        assertThrows(GeneralSecurityException.class, () -> key.open(purpose, bytes(ice, "browserSealed")));
+        assertThrows(GeneralSecurityException.class, () -> new SealedBox.Key().open(purpose, sealed));
+    }
+
+    @Test
+    public void aBrokenBoxIsAlwaysASecurityException() {
+        SealedBox.Key key = new SealedBox.Key();
+        byte[] ones = new byte[1136];
+        Arrays.fill(ones, (byte) 0xff);
+        for (byte[] box : new byte[][]{new byte[0], new byte[1120], new byte[1135], new byte[1136], ones}) {
+            assertThrows(GeneralSecurityException.class, () -> key.open("ice for phone r1", box));
+        }
+    }
+
+    @Test
+    public void anEmptyMessageOpens() throws Exception {
+        SealedBox.Key key = new SealedBox.Key();
+        String sealed = SealedBox.seal(Base64.getEncoder().encodeToString(key.publicKey()), "a", new byte[0]);
+        assertEquals(0, key.open("a", Base64.getDecoder().decode(sealed)).length);
     }
 
     @Test

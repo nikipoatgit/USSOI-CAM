@@ -26,7 +26,7 @@ Then:
 |---|---|
 | viewer | See phones, telemetry and events. No video |
 | operator | Also stream, record, open tunnels, add and remove rooms |
-| admin | Also manage users and devices, and take over a stream |
+| admin | Also manage users, devices and TURN servers, and take over a stream |
 
 One operator at a time can stream from a phone.
 
@@ -42,7 +42,7 @@ Copy `server.properties.example` to `server.properties` in the folder you start 
 | `tls.redirectHttp` | `false` | Send HTTP visitors to HTTPS |
 | `trustProxy` | `false` | Which proxy on this machine to believe: `cloudflare` or `forwarded`, see below |
 | `ice.stun` | Google and Cloudflare | STUN servers, comma separated. Empty for none |
-| `ice.turn.urls`, `ice.turn.secret` | | Your TURN server and its shared secret. You can also add TURN servers in the web UI, under Admin, Settings |
+| `ice.turn.urls`, `ice.turn.secret` | | Your TURN server and its shared secret. Admins can also add TURN servers in the web UI, under **Admin > Settings** |
 | `web.root`, `data.dir` | `../web/dist`, `data` | Web interface, and the database. Everything in `web.root` is public, so the server refuses to start if `data.dir`, the TLS key or the config file is inside it |
 | `lan.announce`, `lan.name` | `true`, the computer's name | Let phones on the same network find this server, and the name they show |
 | `log.level` | `INFO` | `DEBUG` shows more. The log goes to the console |
@@ -153,6 +153,15 @@ cloudflared tunnel --url http://localhost:8080
 
 Phone and browser use the `https://` address that Cloudflare gives you. The tunnel carries no video. If one of the networks blocks direct UDP, which is common for mobile networks, there is no video, unless you add a TURN server that is reachable from the internet, under Admin, Settings.
 
+## TURN servers
+
+Admins add them under **Admin > Settings**, each with a name. Operators choose one by its name in the video settings of a phone, or leave it on Automatic. They never see addresses or passwords in the page, but the browser and the phone of a stream get what they need to use the server.
+
+- Prefer a shared secret to a user name with a fixed password, and make it long and random: `openssl rand -hex 32`. From a secret this server makes credentials that end after 12 hours. A fixed password stays valid for everyone who once got it.
+- TURN credentials are always sent encrypted. But on plain HTTP somebody who listens can copy a login cookie or the token of a phone, and with it ask for credentials too. Use HTTPS outside a network you trust.
+- Whoever can read the `data` folder can read the TURN passwords and secrets.
+- Use coturn 4.16.0 or later. On a public server set `denied-peer-ip` for the private address ranges, as shown under VPS, so that nobody reaches your internal network through it. Do not set it for a range in which the TURN server itself must reach phones or browsers, on the same LAN or VPN.
+
 ## Serial tunnel
 
 Press **Open** at a serial device on the page of the phone. Two addresses appear:
@@ -176,6 +185,6 @@ Both are WebSocket addresses that carry the raw serial bytes, so the ground cont
 
 ## Backup and update
 
-Stop the server and copy the `data` folder. It holds the accounts, rooms and tunnel addresses. A database of version 2 is not taken over: it is renamed to `users.db.v2-backup`, and you start with an empty one.
+Stop the server and copy the `data` folder. It holds the accounts, rooms, tunnel addresses and TURN passwords, so keep the copy private. A database of version 2 is not taken over: it is renamed to `users.db.v2-backup`, and you start with an empty one.
 
 Server, app and web interface must have the same version. For developers: [CLAUDE.md](CLAUDE.md) and [../proto/README.md](../proto/README.md).

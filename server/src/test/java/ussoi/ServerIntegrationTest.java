@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ussoi.auth.SealedBox;
 import ussoi.auth.TestSealer;
 import ussoi.v1.*;
 
@@ -27,7 +28,9 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
@@ -47,6 +50,9 @@ class ServerIntegrationTest {
     @TempDir
     Path dir;
     private final HttpClient client = HttpClient.newHttpClient();
+    private final SealedBox phoneKey = new SealedBox();
+    private final SealedBox pageKey = new SealedBox();
+    private final Map<String, String> settings = new HashMap<>();
     private Server server;
     private String adminPassword;
     private String admin;
@@ -71,6 +77,7 @@ class ServerIntegrationTest {
         p.setProperty("lan.announce", "false");
         p.setProperty("data.dir", dir.resolve("data").toString());
         p.setProperty("web.root", dir.resolve("web").toString());
+        settings.forEach(p::setProperty);
         PrintStream console = System.out;
         ByteArrayOutputStream printed = new ByteArrayOutputStream();
         System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
@@ -143,8 +150,8 @@ class ServerIntegrationTest {
 
     private TestSocket phone(String token) throws Exception {
         TestSocket phone = socket("/ws/device/control", "Authorization", "Bearer " + token);
-        assertTrue(phone.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getIceServersCount() > 0);
-        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setAppVersion("3.0.0")));
+        phone.await(Envelope.BodyCase.SERVER_HELLO);
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setAppVersion("3.0.0").setIceKey(bytes(phoneKey))));
         return phone;
     }
 
@@ -160,8 +167,46 @@ class ServerIntegrationTest {
         return Request.newBuilder().setGetInfo(GetInfo.getDefaultInstance());
     }
 
-    private static Request.Builder takeOver() {
-        return Request.newBuilder().setStartStream(StartStream.newBuilder().setTakeOver(true));
+    private static ByteString bytes(SealedBox key) {
+        return ByteString.copyFrom(Base64.getDecoder().decode(key.publicKey()));
+    }
+
+    private static IceServers open(SealedBox key, String purpose, ByteString box) throws Exception {
+        return IceServers.parseFrom(key.open(purpose, Base64.getEncoder().encodeToString(box.toByteArray())));
+    }
+
+    private StartStream.Builder start(String turnServer) {
+        return StartStream.newBuilder().setTurnServer(turnServer).setIceKey(bytes(pageKey));
+    }
+
+    private static Request.Builder request(StartStream.Builder start) {
+        return Request.newBuilder().setStartStream(start);
+    }
+
+    private Request.Builder takeOver() {
+        return request(start("auto").setTakeOver(true));
+    }
+
+    private static ussoi.v1.Error refused(TestSocket page, String id, Request.Builder request) throws Exception {
+        page.send(request(id, request));
+        Envelope answer = page.await(Envelope.BodyCase.RESPONSE);
+        assertEquals(id, answer.getRequestId());
+        return answer.getResponse().getError();
+    }
+
+    /** Starts a stream and gives the servers that both sides decrypted, which must be the same. */
+    private List<IceServer> startStream(TestSocket page, TestSocket phone, String id, String turnServer) throws Exception {
+        page.send(request(id, request(start(turnServer).setSealedIce(ByteString.copyFromUtf8("forged")))));
+        Envelope asked = phone.await(Envelope.BodyCase.REQUEST);
+        StartStream start = asked.getRequest().getStartStream();
+        assertTrue(start.getTurnServer().isEmpty() && start.getIceKey().isEmpty());
+        IceServers forPhone = open(phoneKey, "ice for phone " + asked.getRequestId(), start.getSealedIce());
+        phone.send(Envelope.newBuilder().setRequestId(asked.getRequestId())
+                .setResponse(Response.newBuilder().setOk(Ok.newBuilder().setSealedIce(ByteString.copyFromUtf8("forged")))));
+        ByteString box = page.await(Envelope.BodyCase.RESPONSE).getResponse().getOk().getSealedIce();
+        assertEquals(forPhone, open(pageKey, "ice for browser", box));
+        assertThrows(Exception.class, () -> open(phoneKey, "ice for browser", box));
+        return forPhone.getServersList();
     }
 
     @Test
@@ -482,7 +527,7 @@ class ServerIntegrationTest {
     void telemetryAndCommandsAreLoggedForAdmins() throws Exception {
         TestSocket phone = phone(phoneToken());
         TestSocket page = browser(admin);
-        page.send(request("1", Request.newBuilder().setStartStream(StartStream.newBuilder()
+        page.send(request("1", Request.newBuilder().setStartStream(start("none")
                 .setMode(StreamMode.STREAM_MODE_WEBRTC).setVideo(VideoConfig.newBuilder().setCameraId("0").setWidth(1280).setHeight(720).setFps(30)))));
         page.send(request("2", Request.newBuilder().setStopStream(StopStream.getDefaultInstance())));
         page.send(request("3", info()));
@@ -506,7 +551,7 @@ class ServerIntegrationTest {
         assertEquals(2, commands.size());
         assertEquals("stop_stream", commands.get(0).get("command").asText());
         assertEquals("ok", commands.get(0).get("result").asText());
-        assertEquals("WebRTC, camera 0, 1280x720, 30 fps", commands.get(1).get("detail").asText());
+        assertEquals("WebRTC, camera 0, 1280x720, 30 fps, no TURN", commands.get(1).get("detail").asText());
         assertEquals("The camera is in use.", commands.get(1).get("result").asText());
         assertEquals("admin", commands.get(1).get("userId").asText());
         JsonNode readings = post("/api/admin/logs/telemetry", admin, all).body;
@@ -525,43 +570,160 @@ class ServerIntegrationTest {
         assertEquals(1, post("/api/admin/logs/telemetry", admin, all).body.size());
     }
 
+    private Http addTurn(String cookie, String name, String url, String username, String password) throws Exception {
+        return postSealed("/api/admin/settings/turn/add", cookie, Map.of("name", name, "url", url, "username", username, "password", password));
+    }
+
     @Test
-    void turnServersReachConnectedPhonesAndOperatorsAtOnce() throws Exception {
+    void onlyAdminsManageTurnServersAndOperatorsSeeTheirNames() throws Exception {
+        settings.put("ice.turn.urls", "turn:config.example.com:3478,turns:config.example.com:5349");
+        settings.put("ice.turn.secret", "config-secret");
+        server.close();
+        startServer();
+        String operator = addUser("op", "operator");
+        String viewer = addUser("view", "viewer");
         TestSocket phone = phone(phoneToken());
-        TestSocket page = browser(admin);
-        TestSocket viewer = browser(addUser("view", "viewer"));
-        page.await(Envelope.BodyCase.SERVER_HELLO);
-        assertEquals(0, viewer.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getIceServersCount());
+        TestSocket page = browser(operator);
+        TestSocket watcher = browser(viewer);
+        assertEquals(List.of(TurnServer.newBuilder().setId("config").setName("Config file").build()),
+                page.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersList());
+        assertEquals(0, watcher.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersCount());
 
-        String add = "/api/admin/settings/turn/add";
-        Map<String, String> turn = Map.of("url", "turn.example.com:3478", "username", "joe", "password", "relay-password");
-        assertEquals(400, post(add, admin, turn).status, "only encrypted");
-        assertEquals(400, postSealed(add, admin, Map.of("url", "turn:a b", "username", "", "password", "x")).status);
-        assertEquals(400, postSealed(add, admin, Map.of("url", "turn:host:99999", "username", "", "password", "x")).status);
-        assertEquals(200, postSealed(add, admin, turn).status);
-        for (TestSocket peer : new TestSocket[]{phone, page}) {
-            ServerHello hello = peer.await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
-            IceServer last = hello.getIceServers(hello.getIceServersCount() - 1);
-            assertEquals("turn:turn.example.com:3478", last.getUrls(0));
-            assertEquals("joe", last.getUsername());
-            assertEquals("relay-password", last.getCredential());
+        Map<String, String> turn = Map.of("name", "Home", "url", "turn.example.com:3478", "username", "joe", "password", "relay-password");
+        assertEquals(400, post("/api/admin/settings/turn/add", admin, turn).status, "only encrypted");
+        for (String cookie : new String[]{operator, viewer}) {
+            assertEquals(403, addTurn(cookie, "Mine", "turn:mine", "", "x").status);
+            assertEquals(403, post("/api/admin/settings/turn/remove", cookie, Map.of("id", 1)).status);
+            assertEquals(403, post("/api/admin/settings", cookie, Map.of()).status);
         }
-        assertEquals(200, postSealed(add, admin, Map.of("url", "turns:[::1]:5349", "username", "", "password", "secret")).status);
-        ServerHello hello = phone.await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
-        assertTrue(hello.getIceServers(hello.getIceServersCount() - 1).getUsername().endsWith(":" + DEVICE));
+        assertEquals(400, addTurn(admin, "A", "turn:a b", "", "x").status);
+        assertEquals(400, addTurn(admin, "A", "turn:host:99999", "", "x").status);
+        assertEquals(400, addTurn(admin, " ", "turn:host", "", "x").status);
+        assertEquals(400, addTurn(admin, "x".repeat(33), "turn:host", "", "x").status);
+        assertEquals(200, postSealed("/api/admin/settings/turn/add", admin, turn).status);
+        for (String taken : List.of("hOME", "config FILE", "Automatic", "none")) {
+            assertEquals(409, addTurn(admin, taken, "turn:host", "", "x").status, taken);
+        }
+        ServerHello hello = page.await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
+        assertEquals(List.of("Config file", "Home"), hello.getTurnServersList().stream().map(TurnServer::getName).toList());
+        assertEquals(0, watcher.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersCount());
+        assertTrue(phone.silentFor(200), "the phone need not know");
+        assertEquals(200, addTurn(admin, "Office", "turns:[::1]:5349", "", "office-secret").status);
 
-        JsonNode settings = post("/api/admin/settings", admin, Map.of()).body;
-        assertFalse(settings.toString().contains("relay-password") || settings.toString().contains("secret"));
-        assertEquals(2, settings.get("turnServers").size());
-        assertTrue(settings.get("logTelemetry").asBoolean());
+        JsonNode shown = post("/api/admin/settings", admin, Map.of()).body;
+        JsonNode turns = shown.get("turnServers");
+        assertEquals(3, turns.size());
+        assertEquals("{\"id\":null,\"name\":\"Config file\",\"url\":\"turn:config.example.com:3478, "
+                + "turns:config.example.com:5349\",\"sharedSecret\":true}", turns.get(0).toString());
+        assertFalse(turns.get(1).get("sharedSecret").asBoolean());
+        assertTrue(turns.get(2).get("sharedSecret").asBoolean());
+        for (String secret : List.of("joe", "relay-password", "office-secret", "config-secret")) assertFalse(shown.toString().contains(secret));
+
+        for (int i = 3; i <= 5; i++) assertEquals(200, addTurn(admin, "T" + i, "turn:host", "", "x").status);
+        assertEquals("There can be at most 5 TURN servers.", addTurn(admin, "T6", "turn:host", "", "x").body.get("error").asText());
 
         server.close();
         startServer();
-        TestSocket again = socket("/ws/device/control", "Authorization", "Bearer " + phoneToken());
-        assertEquals(hello.getIceServersCount(), again.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getIceServersCount());
-        long id = settings.get("turnServers").get(0).get("id").asLong();
+        TestSocket again = browser(operator);
+        assertEquals(6, again.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersCount());
+        long id = turns.get(1).get("id").asLong();
         assertEquals(200, post("/api/admin/settings/turn/remove", admin, Map.of("id", id)).status);
-        assertEquals(hello.getIceServersCount() - 1, again.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getIceServersCount());
+        assertEquals(5, again.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersCount());
         assertEquals(404, post("/api/admin/settings/turn/remove", admin, Map.of("id", id)).status);
+        for (TestSocket peer : List.of(phone, page, watcher, again)) assertFalse(peer.received("example.com"));
+    }
+
+    @Test
+    void credentialsTravelOnlySealedAndOnlyForTheirStream() throws Exception {
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        PrintStream console = System.out;
+        System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
+        try {
+            settings.put("ice.turn.urls", "turn:config.example.com");
+            settings.put("ice.turn.secret", "config-secret");
+            server.close();
+            startServer();
+            assertEquals(200, addTurn(admin, "Home", "turn:home.example.com", "joe-user", "relay-password").status);
+            assertEquals(200, addTurn(admin, "Office", "turn:office.example.com", "", "office-secret").status);
+            TestSocket phone = phone(phoneToken());
+            TestSocket page = browser(addUser("op", "operator"));
+            TestSocket viewer = browser(addUser("view", "viewer"));
+            ServerHello hello = page.await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
+            String home = hello.getTurnServers(1).getId();
+            String office = hello.getTurnServers(2).getId();
+
+            assertEquals(4, startStream(page, phone, "1", "auto").size());
+            assertEquals(1, startStream(page, phone, "2", "none").size());
+            assertEquals("turn:config.example.com", startStream(page, phone, "3", "config").get(1).getUrls(0));
+            IceServer fixed = startStream(page, phone, "4", home).get(1);
+            assertEquals("joe-user relay-password", fixed.getUsername() + " " + fixed.getCredential());
+            IceServer timed = startStream(page, phone, "5", office).get(1);
+            assertTrue(timed.getUsername().endsWith(":" + hello.getPeerId()));
+            assertNotEquals("office-secret", timed.getCredential());
+
+            assertEquals(ErrorCode.ERROR_CODE_UNAUTHORIZED, refused(viewer, "6", request(start(home))).getCode());
+            assertEquals(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, refused(page, "7", request(start(""))).getCode());
+            assertEquals(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, refused(page, "8", request(start("Home"))).getCode());
+            assertEquals(ErrorCode.ERROR_CODE_NOT_FOUND, refused(page, "9", request(start("999"))).getCode());
+            for (byte[] bad : new byte[][]{{}, new byte[1216]}) {
+                assertEquals("This page is out of date. Reload it.",
+                        refused(page, "10", request(start("auto").setIceKey(ByteString.copyFrom(bad)))).getMessage());
+            }
+            assertEquals(200, post("/api/admin/settings/turn/remove", admin, Map.of("id", Long.parseLong(home))).status);
+            assertEquals(ErrorCode.ERROR_CODE_NOT_FOUND, refused(page, "11", request(start(home))).getCode());
+            assertTrue(phone.silentFor(200), "the phone hears of none of these");
+
+            // An Ok to anything else carries nothing.
+            page.send(request("12", Request.newBuilder().setStopStream(StopStream.getDefaultInstance())));
+            phone.send(Envelope.newBuilder().setRequestId(phone.await(Envelope.BodyCase.REQUEST).getRequestId())
+                    .setResponse(Response.newBuilder().setOk(Ok.newBuilder().setSealedIce(ByteString.copyFromUtf8("forged")))));
+            assertTrue(page.await(Envelope.BodyCase.RESPONSE).getResponse().getOk().getSealedIce().isEmpty());
+
+            JsonNode commands = post("/api/admin/logs/commands", admin, Map.of("deviceId", DEVICE, "from", 0, "to", Long.MAX_VALUE)).body;
+            assertTrue(commands.toString().contains("TURN Office"));
+            StringBuilder stored = new StringBuilder(commands.toString());
+            try (Connection db = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("data/ussoi.db"));
+                 ResultSet row = db.createStatement().executeQuery("SELECT message || coalesce(detail,'') || coalesce(result,'') FROM events")) {
+                while (row.next()) stored.append(row.getString(1)).append('\n');
+            }
+            assertTrue(stored.toString().contains("added TURN server Home") && stored.toString().contains("removed TURN server Home"));
+            String log = printed.toString(StandardCharsets.UTF_8);
+            assertTrue(log.contains("start_stream"), "the log is captured");
+            for (String secret : List.of("joe-user", "relay-password", "office-secret", "config-secret", "example.com",
+                    timed.getUsername(), timed.getCredential())) {
+                assertFalse(stored.toString().contains(secret), secret);
+                assertFalse(log.contains(secret), secret);
+                for (TestSocket peer : List.of(phone, page, viewer)) assertFalse(peer.received(secret), secret);
+            }
+        } finally {
+            System.setOut(console);
+        }
+    }
+
+    @Test
+    void theKeyOfThePhoneIsNewForEachConnectionAndStaysOnTheServer() throws Exception {
+        String token = phoneToken();
+        TestSocket page = browser(admin);
+        phone(token);
+        assertTrue(page.await(Envelope.BodyCase.DEVICE_HELLO).getDeviceHello().getIceKey().isEmpty());
+        assertTrue(browser(admin).await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getDevice().getIceKey().isEmpty());
+
+        TestSocket phone = socket("/ws/device/control", "Authorization", "Bearer " + token);
+        phone.await(Envelope.BodyCase.SERVER_HELLO);
+        assertEquals("The phone is still connecting. Try again.", refused(page, "1", request(start("auto"))).getMessage());
+
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setIceKey(ByteString.copyFrom(new byte[1216]))));
+        page.await(Envelope.BodyCase.DEVICE_HELLO);
+        for (int i = 0; i < 10; i++) {  // more than may wait, so none was left waiting
+            assertEquals(ErrorCode.ERROR_CODE_INTERNAL, refused(page, "2", request(start("auto"))).getCode());
+        }
+        assertTrue(phone.silentFor(200));
+
+        server.close();
+        try (Connection db = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("data/ussoi.db"));
+             ResultSet row = db.createStatement().executeQuery("SELECT last_hello FROM devices")) {
+            assertTrue(row.next());
+            assertTrue(DeviceHello.parseFrom(row.getBytes(1)).getIceKey().isEmpty());
+        }
     }
 }

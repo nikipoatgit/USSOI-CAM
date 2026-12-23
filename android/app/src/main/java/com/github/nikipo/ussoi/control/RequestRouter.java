@@ -3,12 +3,18 @@ package com.github.nikipo.ussoi.control;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.media.MediaController;
 
+import com.google.protobuf.ByteString;
+
+import java.security.GeneralSecurityException;
+import java.util.List;
 import java.util.function.Consumer;
 
 import ussoi.v1.Envelope;
 import ussoi.v1.ErrorCode;
+import ussoi.v1.IceServer;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
+import ussoi.v1.StartStream;
 
 /** Gives each request to the part that handles it and sends exactly one answer. Control thread only. */
 public final class RequestRouter {
@@ -23,15 +29,23 @@ public final class RequestRouter {
         void read(Consumer<Response> reply);
     }
 
+    interface IceBox {
+        /** Any failure to decrypt or read the list is a GeneralSecurityException. */
+        List<IceServer> open(String requestId, ByteString sealed) throws GeneralSecurityException;
+    }
+
     private final MediaController media;
     private final Tunnels tunnels;
     private final Info info;
+    private final IceBox iceBox;
     private final Consumer<Envelope.Builder> sender;
 
-    RequestRouter(MediaController media, Tunnels tunnels, Info info, Consumer<Envelope.Builder> sender) {
+    RequestRouter(MediaController media, Tunnels tunnels, Info info, IceBox iceBox,
+                  Consumer<Envelope.Builder> sender) {
         this.media = media;
         this.tunnels = tunnels;
         this.info = info;
+        this.iceBox = iceBox;
         this.sender = sender;
     }
 
@@ -43,6 +57,8 @@ public final class RequestRouter {
         try {
             switch (request.getCmdCase()) {
                 case START_STREAM:
+                    startStream(id, envelope.getPeerId(), request.getStartStream(), reply);
+                    break;
                 case STOP_STREAM:
                 case UPDATE_STREAM:
                 case START_RECORDING:
@@ -68,6 +84,18 @@ public final class RequestRouter {
                 reply.accept(Protocol.internalError());
             }
         }
+    }
+
+    private void startStream(String id, String peerId, StartStream command, Reply reply) {
+        List<IceServer> iceServers;
+        try {
+            iceServers = iceBox.open(id, command.getSealedIce());
+        } catch (GeneralSecurityException e) {
+            reply.accept(Protocol.error(ErrorCode.ERROR_CODE_INTERNAL,
+                    "The phone could not read the video servers. Try again."));
+            return;
+        }
+        media.startStream(id, peerId, command.toBuilder().clearSealedIce().build(), iceServers, reply::accept);
     }
 
     private final class Reply implements Consumer<Response> {

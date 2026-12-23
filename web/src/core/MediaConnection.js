@@ -17,10 +17,11 @@ const KEYFRAME_REQUEST = new Uint8Array([1])
  * After close() it holds nothing and calls nobody.
  */
 export class MediaConnection {
-  constructor({ mode, audio, iceServers, createPeer, createPlayer, onState, onCandidate, onFatal }) {
+  constructor({ mode, audio, iceServers, turnServer, createPeer, createPlayer, onState, onCandidate, onFatal }) {
     this.mode = mode
     this.audio = audio
     this.hasIceServers = iceServers.length > 0
+    this.turnServer = turnServer // the operator's choice
     this.createPlayer = createPlayer
     this.onState = onState
     this.onCandidate = onCandidate

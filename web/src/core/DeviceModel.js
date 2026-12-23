@@ -10,13 +10,13 @@ export class DeviceModel {
   constructor({ url, createSocket }) {
     this.listeners = new Set()
     this.nextEventId = 1
-    this.greeting = null
     this.view = {
       link: Link.STOPPED,
       linkEndCode: 0,
       linkEndReason: null,
       serverVersion: '',
       peerId: '',
+      turnServers: [], // [{ id, name }] to choose from
       role: Role.UNSPECIFIED,
       online: false,
       device: null,
@@ -70,6 +70,7 @@ export class DeviceModel {
           serverVersion: value.serverVersion,
           peerId: value.peerId,
           role: value.role,
+          turnServers: value.turnServers.map(({ id, name }) => ({ id, name })), // sent again when they change
           online: value.deviceOnline,
           device: value.device ?? this.view.device,
           state: value.deviceState ?? null,
@@ -77,9 +78,6 @@ export class DeviceModel {
         this.session.phoneOnline(value.deviceOnline)
         // Without the phone this is only what the server remembers.
         if (value.deviceOnline) this.session.deviceState(value.deviceState?.stream)
-        this.greeting = value
-        // Repeated on a long connection, to replace TURN credentials before they expire.
-        if (this.view.link === Link.READY) this.session.linkReady(value)
         break
       case 'deviceHello':
         this.#set({ device: value })
@@ -111,7 +109,7 @@ export class DeviceModel {
     this.#set({ link, linkEndCode: this.client.endCode, linkEndReason: this.client.endReason })
     if (link === Link.READY) {
       this.#note(Level.INFO, 'control', 'Connected to the ground station.')
-      this.session.linkReady(this.greeting)
+      this.session.linkReady(this.view)
     }
     if (link === Link.ENDED) this.#note(Level.ERROR, 'control', this.client.endReason)
     if (link === Link.WAITING_RETRY || link === Link.ENDED || link === Link.STOPPED) this.session.linkLost()

@@ -19,6 +19,7 @@ import ussoi.http.Call;
 import ussoi.http.Reply;
 import ussoi.http.Routes;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -30,6 +31,9 @@ public final class SettingsApi {
     private static final int MAX_KEEP_DAYS = 365;
     /** Browsers get slow with more. */
     private static final int MAX_TURN_SERVERS = 5;
+    private static final int MAX_TURN_NAME = 32;
+    /** Other entries of the same menu. */
+    private static final List<String> RESERVED_NAMES = List.of(IceServers.CONFIG_NAME, "Automatic", "None");
     /** One wrong address would make browsers and phones refuse every stream, so it is checked here. */
     private static final Pattern TURN_URL = Pattern.compile(
             "turns?:(?:\\[[0-9A-Fa-f:.]+]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\\d{1,5}))?(?:\\?transport=(?:udp|tcp))?");
@@ -58,14 +62,20 @@ public final class SettingsApi {
         routes.secured("/api/admin/settings/turn/remove", Role.ADMIN, this::removeTurn);
     }
 
-    /** Passwords stay on the server. */
+    /** Credentials stay on the server, and a user name is part of them. */
     private CompletableFuture<Reply> show(Call call) {
         return settings.turnServers().thenApply(added -> {
             Logs logs = settings.logs();
             ObjectNode result = Reply.object().put("logTelemetry", logs.telemetry()).put("keepDays", logs.keepDays());
             ArrayNode turn = result.putArray("turnServers");
-            for (String url : ice.turnUrlsOfConfig()) turn.addObject().putNull("id").put("url", url);
-            for (Turn t : added) turn.addObject().put("id", t.id()).put("url", t.url()).put("username", t.username());
+            if (!ice.turnUrlsOfConfig().isEmpty()) {
+                turn.addObject().putNull("id").put("name", IceServers.CONFIG_NAME)
+                        .put("url", String.join(", ", ice.turnUrlsOfConfig())).put("sharedSecret", true);
+            }
+            for (Turn t : added) {
+                turn.addObject().put("id", t.id()).put("name", t.name()).put("url", t.url())
+                        .put("sharedSecret", t.username().isEmpty());
+            }
             return Reply.of(result);
         });
     }
@@ -86,30 +96,39 @@ public final class SettingsApi {
     }
 
     private CompletableFuture<Reply> addTurn(Call call) {
+        String name = call.text("name", MAX_TURN_NAME);
         String url = turnUrl(call.text("url", 255));
         String username = call.body().path("username").asText("").strip();
         if (!username.equals(Text.clean(username, 256))) throw new ApiException(400, "The user name is not valid.");
         String password = call.raw("password", UserApi.MAX_PASSWORD);
-        return settings.addTurnServer(url, username, password, MAX_TURN_SERVERS).thenCompose(added -> {
-            if (!added) throw new ApiException(409, "There can be at most " + MAX_TURN_SERVERS + " TURN servers.");
-            record(call, "added TURN server " + url);
-            return apply();
+        if (RESERVED_NAMES.stream().anyMatch(name::equalsIgnoreCase)) throw nameTaken();
+        return settings.addTurnServer(name, url, username, password, MAX_TURN_SERVERS).thenCompose(result -> switch (result) {
+            case NAME_TAKEN -> throw nameTaken();
+            case TOO_MANY -> throw new ApiException(409, "There can be at most " + MAX_TURN_SERVERS + " TURN servers.");
+            case DONE -> {
+                record(call, "added TURN server " + name);
+                yield apply();
+            }
         });
+    }
+
+    private static ApiException nameTaken() {
+        return new ApiException(409, "There is already a TURN server with this name.");
     }
 
     private CompletableFuture<Reply> removeTurn(Call call) {
         return settings.removeTurnServer(call.body().path("id").asLong()).thenCompose(removed -> {
-            if (!removed) throw new ApiException(404, "There is no such TURN server.");
-            record(call, "removed a TURN server");
+            if (removed.isEmpty()) throw new ApiException(404, "There is no such TURN server.");
+            record(call, "removed TURN server " + removed.get());
             return apply();
         });
     }
 
-    /** Phones and browsers get the new list now. Streams that run keep their path. */
+    /** Browsers get the new list now. Streams that run keep their path. */
     private CompletableFuture<Reply> apply() {
         return settings.turnServers().thenApply(all -> {
             ice.setAdded(all);
-            devices.renewIceServers();
+            devices.turnServersChanged();
             return Reply.ok();
         });
     }

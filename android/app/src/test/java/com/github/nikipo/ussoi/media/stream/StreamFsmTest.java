@@ -15,17 +15,20 @@ import java.util.List;
 
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
+import ussoi.v1.IceServer;
 import ussoi.v1.StartStream;
 
 public class StreamFsmTest {
     private final List<String> log = new ArrayList<>();
     private Runnable timerTask;
     private long timerDelay;
+    private List<IceServer> openedWith;
 
     private final StreamFsm fsm = new StreamFsm(new StreamFsm.Actions() {
         @Override
         public void open(StreamFsm.Start start) {
             log.add("open " + start.peerId);
+            openedWith = start.iceServers;
         }
 
         @Override
@@ -56,7 +59,11 @@ public class StreamFsmTest {
 
     private void start(String peer, boolean takeOver) {
         fsm.start(new StreamFsm.Start(peer, "r-" + peer, StartStream.newBuilder().setTakeOver(takeOver).build(),
-                error -> log.add(peer + " start " + text(error))));
+                ice(peer), error -> log.add(peer + " start " + text(error))));
+    }
+
+    private static List<IceServer> ice(String peer) {
+        return List.of(IceServer.newBuilder().addUrls("turn:" + peer + ".invalid").build());
     }
 
     private void stop(String peer) {
@@ -156,6 +163,16 @@ public class StreamFsmTest {
         fsm.closed();
         expect(State.STARTING, "open b");
         assertEquals("b", fsm.current().peerId);
+    }
+
+    @Test
+    public void takeOverKeepsTheIceServersOfEachStart() {
+        goLive("a");
+        start("b", true);
+        assertEquals(ice("a"), fsm.current().iceServers);
+        fsm.closed();
+        assertEquals(ice("b"), openedWith);
+        assertEquals(ice("b"), fsm.current().iceServers);
     }
 
     @Test

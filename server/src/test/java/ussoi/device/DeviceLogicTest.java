@@ -1,27 +1,20 @@
 package ussoi.device;
 
-import io.netty.util.concurrent.ImmediateEventExecutor;
+import com.google.protobuf.ByteString;
 import org.junit.jupiter.api.Test;
-import ussoi.auth.Role;
-import ussoi.db.Database;
-import ussoi.db.DeviceStore;
-import ussoi.db.EventLog;
-import ussoi.db.SettingsStore;
-import ussoi.db.TelemetryLog;
+import ussoi.db.SettingsStore.Turn;
 import ussoi.device.DeviceLink.Event;
 import ussoi.device.DeviceLink.State;
 import ussoi.device.PendingRequests.Pending;
-import ussoi.v1.Envelope;
 import ussoi.v1.GetInfo;
 import ussoi.v1.IceServer;
 import ussoi.v1.Request;
-import ussoi.v1.ServerHello;
+import ussoi.v1.StartStream;
+import ussoi.v1.StreamMode;
+import ussoi.v1.VideoConfig;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -56,8 +49,12 @@ class DeviceLogicTest {
         }
     }
 
+    private static Pending pending(String peer, String user, String id, String command) {
+        return new Pending(peer, user, id, command, ByteString.EMPTY);
+    }
+
     private static String add(PendingRequests pending, String peer, String user, String id, String command) {
-        return pending.add(new Pending(peer, user, id, command)).orElseThrow().phoneId();
+        return pending.add(pending(peer, user, id, command)).orElseThrow().phoneId();
     }
 
     @Test
@@ -79,11 +76,11 @@ class DeviceLogicTest {
         for (int i = 0; i < PendingRequests.MAX; i++) {
             add(pending, "p" + i, "u" + i / PendingRequests.MAX_PER_USER, "r" + i, "c");
             if (i == PendingRequests.MAX_PER_USER - 1) {
-                assertTrue(pending.add(new Pending("p-other", "u0", "x", "c")).isEmpty(), "another connection does not help");
+                assertTrue(pending.add(pending("p-other", "u0", "x", "c")).isEmpty(), "another connection does not help");
             }
         }
-        assertTrue(pending.add(new Pending("p", "new", "x", "c")).isEmpty());
-        assertTrue(pending.add(new Pending("p", "new", "x", "get_info")).isPresent());
+        assertTrue(pending.add(pending("p", "new", "x", "c")).isEmpty());
+        assertTrue(pending.add(pending("p", "new", "x", "get_info")).isPresent());
         assertEquals(PendingRequests.MAX + 1, pending.takeAll().size());
     }
 
@@ -93,7 +90,7 @@ class DeviceLogicTest {
         int forwarded = 0;
         for (int user = 0; user < 20; user++) {
             for (int i = 0; i < 50; i++) {
-                var added = pending.add(new Pending("p" + user, "viewer" + user, "i" + i, "get_info"));
+                var added = pending.add(pending("p" + user, "viewer" + user, "i" + i, "get_info"));
                 if (added.isPresent() && added.get().forward()) forwarded++;
             }
         }
@@ -105,48 +102,54 @@ class DeviceLogicTest {
         pending.dropPeer("p0");
         String info = add(pending, "p-op", "op", "2", "get_info");
         assertEquals(19 * PendingRequests.MAX_PER_USER + 1, pending.take(info).size());
-        assertTrue(pending.add(new Pending("p-op", "op", "3", "get_info")).orElseThrow().forward());
+        assertTrue(pending.add(pending("p-op", "op", "3", "get_info")).orElseThrow().forward());
     }
 
     @Test
-    void longConnectionsGetNewTurnCredentials() {
-        AtomicLong now = new AtomicLong();
-        IceServers ice = new IceServers(List.of(), List.of("turn:t"), "secret", now::get);
-        Database db = new Database();
-        SettingsStore settings = new SettingsStore(db);
-        DeviceSession session = new DeviceSession(new DeviceStore.Device("d", "r", "Phone", 0, null, null),
-                ImmediateEventExecutor.INSTANCE, new DeviceStore(db), null, ice, new EventLog(db, settings),
-                new TelemetryLog(db, settings));
-        FakePeer phone = new FakePeer();
-        FakePeer page = new FakePeer();
-        session.phoneConnected(phone);
-        session.browserConnected(new Browser("p-1", "u", Role.OPERATOR, page));
-        now.set(TimeUnit.HOURS.toMillis(IceServers.RENEW_H));
-        session.renewIceServers();
-        db.close();
-        for (FakePeer peer : List.of(phone, page)) {
-            ServerHello hello = peer.sent.getLast().getServerHello();
-            assertTrue(hello.getIceServers(0).getUsername().startsWith("64800:"));
+    void everyChoiceGivesItsOwnServersAndNoOther() {
+        IceServers ice = new IceServers(List.of("stun:s"), List.of("turn:c1", "turn:c2"), "secret", () -> 0);
+        ice.setAdded(List.of(new Turn(3, "Home", "turn:h", "joe", "fixed"), new Turn(12, "Office", "turn:o", "", "other")));
+        assertEquals(List.of("stun:s", "turn:c1", "turn:c2", "turn:h", "turn:o"), urls(ice, "auto"));
+        assertEquals(List.of("stun:s"), urls(ice, "none"));
+        assertEquals(List.of("stun:s", "turn:c1", "turn:c2"), urls(ice, "config"));
+        assertEquals(List.of("stun:s", "turn:h"), urls(ice, "3"));
+        assertEquals(List.of("stun:s", "turn:o"), urls(ice, "12"));
+        assertEquals("joe", ice.choose("3", "p").orElseThrow().servers().get(1).getUsername());
+        for (String unknown : List.of("1", "03", "99999999999999999999999")) {
+            assertTrue(IceServers.isChoice(unknown));
+            assertTrue(ice.choose(unknown, "p").isEmpty(), unknown);
         }
-        assertEquals("p-1", page.sent.getLast().getServerHello().getPeerId());
-        assertTrue(page.sent.getLast().getServerHello().getDeviceOnline());
+        for (String wrong : List.of("", "Auto", "-1", "Home", "3 ", "3\n")) assertFalse(IceServers.isChoice(wrong), wrong);
+
+        assertEquals(List.of("config=Config file", "3=Home", "12=Office"),
+                ice.choices().stream().map(c -> c.getId() + "=" + c.getName()).toList());
+        assertFalse(ice.choose("auto", "p").toString().contains("fixed"));
+
+        IceServers empty = new IceServers(List.of(), List.of(), "", () -> 0);
+        assertTrue(empty.choose("config", "p").isEmpty());
+        assertTrue(urls(empty, "auto").isEmpty());
     }
 
-    private static final class FakePeer implements Peer {
-        final List<Envelope> sent = new ArrayList<>();
+    private static List<String> urls(IceServers ice, String choice) {
+        return ice.choose(choice, "p").orElseThrow().servers().stream().flatMap(s -> s.getUrlsList().stream()).toList();
+    }
 
-        @Override
-        public void send(Envelope envelope) {
-            sent.add(envelope);
-        }
+    @Test
+    void theLogNamesTheTurnServer() {
+        assertEquals("WebRTC, camera 0, 0x0, 0 fps", describe("auto", ""));
+        assertEquals("WebRTC, camera 0, 0x0, 0 fps, no TURN", describe("none", ""));
+        assertEquals("WebRTC, camera 0, 0x0, 0 fps, TURN Home", describe("3", "Home"));
+    }
 
-        @Override
-        public void close(int code, String reason) {}
+    private static String describe(String choice, String name) {
+        return CommandText.describe(Request.newBuilder().setStartStream(StartStream.newBuilder().setTurnServer(choice)
+                .setMode(StreamMode.STREAM_MODE_WEBRTC).setVideo(VideoConfig.newBuilder().setCameraId("0"))).build(), name);
     }
 
     @Test
     void turnCredentialMatchesCoturn() {
-        List<IceServer> servers = new IceServers(List.of("stun:s"), List.of("turn:t"), "secret", () -> 0).forPeer("p-1");
+        List<IceServer> servers = new IceServers(List.of("stun:s"), List.of("turn:t"), "secret", () -> 0)
+                .choose("auto", "p-1").orElseThrow().servers();
         assertEquals(2, servers.size());
         assertEquals("43200:p-1", servers.get(1).getUsername());
         // printf '%s' 43200:p-1 | openssl dgst -sha1 -hmac secret -binary | base64

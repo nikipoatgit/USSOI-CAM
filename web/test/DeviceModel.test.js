@@ -1,22 +1,27 @@
 import { create, toBinary } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { DeviceModel } from '../src/core/DeviceModel.js'
-import { EnvelopeSchema, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import { Session } from '../src/core/StreamSession.js'
+import { EnvelopeSchema, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
 
 describe('DeviceModel', () => {
-  it('uses the ICE servers of a repeated greeting', () => {
+  it('takes the TURN servers of a repeated greeting without touching the stream', () => {
     const socket = { send() {}, close() {} }
     const model = new DeviceModel({ url: 'ws://x', createSocket: () => socket })
-    const hello = (username) => {
-      const value = { peerId: 'me', iceServers: [{ urls: ['turn:t'], username, credential: 'c' }] }
+    const hello = (...turnServers) => {
+      const value = { peerId: 'me', deviceOnline: true, deviceState: { stream: { phase: Phase.LIVE, ownerPeerId: 'me' } }, turnServers }
       const envelope = create(EnvelopeSchema, { protocolVersion: 3, body: { case: 'serverHello', value } })
       socket.onmessage({ data: toBinary(EnvelopeSchema, envelope) })
     }
     model.start()
-    hello('old')
-    expect(model.session.iceServers[0].username).toBe('old')
-    hello('new')
-    expect(model.session.iceServers[0].username).toBe('new')
+    hello({ id: '1', name: 'Office' })
+    expect(model.getView().turnServers).toEqual([{ id: '1', name: 'Office' }])
+    model.session.start({ mode: StreamMode.WEBRTC, turnServer: '1' })
+    const { attempt } = model.session
+    hello({ id: '2', name: 'Home' })
+    expect(model.getView().turnServers).toEqual([{ id: '2', name: 'Home' }])
+    expect(model.session.attempt).toBe(attempt)
+    expect(model.getView().session.state).toBe(Session.REQUESTING)
     model.stop()
   })
   it('gives the session the state of a phone only while it is online', () => {

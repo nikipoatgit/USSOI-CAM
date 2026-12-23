@@ -67,7 +67,7 @@ export function recordingVideo(cameras, choices, stream) {
 const storageKey = (deviceId) => `ussoi.v3.video.${deviceId}`
 
 export function loadChoices(deviceId) {
-  const fallback = { mode: 'webrtc', audio: false, stream: {}, recordOwn: false, record: {}, recordAudio: false }
+  const fallback = { mode: 'webrtc', audio: false, turnServer: 'auto', stream: {}, recordOwn: false, record: {}, recordAudio: false }
   try {
     return { ...fallback, ...JSON.parse(localStorage.getItem(storageKey(deviceId))) }
   } catch {

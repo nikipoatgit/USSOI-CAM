@@ -9,6 +9,7 @@ import ussoi.v1.RecordingState;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
 import ussoi.v1.Signal;
+import ussoi.v1.StartStream;
 import ussoi.v1.StreamState;
 
 /**
@@ -35,9 +36,10 @@ public interface MediaController {
 
     List<Camera> cameras();
 
-    void setIceServers(List<IceServer> servers);
+    /** @param iceServers for this stream only */
+    void startStream(String requestId, String peerId, StartStream command, List<IceServer> iceServers, Reply reply);
 
-    /** Handles start/stop/update stream and start/stop recording. */
+    /** Handles stop/update stream and start/stop recording. */
     void handle(String requestId, String peerId, Request request, Reply reply);
 
     void onSignal(String peerId, Signal signal);

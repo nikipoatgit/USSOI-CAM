@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -19,6 +20,8 @@ final class TestSocket implements WebSocket.Listener {
     private final BlockingQueue<byte[]> messages = new LinkedBlockingQueue<>();
     private final CompletableFuture<Integer> closeCode = new CompletableFuture<>();
     private final ByteArrayOutputStream partial = new ByteArrayOutputStream();
+    /** Everything that came, also what await skipped. */
+    private final ByteArrayOutputStream all = new ByteArrayOutputStream();
     private WebSocket socket;
 
     static TestSocket open(HttpClient client, String uri, String... headers) {
@@ -35,6 +38,7 @@ final class TestSocket implements WebSocket.Listener {
         data.get(part);
         partial.writeBytes(part);
         if (last) {
+            all.writeBytes(partial.toByteArray());
             messages.add(partial.toByteArray());
             partial.reset();
         }
@@ -80,6 +84,10 @@ final class TestSocket implements WebSocket.Listener {
 
     Envelope await(Envelope.BodyCase body) throws Exception {
         return await(e -> e.getBodyCase() == body, 5);
+    }
+
+    boolean received(String text) {
+        return all.toString(StandardCharsets.ISO_8859_1).contains(text);
     }
 
     boolean silentFor(int millis) throws InterruptedException {

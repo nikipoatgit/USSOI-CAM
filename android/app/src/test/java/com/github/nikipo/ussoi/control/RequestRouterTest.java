@@ -1,12 +1,16 @@
 package com.github.nikipo.ussoi.control;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.github.nikipo.ussoi.media.MediaController;
 
+import com.google.protobuf.ByteString;
+
 import org.junit.Test;
 
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -20,6 +24,7 @@ import ussoi.v1.IceServer;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
 import ussoi.v1.Signal;
+import ussoi.v1.StartStream;
 import ussoi.v1.StartTunnel;
 import ussoi.v1.StopStream;
 
@@ -29,6 +34,8 @@ public class RequestRouterTest {
     private final List<MediaController.Reply> mediaReplies = new ArrayList<>();
     private boolean mediaThrows;
     private String startedTunnel;
+    private StartStream startedStream;
+    private List<IceServer> startedIce;
 
     private final RequestRouter router = new RequestRouter(new FakeMedia(), new RequestRouter.Tunnels() {
         @Override
@@ -41,7 +48,12 @@ public class RequestRouterTest {
         public void stop(String requestId, String tunnelId, Consumer<Response> reply) {
             reply.accept(Protocol.ok());
         }
-    }, reply -> reply.accept(Protocol.ok()), envelope -> sent.add(envelope.build()));
+    }, reply -> reply.accept(Protocol.ok()), this::openIce, envelope -> sent.add(envelope.build()));
+
+    private List<IceServer> openIce(String requestId, ByteString sealed) throws GeneralSecurityException {
+        if (!sealed.toStringUtf8().equals("box for " + requestId)) throw new GeneralSecurityException("secret detail");
+        return Collections.singletonList(IceServer.newBuilder().addUrls("stun:test.invalid").build());
+    }
 
     private void ask(Request.Builder request) {
         router.handle(Envelope.newBuilder().setRequestId("r1").setPeerId("p1").setRequest(request).build());
@@ -57,6 +69,29 @@ public class RequestRouterTest {
         assertEquals("r1", sent.get(0).getRequestId());
         assertEquals("p1", sent.get(0).getPeerId());
         assertTrue(sent.get(0).getResponse().hasOk());
+    }
+
+    @Test
+    public void startGetsItsIceServersWithoutTheBox() {
+        ask(Request.newBuilder().setStartStream(StartStream.newBuilder().setAudio(true)
+                .setSealedIce(ByteString.copyFromUtf8("box for r1"))));
+        assertEquals(StartStream.newBuilder().setAudio(true).build(), startedStream);
+        assertEquals("stun:test.invalid", startedIce.get(0).getUrls(0));
+        assertTrue(sent.isEmpty());
+        mediaReplies.get(0).send(Protocol.ok());
+        assertEquals(1, sent.size());
+    }
+
+    @Test
+    public void anUnreadableBoxIsAnsweredOnceAndStartsNothing() {
+        ask(Request.newBuilder().setStartStream(StartStream.newBuilder()
+                .setSealedIce(ByteString.copyFromUtf8("box for r2"))));
+        assertEquals(1, sent.size());
+        assertEquals(ErrorCode.ERROR_CODE_INTERNAL, sent.get(0).getResponse().getError().getCode());
+        assertEquals("The phone could not read the video servers. Try again.",
+                sent.get(0).getResponse().getError().getMessage());
+        assertTrue(mediaReplies.isEmpty());
+        assertNull(startedStream);
     }
 
     @Test
@@ -88,7 +123,11 @@ public class RequestRouterTest {
         }
 
         @Override
-        public void setIceServers(List<IceServer> servers) {
+        public void startStream(String requestId, String peerId, StartStream command, List<IceServer> iceServers,
+                                Reply reply) {
+            startedStream = command;
+            startedIce = iceServers;
+            mediaReplies.add(reply);
         }
 
         @Override

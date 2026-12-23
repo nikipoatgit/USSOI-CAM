@@ -65,6 +65,36 @@ class AuthTest {
     }
 
     @Test
+    void iceServersOpenOnlyForTheirReceiver() throws Exception {
+        Properties shared = new Properties();
+        try (Reader file = Files.newBufferedReader(Path.of("../proto/sealed-ice-test.properties"))) {
+            shared.load(file);
+        }
+        SealedBox receiver = new SealedBox(Base64.getDecoder().decode(shared.getProperty("seed")));
+        byte[] message = Base64.getDecoder().decode(shared.getProperty("message"));
+        String browser = shared.getProperty("browserPurpose");
+        String phone = shared.getProperty("phonePurpose");
+        assertEquals(shared.getProperty("publicKey"), receiver.publicKey());
+        assertArrayEquals(message, receiver.open(browser, shared.getProperty("browserSealed")));
+        assertArrayEquals(message, receiver.open(phone, shared.getProperty("phoneSealed")));
+        assertThrows(GeneralSecurityException.class, () -> receiver.open(phone, shared.getProperty("browserSealed")));
+        assertThrows(GeneralSecurityException.class, () -> receiver.open(browser, shared.getProperty("phoneSealed")));
+    }
+
+    @Test
+    void sealsForAnyUsableKey() throws Exception {
+        SealedBox receiver = new SealedBox();
+        byte[] key = Base64.getDecoder().decode(receiver.publicKey());
+        byte[] box = SealedBox.seal(key, "a", new byte[0]);
+        assertEquals(1136, box.length);
+        assertEquals(0, receiver.open("a", Base64.getEncoder().encodeToString(box)).length);
+        assertFalse(java.util.Arrays.equals(box, SealedBox.seal(key, "a", new byte[0])), "every box has its own key");
+        for (byte[] bad : new byte[][]{{}, new byte[10], new byte[1216], new byte[1217]}) {
+            assertThrows(GeneralSecurityException.class, () -> SealedBox.seal(bad, "a", new byte[1]));
+        }
+    }
+
+    @Test
     void rateLimitCountsPerClientAndRecovers() {
         RateLimiter limiter = new RateLimiter(2, 1000, now::get);
         assertTrue(limiter.tryAcquire("1.1.1.1"));

@@ -80,7 +80,7 @@ export class ControlClient {
     if (this.#fire('STOP')) this.#dropSocket('This page closed the connection.')
   }
 
-  /** Resolves with the response's `info` (or null for Ok); rejects with an OperatorError. */
+  /** Resolves with the response's `info` or `ok` message; rejects with an OperatorError. */
   request(command, value = {}) {
     if (this.state !== Link.READY) {
       return Promise.reject(new OperatorError(ErrorCode.UNSPECIFIED, 'Not connected to the ground station.'))
@@ -168,8 +168,7 @@ export class ControlClient {
   }
 
   #answer(pending, result, requestId) {
-    if (result.case === 'ok') pending.resolve(null)
-    else if (result.case === 'info') pending.resolve(result.value)
+    if (result.case === 'ok' || result.case === 'info') pending.resolve(result.value)
     else {
       const error = result.case === 'error'
         ? fromProtoError(result.value, requestId)

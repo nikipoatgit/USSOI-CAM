@@ -1,5 +1,7 @@
 package ussoi.device;
 
+import com.google.protobuf.ByteString;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,7 +20,8 @@ final class PendingRequests {
     static final int MAX_PER_USER = 8;
     static final String GET_INFO = "get_info";
 
-    record Pending(String peerId, String userId, String requestId, String command) {
+    /** sealedIce is what the server adds to the Ok for a start_stream, otherwise empty. */
+    record Pending(String peerId, String userId, String requestId, String command, ByteString sealedIce) {
         private boolean isInfo() {
             return command.equals(GET_INFO);
         }

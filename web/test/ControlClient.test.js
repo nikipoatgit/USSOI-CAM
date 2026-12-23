@@ -55,6 +55,13 @@ describe('ControlClient', () => {
     await expect(stop).rejects.toMatchObject({ code: ErrorCode.INVALID_STATE, message: 'nothing to stop', requestId: b.requestId })
   })
 
+  it('gives the message of an Ok', async () => {
+    sockets[0].hello()
+    const start = client.request('startStream')
+    respond(sockets[0].sent[0].requestId, { case: 'ok', value: { sealedIce: Uint8Array.of(1, 2) } })
+    await expect(start).resolves.toMatchObject({ sealedIce: Uint8Array.of(1, 2) })
+  })
+
   it('times out after 12 s and treats the link as dead', async () => {
     sockets[0].hello()
     const request = client.request('getInfo')

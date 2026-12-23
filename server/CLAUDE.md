@@ -33,12 +33,12 @@ Java root: `src/main/java/ussoi/`
 | `http/Client` | Caller's address and whether it came over TLS, also behind a proxy |
 | `http/StaticFiles` | The web UI, kept in memory until a file changes. A path without a dot in its last part gets `index.html` |
 | `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first |
-| `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords), challenges, rate limits |
+| `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`; checks the protocol version |
 | `ws/OpenLogins` | Closes browser sockets when their login ends |
 | `device/DeviceSession` | One phone and its browsers: requests, pushes, signalling, stream owner |
-| `device/DeviceLink`, `PendingRequests`, `IceServers` | Online state machine, unanswered requests, STUN and TURN with 12 h credentials |
+| `device/DeviceLink`, `PendingRequests`, `IceServers` | Online state machine, unanswered requests, the STUN and TURN servers of one stream with 12 h credentials |
 | `tunnel/` | Raw serial relay with its state machine and backpressure |
 | `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
 | `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore`, `EventLog` |
@@ -64,10 +64,10 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/users/remove` | admin | `userId` | `{ok}`. The last admin cannot be removed. Also ends their tunnel tokens and open serial tools |
 | `/api/admin/users/password` * | admin | `userId, password` | `{ok}`, ends that user's other logins, tunnel tokens and open serial tools |
 | `/api/admin/devices/remove` | admin | `deviceId` | `{ok}` |
-| `/api/admin/settings` | admin | | `{logTelemetry, keepDays, turnServers: [{id, url, username}]}`. Never a TURN password. `id` is null for a server from the config file |
+| `/api/admin/settings` | admin | | `{logTelemetry, keepDays, turnServers: [{id, name, url, sharedSecret}]}`. Never a TURN user name or password. The server of the config file comes first, with `id` null |
 | `/api/admin/settings/logs` | admin | `logTelemetry, keepDays` | `{ok}`. 1 to 365 days; older logs are deleted at once |
-| `/api/admin/settings/turn/add` * | admin | `url, username, password` | `{ok}`, at most 5. With an empty `username`, `password` is a coturn shared secret |
-| `/api/admin/settings/turn/remove` | admin | `id` | `{ok}` |
+| `/api/admin/settings/turn/add` * | admin | `name, url, username, password` | `{ok}`, at most 5, each with its own name. With an empty `username`, `password` is a coturn shared secret |
+| `/api/admin/settings/turn/remove` | admin | `id` | `{ok}`. A stream that uses it goes on, the next start is refused |
 | `/api/admin/logs/graph` | admin | `deviceId, from, to` | `[{at, batteryPercent, ...}]`, at most 300 readings spread over the time |
 | `/api/admin/logs/telemetry` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `at` + 1 |
 | `/api/admin/logs/commands` | admin | `deviceId, from, to, beforeId?` | `[{id, at, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
@@ -85,7 +85,8 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 - After opening, it asks again whether the login is still valid, since it may have ended in between.
 - A control socket that cannot keep up is closed with 1013. A dropped message would leave a wrong picture, and a new connection starts with a full snapshot.
 - Tunnel sockets send a pong every 4 s without being asked. The peer's own pings can wait unread behind serial data or while its socket is paused, and OkHttp on the phone gives up after 10 s without a pong.
-- `ServerHello` is sent again every 6 h, with new TURN credentials, and at once when an admin changes the TURN servers. Viewers get no ICE servers, because they get no video. Phone and browser replace their ICE servers with it.
+- `ServerHello` gives operators and admins the ids and names of the TURN servers, never an address. It is sent to browsers again when an admin changes them. Viewers get none, because they get no video.
+- TURN credentials leave the server only for a `start_stream`, encrypted once for the browser and once for the phone. `DeviceSession` looks the choice up, seals the same list twice on its event loop (about 2 ms each), and keeps the browser's box until the phone answers `Ok`. The phone's key comes with its `DeviceHello` and is neither stored nor passed on.
 - Close through `SocketHandler.close(...)`, never `channel.close()`: it waits up to 3 s so that the peer sees the code.
 - Phones get the request id as `original~n`, because two browsers may use the same one. The logs show the original, so one id can be followed on all three sides.
 - A stream whose owner is gone (server restart, or the phone was offline when the owner left) is ended by sending the phone `PeerGone` when it reports its state.
@@ -124,13 +125,14 @@ flowchart LR
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
 - Schema changes: append an entry to `Database.MIGRATIONS`, never edit a released one. Entries are split at `;`.
 - `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 6 MB for a phone that is online all day. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates and serial data are never stored.
-- `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServers` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them.
+- `workspaces` has one row, the owner's global session: settings and TURN servers belong to it. It has nothing to do with `sessions`, which are logins. `Server` reads its id once at the start and passes it to `SettingsStore`.
+- `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServers` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them, or credentials made from them. An id is never used again, because browsers remember their choice.
 - `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
 - A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.
 - The last `DeviceHello` and `DeviceState` are saved when the phone connects or leaves and when the stream changes its phase, so a browser sees an offline phone's details also after a restart.
 
 ## Rules
-- Never log passwords, tokens, cookies, TURN credentials or SDP. Pass text from outside through `Text.clean` before logging or storing it.
+- Never log passwords, tokens, cookies, TURN credentials or SDP, and never a whole `Envelope`, `Request`, `StartStream`, `Ok` or `IceServers`. Pass text from outside through `Text.clean` before logging or storing it.
 - Every request gets exactly one response: the phone's, or an error after 10 s or when the phone leaves.
 - Errors for people are plain sentences that say what to do.
 - After changing a route, change `../web/src` and the table above in the same commit.
@@ -140,7 +142,7 @@ JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 
 | Test | Covers |
 |---|---|
-| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, restart, tunnels, ended logins, removed devices, foreign origins |
+| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, restart, tunnels, ended logins, removed devices, foreign origins |
 | `lan/LanTest` | Which addresses are announced, and when. It sends nothing |
 | `tunnel/TunnelTest` | Replacing, listeners, backpressure |
 | `device/DeviceLogicTest`, `http/HttpLogicTest`, `auth/AuthTest`, `db/DatabaseTest`, `ConfigTest` | One class at a time, without a server |

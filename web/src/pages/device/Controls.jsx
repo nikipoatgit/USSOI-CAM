@@ -15,7 +15,7 @@ export default function Controls({ model, view, reasons, choices, listening, set
   const oneAtATime = isOneAtATime(choices.mode)
   const begin = async (takeOver) => {
     if (oneAtATime && reasons.recording && (await model.command('Stopping the recording', 'stopRecording')) === undefined) return
-    model.session.start({ mode: choices.streamMode, video: choices.stream, audio: choices.audio, takeOver })
+    model.session.start({ mode: choices.streamMode, video: choices.stream, audio: choices.audio, takeOver, turnServer: choices.turnServer })
   }
 
   return (

@@ -16,6 +16,7 @@ import com.github.nikipo.ussoi.media.stream.StreamService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import ussoi.v1.Camera;
@@ -28,6 +29,7 @@ import ussoi.v1.RecordingState;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
 import ussoi.v1.Signal;
+import ussoi.v1.StartStream;
 import ussoi.v1.StreamState;
 import ussoi.v1.VideoConfig;
 
@@ -71,12 +73,19 @@ public final class DefaultMediaController implements MediaController {
     }
 
     @Override
-    public void setIceServers(List<IceServer> servers) {
-        media.post(() -> stream.setIceServers(servers));
+    public void startStream(String requestId, String peerId, StartStream command, List<IceServer> iceServers,
+                            Reply reply) {
+        run(requestId, "START_STREAM", reply,
+                completion -> stream.start(peerId, requestId, command, iceServers, completion));
     }
 
     @Override
     public void handle(String requestId, String peerId, Request request, Reply reply) {
+        run(requestId, request.getCmdCase().name(), reply,
+                completion -> dispatch(requestId, peerId, request, completion));
+    }
+
+    private void run(String requestId, String name, Reply reply, Consumer<Completion> work) {
         AtomicBoolean answered = new AtomicBoolean();
         Completion completion = error -> {
             if (answered.compareAndSet(false, true)) control.post(() -> reply.send(response(error)));
@@ -87,9 +96,9 @@ public final class DefaultMediaController implements MediaController {
                 return;
             }
             try {
-                dispatch(requestId, peerId, request, completion);
+                work.accept(completion);
             } catch (RuntimeException e) {
-                MediaLog.e("media", requestId, "Unexpected failure in " + request.getCmdCase(), e);
+                MediaLog.e("media", requestId, "Unexpected failure in " + name, e);
                 completion.done(MediaException.error(ErrorCode.ERROR_CODE_INTERNAL,
                         "The phone hit an unexpected problem. Its log has the details."));
             }
@@ -129,9 +138,6 @@ public final class DefaultMediaController implements MediaController {
 
     private void dispatch(String requestId, String peerId, Request request, Completion completion) {
         switch (request.getCmdCase()) {
-            case START_STREAM:
-                stream.start(peerId, requestId, request.getStartStream(), completion);
-                break;
             case STOP_STREAM:
                 stream.stop(peerId, requestId, completion);
                 break;

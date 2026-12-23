@@ -24,7 +24,7 @@ public final class Database implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(Database.class);
 
     /** Entry n upgrades version n to n+1. Never change an entry that has been released. */
-    private static final List<String> MIGRATIONS = List.of("""
+    static final List<String> MIGRATIONS = List.of("""
             CREATE TABLE users (
               user_id TEXT PRIMARY KEY, name TEXT NOT NULL, password_hash TEXT NOT NULL,
               role TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -69,6 +69,24 @@ public final class Database implements AutoCloseable {
               PRIMARY KEY (device_id, at)) WITHOUT ROWID;
             ALTER TABLE events ADD COLUMN detail TEXT;
             ALTER TABLE events ADD COLUMN result TEXT;
+            """, """
+            CREATE TABLE workspaces (id INTEGER PRIMARY KEY);
+            INSERT INTO workspaces(id) VALUES(1);
+            ALTER TABLE settings RENAME TO old_settings;
+            CREATE TABLE settings (
+              workspace_id INTEGER NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+              key TEXT NOT NULL, value TEXT NOT NULL,
+              PRIMARY KEY (workspace_id, key));
+            INSERT INTO settings SELECT 1, key, value FROM old_settings;
+            DROP TABLE old_settings;
+            ALTER TABLE turn_servers RENAME TO old_turn_servers;
+            CREATE TABLE turn_servers (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              workspace_id INTEGER NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+              name TEXT NOT NULL COLLATE NOCASE, url TEXT NOT NULL, username TEXT NOT NULL, password TEXT NOT NULL,
+              UNIQUE (workspace_id, name));
+            INSERT INTO turn_servers SELECT id, 1, 'TURN ' || id, url, username, password FROM old_turn_servers;
+            DROP TABLE old_turn_servers;
             """);
 
     @FunctionalInterface
@@ -89,8 +107,14 @@ public final class Database implements AutoCloseable {
             st.execute("PRAGMA journal_mode=WAL");
             st.execute("PRAGMA synchronous=NORMAL");
             st.execute("PRAGMA foreign_keys=ON");
+            st.execute("PRAGMA secure_delete=ON");  // a removed TURN password must not stay in the file
         }
         migrate();
+    }
+
+    /** The one this server works for. There is only one so far. */
+    public CompletableFuture<Long> currentWorkspace() {
+        return call(c -> Sql.one(c, rs -> rs.getLong(1), "SELECT id FROM workspaces ORDER BY id LIMIT 1").orElseThrow());
     }
 
     public <T> CompletableFuture<T> call(Work<T> work) {

@@ -31,7 +31,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 | `UssoiApp` | starts logging |
 | `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention) |
 | `service/` | `UssoiService` (foreground service, one `Session`), `StayConnected` (starts it again after a reboot, an update or a kill), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
-| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `SealedBox` (encrypts the login), `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
+| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `SealedBox` (encrypts the login, opens the ICE servers of a stream), `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
 | `network/` | `ServerFinder` (servers on the Wi-Fi, over mDNS), `ServerRow` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
 | `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |
@@ -46,8 +46,8 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 
 1. `MainActivity` starts `UssoiService`, which creates one `Session` from a `SessionConfig`. Settings changed later apply to the next session, so the UI locks them while running.
 2. `ConnectionFsm` logs in over HTTP, then opens the control socket.
-3. On `ONLINE` the session sends `DeviceHello`, the full `DeviceState`, events kept while offline (at most 20) and telemetry every 2 s. A reading is left out while older messages still wait in the queue.
-4. `RequestRouter` passes each request to media or tunnels and sends exactly one answer.
+3. On `ONLINE` the session makes a new key pair, which lives in memory until the connection ends, and sends `DeviceHello` with the public key, the full `DeviceState`, events kept while offline (at most 20) and telemetry every 2 s. A reading is left out while older messages still wait in the queue.
+4. `RequestRouter` passes each request to media or tunnels and sends exactly one answer. For `start_stream` it first opens `sealed_ice` with that key and the request id. If this fails, it answers with an error and nothing opens.
 5. Every change of stream, recording or tunnels sends a complete new `DeviceState`.
 6. Stop: `STOPPING`, release media and tunnels (limit 8 s), `STOPPED`, then the service ends. A start during a stop runs afterwards.
 
@@ -133,7 +133,7 @@ Rules:
 
 ## Video
 
-- Both modes use the same `PeerSession`: the browser offers, the phone answers. ICE servers come from `ServerHello`.
+- Both modes use the same `PeerSession`: the browser offers, the phone answers. ICE servers come encrypted in each `start_stream` and travel in `StreamFsm.Start`, because during a take-over there are two starts. They are for that stream only.
 - `WEBRTC`: library encoder and congestion control, optional audio, at most 60 fps, camera and rotation can change while live.
 - `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio, camera change or rotation. When the channel fills up, `FrameSender` skips to the next keyframe: at most 150 ms of video may wait, plus one keyframe while it drains.
 - Stream and recording may run together on one camera. The camera runs at the recording's rate, which must be at least the stream's; the stream drops frames through `FrameRelay`. High-speed sessions use one size for all outputs and give the stream at most 30 fps, so a faster stream is refused then.
@@ -142,7 +142,7 @@ Rules:
 ## Errors and logs
 
 - Failures reach the operator as a proto `Error` in plain language, either as the answer or, if nobody waits, inside `DeviceState` and as a `DeviceEvent`. Never answer `Ok` for work that did not happen.
-- **Never log passwords, tokens, TURN credentials or SDP.**
+- **Never log passwords, tokens, keys, sealed boxes, TURN credentials or SDP**, so never a whole `Envelope`, `Request`, `StartStream` or `IceServers`. Nor put them, or the text of an exception about them, into an `Error` or `DeviceEvent`: viewers see those.
 - `AppLog` writes to `log/` in the chosen folder, or to app storage without one. Media code logs through `MediaLog`, which `UssoiApp` connects to `AppLog`.
 
 ## Android specifics
@@ -164,7 +164,7 @@ Rules:
 
 `app/src/test` runs on the JVM with stubbed Android classes (`isReturnDefaultValues`), so stubs return null or 0 and `org.json` does nothing there.
 
-- State machines: connection, stream, recording. Also backoff, kept signals, outbox, request router, network errors, camera plan, frame sender, packet layout, log rotation, addresses, versions, power values.
+- State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, outbox, request router, network errors, camera plan, frame sender, packet layout, log rotation, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
 
 **Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi.

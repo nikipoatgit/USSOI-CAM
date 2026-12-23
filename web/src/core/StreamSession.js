@@ -1,8 +1,10 @@
-import { ErrorCode, StreamMode, StreamState_Phase as Phase } from '../gen/ussoi/v1/ussoi_pb.js'
+import { fromBinary } from '@bufbuild/protobuf'
+import { ErrorCode, IceServersSchema, StreamMode, StreamState_Phase as Phase } from '../gen/ussoi/v1/ussoi_pb.js'
 import { OperatorError, fromProtoError, h264Unavailable } from './errors.js'
 import { H264Player } from './H264Player.js'
 import { log } from './log.js'
 import { Media, MediaConnection } from './MediaConnection.js'
+import { newKeyPair, open } from './sealedBox.js'
 import { StateMachine } from './StateMachine.js'
 
 export const Session = Object.freeze({
@@ -37,6 +39,12 @@ const STALL_RESTART_GAP_MS = 15_000
 
 const lostError = () => new OperatorError(ErrorCode.UNSPECIFIED, 'The video connection to the phone was lost.')
 
+/** The STUN and TURN servers of one stream, which the server encrypted for this browser. Throws if it cannot be read. */
+function openIceServers(secretKey, box) {
+  const { servers } = fromBinary(IceServersSchema, open(secretKey, 'ice for browser', box))
+  return servers.map(({ urls, username, credential }) => (username ? { urls, username, credential } : { urls }))
+}
+
 /**
  * This browser's own stream, for both modes, from start_stream to teardown. The media itself is a MediaConnection.
  *
@@ -60,7 +68,6 @@ export class StreamSession {
     this.error = null
     this.attempt = null
     this.cleanup = Promise.resolve()
-    this.iceServers = []
     this.peerId = ''
     this.linkUp = false
     this.online = false
@@ -82,7 +89,7 @@ export class StreamSession {
 
   // ---- Operator ----
 
-  /** `config` is { mode, video, audio, takeOver }. */
+  /** `config` is { mode, video, audio, takeOver, turnServer }. */
   start(config) {
     if (this.#fire('START', `mode ${StreamMode[config.mode]}`)) this.#begin(config)
   }
@@ -109,9 +116,8 @@ export class StreamSession {
 
   // ---- Control link ----
 
-  linkReady({ peerId, iceServers }) {
+  linkReady({ peerId }) {
     this.peerId = peerId
-    this.iceServers = iceServers.map(({ urls, username, credential }) => (username ? { urls, username, credential } : { urls }))
     this.linkUp = true
     this.#restartIfPhoneFree()
   }
@@ -198,9 +204,18 @@ export class StreamSession {
   async #requestStart(attempt) {
     await this.cleanup
     if (!this.#current(attempt)) return
-    const { mode, video, audio, takeOver } = attempt.config
+    const { mode, video, audio, takeOver, turnServer } = attempt.config
+    const { publicKey, secretKey } = newKeyPair()
+    let ok
     try {
-      await this.control.request('startStream', { mode, video, audio: audio && mode === StreamMode.WEBRTC, takeOver })
+      ok = await this.control.request('startStream', {
+        mode,
+        video,
+        audio: audio && mode === StreamMode.WEBRTC,
+        takeOver,
+        turnServer,
+        iceKey: publicKey,
+      })
     } catch (error) {
       attempt.phoneActive = error.code === ErrorCode.TIMEOUT
       if (this.#current(attempt)) this.#fail(error)
@@ -208,21 +223,30 @@ export class StreamSession {
     }
     attempt.phoneActive = true
     if (!this.#current(attempt)) return
+    let iceServers
+    try {
+      iceServers = openIceServers(secretKey, ok.sealedIce)
+    } catch {
+      this.#fail(new OperatorError(ErrorCode.INTERNAL, 'This browser could not read the answer of the ground station. Try again.'))
+      return
+    }
     this.#fire('ACCEPTED', 'phone is ready')
     try {
-      await this.#negotiate(attempt)
+      await this.#negotiate(attempt, iceServers)
     } catch (error) {
-      log('error', COMPONENT, `negotiation failed: ${error.message}`)
+      // Only the name, because the message may contain the address of a TURN server.
+      log('error', COMPONENT, `negotiation failed: ${error.name}`)
       if (this.#current(attempt)) this.#fail(new OperatorError(ErrorCode.INTERNAL, 'This browser could not set up the video connection.'))
     }
   }
 
-  async #negotiate(attempt) {
-    const { mode, audio } = attempt.config
+  async #negotiate(attempt, iceServers) {
+    const { mode, audio, turnServer } = attempt.config
     attempt.media = new MediaConnection({
       mode,
       audio,
-      iceServers: this.iceServers,
+      iceServers,
+      turnServer,
       createPeer: this.createPeer,
       createPlayer: this.createPlayer,
       onState: (state) => this.#mediaChanged(attempt, state),

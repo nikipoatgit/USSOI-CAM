@@ -17,6 +17,8 @@ import com.github.nikipo.ussoi.tunnel.TunnelManager;
 
 import com.google.protobuf.InvalidProtocolBufferException;
 
+import java.security.GeneralSecurityException;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +30,8 @@ import ussoi.v1.DeviceEvent;
 import ussoi.v1.DeviceHello;
 import ussoi.v1.DeviceState;
 import ussoi.v1.Envelope;
+import ussoi.v1.IceServer;
+import ussoi.v1.IceServers;
 import ussoi.v1.LinkProbe;
 import ussoi.v1.RecordingState;
 import ussoi.v1.Response;
@@ -75,6 +79,8 @@ public final class Session {
             .setRecording(RecordingState.newBuilder().setPhase(RecordingState.Phase.PHASE_OFF))
             .build();
     private ServerSocket socket;
+    /** Opens the ICE servers that come over this connection. Null while there is none. */
+    private SealedBox.Key iceKey;
     private Scheduler.Task retryTimer;
     private Scheduler.Task telemetryTimer;
     private Scheduler.Task linkTimer;
@@ -98,7 +104,7 @@ public final class Session {
         tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,
                 new TunnelEvents());
         state = state.toBuilder().addAllTunnels(tunnels.states()).build();
-        router = new RequestRouter(media, tunnels, this::readInfo, outbox::send);
+        router = new RequestRouter(media, tunnels, this::readInfo, this::openIceServers, outbox::send);
         if (reopenTunnels) control.post(tunnels::reopen);
     }
 
@@ -161,9 +167,6 @@ public final class Session {
         switch (envelope.getBodyCase()) {
             case SERVER_HELLO:
                 fsm.greeted(generation, envelope.getProtocolVersion());
-                if (isOnline()) {
-                    media.setIceServers(envelope.getServerHello().getIceServersList());
-                }
                 break;
             case REQUEST:
                 router.handle(envelope);
@@ -182,11 +185,25 @@ public final class Session {
         }
     }
 
+    /** The exceptions may hold parts of the message, so they are not logged. */
+    private List<IceServer> openIceServers(String requestId, com.google.protobuf.ByteString sealed)
+            throws GeneralSecurityException {
+        if (iceKey == null) throw new GeneralSecurityException("Not connected");
+        try {
+            return IceServers.parseFrom(iceKey.open("ice for phone " + requestId, sealed.toByteArray()))
+                    .getServersList();
+        } catch (InvalidProtocolBufferException e) {
+            throw new GeneralSecurityException("The ICE servers cannot be read");
+        }
+    }
+
     private void greetServer() {
+        iceKey = new SealedBox.Key();
         outbox.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder()
                 .setAppVersion(BuildConfig.VERSION_NAME)
                 .setIdentity(DeviceDetails.identity(context))
-                .addAllCameras(media.cameras())));
+                .addAllCameras(media.cameras())
+                .setIceKey(com.google.protobuf.ByteString.copyFrom(iceKey.publicKey()))));
         outbox.send(Envelope.newBuilder().setDeviceState(state));
         outbox.sendKept();
         // The first reading always goes out, although the greeting may still be in the queue.
@@ -372,6 +389,7 @@ public final class Session {
             if (linkTimer != null) linkTimer.cancel();
             if (socket != null) socket.close();
             socket = null;
+            iceKey = null;
         }
 
         @Override

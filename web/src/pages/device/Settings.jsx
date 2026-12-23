@@ -41,6 +41,7 @@ export default function Settings({ reasons, choices }) {
         <SizeFields cameras={cameras} video={stream} rates={VideoMode[mode].rates} disabled={mine} onChange={setStream} />
         <BitrateField value={stream.bitrateBps} onChange={setStream} />
         {VideoMode[mode].stream === StreamMode.WEBRTC && <Check label="Sound" checked={choices.audio} disabled={mine} onChange={(audio) => set({ audio })} />}
+        <TurnField value={choices.turnServer} servers={choices.turnServers} disabled={mine} onChange={set} />
       </section>
       <section className={css.group}>
         <h2>Recording on the phone</h2>
@@ -89,6 +90,26 @@ function SizeFields({ cameras, video, rates, disabled, onChange }) {
         </select>
       </Field>
     </div>
+  )
+}
+
+/** Left out while there is nothing to choose. A chosen server that was removed stays chosen, and Start then says so. */
+function TurnField({ value, servers, disabled, onChange }) {
+  if (!servers.length && value === 'auto') return null
+  const known = value === 'auto' || value === 'none' || servers.some((server) => server.id === value)
+  return (
+    <Field label="TURN server">
+      <select value={value} disabled={disabled} onChange={(e) => onChange({ turnServer: e.target.value })}>
+        <option value="auto">Automatic</option>
+        {!known && <option value={value}>Removed server</option>}
+        {servers.map((server) => (
+          <option key={server.id} value={server.id}>
+            {server.name}
+          </option>
+        ))}
+        <option value="none">None (direct only)</option>
+      </select>
+    </Field>
   )
 }
 

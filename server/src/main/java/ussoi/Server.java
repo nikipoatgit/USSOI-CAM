@@ -90,7 +90,7 @@ public final class Server implements AutoCloseable {
         db.open(config.dataDir());
         UserStore users = new UserStore(db);
         DeviceStore store = new DeviceStore(db);
-        SettingsStore settings = new SettingsStore(db);
+        SettingsStore settings = new SettingsStore(db, db.currentWorkspace().join());
         settings.load();
         EventLog events = new EventLog(db, settings);
         TelemetryLog telemetry = new TelemetryLog(db, settings);
@@ -110,7 +110,7 @@ public final class Server implements AutoCloseable {
         new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
         new LogsApi(telemetry, events).register(routes);
 
-        scheduleUpkeep(events, telemetry, devices, logins);
+        scheduleUpkeep(events, telemetry, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
             log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
         }
@@ -126,10 +126,9 @@ public final class Server implements AutoCloseable {
         if (!config.tlsRedirectHttp()) openToLan();
     }
 
-    private void scheduleUpkeep(EventLog events, TelemetryLog telemetry, Devices devices, OpenLogins logins) {
+    private void scheduleUpkeep(EventLog events, TelemetryLog telemetry, OpenLogins logins) {
         loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.HOURS);
         loops.scheduleWithFixedDelay(telemetry::prune, 0, 1, TimeUnit.HOURS);
-        loops.scheduleWithFixedDelay(devices::renewIceServers, IceServers.RENEW_H, IceServers.RENEW_H, TimeUnit.HOURS);
         loops.scheduleWithFixedDelay(logins::closeExpired, 1, 1, TimeUnit.MINUTES);
     }
 

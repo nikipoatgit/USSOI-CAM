@@ -1,9 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { create, toBinary } from '@bufbuild/protobuf'
+import { gcm } from '@noble/ciphers/aes.js'
+import { hkdf } from '@noble/hashes/hkdf.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { ml_kem768_x25519 as xWing } from '@noble/post-quantum/hybrid.js'
 import { OperatorError } from '../src/core/errors.js'
 import { Session, StreamSession } from '../src/core/StreamSession.js'
-import { ErrorCode, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import { ErrorCode, IceServersSchema, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+
+/** The server's side of the box, for the key in start_stream. */
+function sealIce({ iceKey }, servers = [], purpose = 'ice for browser') {
+  const { cipherText, sharedSecret } = xWing.encapsulate(iceKey)
+  const material = hkdf(sha256, sharedSecret, undefined, new TextEncoder().encode('USSOI sealed box v1'), 44)
+  const encrypted = gcm(material.subarray(0, 32), material.subarray(32), new TextEncoder().encode(purpose))
+    .encrypt(toBinary(IceServersSchema, create(IceServersSchema, { servers })))
+  return { sealedIce: Uint8Array.of(...cipherText, ...encrypted) }
+}
 
 class FakePeer {
   connectionState = 'new'
@@ -33,7 +47,7 @@ beforeEach(() => {
   h264Problem = null
   control = { commands: [], signals: [], answers: {}, request(name, value) {
     this.commands.push([name, value])
-    return this.answers[name]?.() ?? Promise.resolve(null)
+    return this.answers[name]?.(value) ?? Promise.resolve(name === 'startStream' ? sealIce(value) : {})
   }, signal(kind, value) { this.signals.push([kind, value]); return true } }
   session = new StreamSession({
     control,
@@ -43,16 +57,22 @@ beforeEach(() => {
     checkH264: () => h264Problem,
   })
   session.phoneOnline(true)
-  session.linkReady({ peerId: 'me', iceServers: [] })
+  session.linkReady({ peerId: 'me' })
   session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 const state = () => session.snapshot().state
+const starts = () => control.commands.filter(([name]) => name === 'startStream').map(([, value]) => value)
 const names = () => control.commands.map(([name]) => name)
+const expectSameChoiceNewKey = () => {
+  const [first, second] = starts()
+  expect([first.turnServer, second.turnServer]).toEqual(['7', '7'])
+  expect(second.iceKey).not.toEqual(first.iceKey)
+}
 const video = { cameraId: '0', width: 1280, height: 720, fps: 30, bitrateBps: 0 }
 async function negotiating(mode = StreamMode.WEBRTC) {
-  session.start({ mode, video, audio: true, takeOver: false })
+  session.start({ mode, video, audio: true, takeOver: false, turnServer: '7' })
   await flush()
   expect(state()).toBe(Session.NEGOTIATING)
   session.deviceState({ phase: Phase.WAITING_PEER, ownerPeerId: 'me' })
@@ -170,6 +190,35 @@ describe('StreamSession', () => {
     expect(peers[0].closed).toBe(true)
   })
 
+  it('gives the browser the ICE servers from the box', async () => {
+    const turn = { urls: ['turn:t'], username: 'u', credential: 'c' }
+    control.answers.startStream = (value) => Promise.resolve(sealIce(value, [{ urls: ['stun:s'] }, turn]))
+    await negotiating()
+    expect(peers[0].config).toEqual({ iceServers: [{ urls: ['stun:s'] }, turn] })
+    expect(starts()[0].turnServer).toBe('7')
+    expect(starts()[0].iceKey.length).toBe(1216)
+  })
+
+  it.each([
+    ['missing', () => ({ sealedIce: new Uint8Array() })],
+    ['for somebody else', (value) => sealIce(value, [], 'ice for phone x')],
+  ])('stops the phone when the box is %s', async (_, answer) => {
+    control.answers.startStream = (value) => Promise.resolve(answer(value))
+    session.start({ mode: StreamMode.WEBRTC, video, turnServer: 'auto' })
+    await flush()
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { code: ErrorCode.INTERNAL } })
+    expect(session.snapshot().error.message).toMatch(/could not read the answer/)
+    expect(names()).toEqual(['startStream', 'stopStream'])
+    expect(peers.length).toBe(0)
+  })
+
+  it('says so when no TURN server was chosen and there is no direct path', async () => {
+    session.start({ mode: StreamMode.WEBRTC, video, turnServer: 'none' })
+    await flush()
+    peers[0].become('failed')
+    expect(session.snapshot().error.message).toMatch(/You chose no TURN server/)
+  })
+
   it('recovers from a short interruption but not from a long one', async () => {
     await live()
     peers[0].become('disconnected')
@@ -204,7 +253,7 @@ describe('StreamSession', () => {
     session.linkLost()
     expect(state()).toBe(Session.LIVE)
     session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me' })
-    session.linkReady({ peerId: 'me2', iceServers: [] })
+    session.linkReady({ peerId: 'me2' })
     expect(state()).toBe(Session.LIVE)
     peers[0].become('failed')
     expect(state()).toBe(Session.RECOVERING)
@@ -213,6 +262,7 @@ describe('StreamSession', () => {
     expect(state()).toBe(Session.NEGOTIATING)
     expect(peers.length).toBe(2)
     expect(names()).toEqual(['startStream', 'startStream'])
+    expectSameChoiceNewKey()
   })
 
   it('connects again when H.264 shows no picture, but not while the phone holds the video', async () => {
@@ -230,6 +280,7 @@ describe('StreamSession', () => {
     session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
     await flush()
     expect(names()).toEqual(['startStream', 'stopStream', 'startStream'])
+    expectSameChoiceNewKey()
     expect(state()).toBe(Session.NEGOTIATING)
     expect(peers[0].closed).toBe(true)
   })
@@ -275,10 +326,10 @@ describe('StreamSession', () => {
     await live()
     session.linkLost()
     session.phoneOnline(false)
-    session.linkReady({ peerId: 'me2', iceServers: [] })
+    session.linkReady({ peerId: 'me2' })
     expect(state()).toBe(Session.LIVE)
     session.phoneOnline(true)
-    session.linkReady({ peerId: 'me2', iceServers: [] })
+    session.linkReady({ peerId: 'me2' })
     expect(state()).toBe(Session.LIVE)
     session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me' })
     expect(state()).toBe(Session.LIVE)
