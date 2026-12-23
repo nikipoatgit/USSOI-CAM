@@ -65,8 +65,7 @@ public final class RequestRouter {
         } catch (RuntimeException e) {
             AppLog.e("router", "request failed rid=" + id, e);
             if (!reply.sent) {
-                reply.accept(Protocol.error(ErrorCode.ERROR_CODE_INTERNAL,
-                        "The phone app had an internal error. Its log has the details."));
+                reply.accept(Protocol.internalError());
             }
         }
     }

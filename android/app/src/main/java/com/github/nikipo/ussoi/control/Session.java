@@ -126,7 +126,15 @@ public final class Session {
 
     private void readInfo(Consumer<Response> reply) {
         slowReads.execute(() -> {
-            Response info = DeviceDetails.info(context);
+            Response answer;
+            try {
+                answer = DeviceDetails.info(context);
+            } catch (RuntimeException e) {
+                // Phone makers' system services sometimes throw; that must not end the app during a flight.
+                AppLog.e("session", "Device details cannot be read", e);
+                answer = Protocol.internalError();
+            }
+            Response info = answer;
             control.post(() -> reply.accept(info));
         });
     }

@@ -26,6 +26,11 @@ public final class Protocol {
         return Response.newBuilder().setError(error).build();
     }
 
+    /** For a bug in the app. Log the cause where it was caught. */
+    static Response internalError() {
+        return error(ErrorCode.ERROR_CODE_INTERNAL, "The phone app had an internal error. Its log has the details.");
+    }
+
     public static Error errorOf(ErrorCode code, String message) {
         return Error.newBuilder().setCode(code).setMessage(message).build();
     }
