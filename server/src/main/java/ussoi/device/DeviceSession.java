@@ -30,6 +30,7 @@ import ussoi.ws.CloseCode;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -244,7 +245,7 @@ public final class DeviceSession {
     private void onRequest(Browser browser, Envelope envelope) {
         String rid = envelope.getRequestId();
         Request request = envelope.getRequest();
-        String command = request.getCmdCase().name().toLowerCase();
+        String command = commandName(request);
         if (rid.isEmpty() || rid.length() > 64 || !rid.equals(Text.clean(rid, 64))) {
             refuse(browser, rid, command, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "The request has no valid request_id.");
             return;
@@ -276,6 +277,11 @@ public final class DeviceSession {
         loop.schedule(() -> pending.take(phoneId).ifPresent(p -> answerError(p, ErrorCode.ERROR_CODE_TIMEOUT,
                 "The phone did not answer within " + REQUEST_TIMEOUT_S + " seconds.")), REQUEST_TIMEOUT_S, TimeUnit.SECONDS);
         phone.send(envelope.toBuilder().setPeerId(browser.peerId()).setRequestId(phoneId).setRequest(request).build());
+    }
+
+    /** The proto field name, for logs. */
+    static String commandName(Request request) {
+        return request.getCmdCase().name().toLowerCase(Locale.ROOT);
     }
 
     private void onBrowserSignal(Browser browser, Envelope envelope) {
