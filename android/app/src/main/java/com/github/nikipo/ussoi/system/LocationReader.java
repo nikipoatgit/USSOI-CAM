@@ -32,7 +32,7 @@ final class LocationReader {
     LocationReader(Context context, Looper looper) {
         this.context = context;
         this.looper = looper;
-        manager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+        manager = context.getSystemService(LocationManager.class);
     }
 
     void start() {

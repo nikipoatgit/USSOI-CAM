@@ -27,8 +27,8 @@ final class RadioReader {
 
     RadioReader(Context context) {
         this.context = context;
-        connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-        telephony = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
+        connectivity = context.getSystemService(ConnectivityManager.class);
+        telephony = context.getSystemService(TelephonyManager.class);
     }
 
     void read(Telemetry.Builder out) {
@@ -55,7 +55,7 @@ final class RadioReader {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (active.getTransportInfo() instanceof WifiInfo) info = (WifiInfo) active.getTransportInfo();
         } else {
-            info = ((WifiManager) context.getSystemService(Context.WIFI_SERVICE)).getConnectionInfo();
+            info = context.getSystemService(WifiManager.class).getConnectionInfo();
         }
         return info == null || info.getRssi() <= WIFI_UNKNOWN ? null : info.getRssi();
     }

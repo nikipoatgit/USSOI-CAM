@@ -28,7 +28,7 @@ public final class DeviceDetails {
     }
 
     public static DeviceIdentity identity(Context context) {
-        TelephonyManager telephony = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
+        TelephonyManager telephony = context.getSystemService(TelephonyManager.class);
         String processor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 ? Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL : Build.HARDWARE;
         DeviceIdentity.Builder out = DeviceIdentity.newBuilder()
@@ -50,7 +50,7 @@ public final class DeviceDetails {
     public static Response info(Context context) {
         DeviceInfo.Builder out = DeviceInfo.newBuilder();
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
-        ((ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(memory);
+        context.getSystemService(ActivityManager.class).getMemoryInfo(memory);
         out.setRamTotalBytes(memory.totalMem).setRamFreeBytes(memory.availMem);
         addVolume(out, "Internal", Environment.getDataDirectory());
         File[] volumes = context.getExternalFilesDirs(null);
@@ -72,7 +72,7 @@ public final class DeviceDetails {
 
     @SuppressLint("MissingPermission")
     private static void addCells(DeviceInfo.Builder out, Context context) {
-        TelephonyManager telephony = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
+        TelephonyManager telephony = context.getSystemService(TelephonyManager.class);
         if (telephony == null || !Permissions.has(context, Manifest.permission.ACCESS_FINE_LOCATION)) return;
         try {
             List<android.telephony.CellInfo> cells = telephony.getAllCellInfo();

@@ -17,8 +17,8 @@ final class PowerReader {
 
     PowerReader(Context context) {
         this.context = context;
-        battery = (BatteryManager) context.getSystemService(Context.BATTERY_SERVICE);
-        power = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        battery = context.getSystemService(BatteryManager.class);
+        power = context.getSystemService(PowerManager.class);
     }
 
     void read(Telemetry.Builder out) {
