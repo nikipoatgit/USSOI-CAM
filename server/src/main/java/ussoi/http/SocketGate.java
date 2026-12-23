@@ -168,10 +168,11 @@ public final class SocketGate {
             if (session.isEmpty()) {
                 return CompletableFuture.completedFuture(refuse(CloseCode.LOGIN_AGAIN, "please log in"));
             }
-            return store.device(deviceId).thenApply(device -> device.isEmpty()
+            return store.deviceOf(session.get().userId(), deviceId).thenApply(device -> device.isEmpty()
                     ? refuse(CloseCode.UNKNOWN_TARGET, "there is no such device")
                     : new Verdict(browserSocket(session.get(), devices.session(device.get())), true, MAX_BROWSER_MESSAGE,
-                            () -> users.findSession(tokenHash).thenApply(Optional::isPresent)));
+                            () -> users.findSession(tokenHash).thenCombine(store.deviceOf(session.get().userId(), deviceId),
+                                    (login, still) -> login.isPresent() && still.isPresent())));
         });
     }
 

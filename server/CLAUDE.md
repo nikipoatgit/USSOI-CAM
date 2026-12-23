@@ -54,13 +54,14 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/user/login` * | open | `userId, password` | `{ok, role, name}` and the login cookie |
 | `/api/user/logout` | viewer | | `{ok}` |
 | `/api/user/me` | viewer | | `{userId, name, role}` |
-| `/api/user/devices` | viewer | | `[{roomId, roomName, devices: [{deviceId, name, online, lastSeenMs}]}]` |
-| `/api/user/rooms/add` * | operator | `roomId, roomName, password` | `{ok}` |
-| `/api/user/rooms/remove` | operator | `roomId` | `{ok}`, removes its devices too |
+| `/api/user/devices` | viewer | | Only rooms the user may enter: `[{roomKey, roomId, roomName, devices: [{deviceId, name, online, lastSeenMs}]}]` |
+| `/api/user/rooms/add` * | operator | `roomId, roomName, password` | `{ok}`. ID and name must be new. Whoever adds a room may enter it |
+| `/api/user/rooms/remove` | operator | `roomKey` | `{ok}`, removes its devices too |
 | `/api/device/tunnels` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]`. The token is the caller's own |
 | `/api/device/authenticate` * | open | see `../proto/README.md` | |
-| `/api/admin/users` | admin | | `[{userId, name, role, createdAt}]` |
-| `/api/admin/users/add` * | admin | `userId, name, password, role` | `{ok}` |
+| `/api/admin/users` | admin | | `[{userId, name, role, createdAt, allRooms, roomKeys}]` |
+| `/api/admin/users/add` * | admin | `userId, name, password, role, allRooms, roomKeys` | `{ok}`. The rooms must be given, except for admins, who always have all |
+| `/api/admin/users/rooms` | admin | `userId, allRooms, roomKeys` | `{ok}`. Counts at once: the user's pages connect again (close code 1012) and open serial tools end |
 | `/api/admin/users/remove` | admin | `userId` | `{ok}`. The last admin cannot be removed. Also ends their tunnel tokens and open serial tools |
 | `/api/admin/users/password` * | admin | `userId, password` | `{ok}`, ends that user's other logins, tunnel tokens and open serial tools |
 | `/api/admin/devices/remove` | admin | `deviceId` | `{ok}` |
@@ -71,7 +72,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/logs/graph` | admin | `deviceId, from, to` | `[{at, batteryPercent, ...}]`, at most 300 readings spread over the time |
 | `/api/admin/logs/telemetry` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `at` + 1 |
 | `/api/admin/logs/commands` | admin | `deviceId, from, to, beforeId?` | `[{id, at, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
-| `/api/admin/connections` | admin | | `[{deviceId, name, roomId, online, browsers: [{peerId, userId, role}]}]` |
+| `/api/admin/connections` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
 
 - One request at a time on a connection: the next one before the answer closes it. A body may have 20 KB. Without these limits a client that never reads or never finishes could use up the memory.
 - Login attempts are limited per IPv4 address or IPv6 /64, and five times as many per /48.
@@ -124,6 +125,8 @@ flowchart LR
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
 - Schema changes: append an entry to `Database.MIGRATIONS`, never edit a released one. Entries are split at `;`.
 - `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 6 MB for a phone that is online all day. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates and serial data are never stored.
+- A room is known by its random `room_key`. `room_id` is what people type on the phone; ID and name are unique, passwords need not be.
+- Which rooms a user may enter is in `users.all_rooms` and `user_rooms`. `DeviceStore.allowed` is the only check: anything a user does with a phone gets it from `deviceOf`.
 - `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServers` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them.
 - `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
 - A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.

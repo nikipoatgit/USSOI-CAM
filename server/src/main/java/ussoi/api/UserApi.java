@@ -120,13 +120,14 @@ public final class UserApi {
     }
 
     private CompletableFuture<Reply> devices(Call call) {
-        return store.rooms().thenCombine(store.devices(), (rooms, all) -> {
+        return store.roomsOf(call.session().userId()).thenCombine(store.devices(), (rooms, all) -> {
             ArrayNode result = Reply.array();
             for (Room room : rooms) {
-                ObjectNode node = result.addObject().put("roomId", room.roomId()).put("roomName", room.name());
+                ObjectNode node = result.addObject().put("roomKey", room.roomKey()).put("roomId", room.roomId())
+                        .put("roomName", room.name());
                 ArrayNode list = node.putArray("devices");
                 for (Device device : all) {
-                    if (!device.roomId().equals(room.roomId())) continue;
+                    if (!device.roomKey().equals(room.roomKey())) continue;
                     boolean online = devices.online(device.deviceId());
                     list.addObject().put("deviceId", device.deviceId()).put("name", device.name()).put("online", online)
                             .put("lastSeenMs", online ? System.currentTimeMillis() : device.lastSeenAt());
@@ -141,27 +142,27 @@ public final class UserApi {
         String name = call.text("roomName", Call.MAX_NAME);
         String password = call.raw("password", MAX_PASSWORD);
         requireStrong(password);
-        return passwords.hash(password).thenCompose(hash -> store.addRoom(new Room(roomId, name, hash)))
+        return passwords.hash(password).thenCompose(hash -> store.addRoom(roomId, name, hash, call.session().userId()))
                 .thenApply(added -> {
-                    if (!added) throw new ApiException(409, "A room with this id already exists.");
+                    if (!added) throw new ApiException(409, "A room with this ID or name already exists.");
                     record(call, "added room " + roomId);
                     return Reply.ok();
                 });
     }
 
     private CompletableFuture<Reply> removeRoom(Call call) {
-        String roomId = call.text("roomId", Call.MAX_NAME);
-        return store.removeRoom(roomId).thenApply(removed -> {
+        String roomKey = call.text("roomKey", Call.MAX_NAME);
+        return store.removeRoom(roomKey, call.session().userId()).thenApply(removed -> {
             List<String> ids = removed.orElseThrow(() -> new ApiException(404, "There is no such room."));
             ids.forEach(devices::remove);
-            record(call, "removed room " + roomId + " with " + ids.size() + " devices");
+            record(call, "removed room " + roomKey + " with " + ids.size() + " devices");
             return Reply.ok();
         });
     }
 
     private CompletableFuture<Reply> tunnels(Call call) {
         String deviceId = call.text("deviceId", Call.MAX_NAME);
-        return store.device(deviceId).thenCompose(device -> {
+        return store.deviceOf(call.session().userId(), deviceId).thenCompose(device -> {
             if (device.isEmpty()) throw new ApiException(404, "There is no such device.");
             return store.tunnels(deviceId, call.session().tokenHash());
         }).thenApply(rows -> {

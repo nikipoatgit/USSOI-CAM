@@ -10,9 +10,10 @@ import java.util.concurrent.CompletableFuture;
 
 /** Rooms, the phones in them, and the serial tunnels of each phone. */
 public final class DeviceStore {
-    public record Room(String roomId, String name, String passwordHash) {}
+    /** roomKey is random and says which room it is. roomId is what people type on the phone. Both are unique, and so is name. */
+    public record Room(String roomKey, String roomId, String name, String passwordHash) {}
 
-    public record Device(String deviceId, String roomId, String name, long lastSeenAt, byte[] hello, byte[] state) {}
+    public record Device(String deviceId, String roomKey, String name, long lastSeenAt, byte[] hello, byte[] state) {}
 
     public record TunnelRow(String deviceId, String tunnelId, String name) {}
 
@@ -23,6 +24,12 @@ public final class DeviceStore {
 
     private static final String ACCESS = "SELECT * FROM tunnel_tokens JOIN tunnels USING(device_id,tunnel_id)";
     private static final int MAX_TUNNELS_PER_DEVICE = 64;
+
+    /** True for a row with a room_key that the user may enter. Asked each time, so that a change counts at once. */
+    private static String allowed(String table, String userId) {
+        return " EXISTS (SELECT 1 FROM users a WHERE a.user_id=" + userId + " AND (a.role='admin' OR a.all_rooms=1 OR EXISTS"
+                + " (SELECT 1 FROM user_rooms ar WHERE ar.user_id=a.user_id AND ar.room_key=" + table + ".room_key)))";
+    }
 
     private final Database db;
 
@@ -36,22 +43,33 @@ public final class DeviceStore {
         return db.call(c -> Sql.list(c, DeviceStore::room, "SELECT * FROM rooms ORDER BY name, room_id"));
     }
 
+    public CompletableFuture<List<Room>> roomsOf(String userId) {
+        return db.call(c -> Sql.list(c, DeviceStore::room,
+                "SELECT * FROM rooms WHERE" + allowed("rooms", "?") + " ORDER BY name, room_id", userId));
+    }
+
     public CompletableFuture<Optional<Room>> room(String roomId) {
         return db.call(c -> Sql.one(c, DeviceStore::room, "SELECT * FROM rooms WHERE room_id=?", roomId));
     }
 
-    /** False if the id is taken. */
-    public CompletableFuture<Boolean> addRoom(Room r) {
-        return db.call(c -> Sql.update(c, "INSERT OR IGNORE INTO rooms(room_id,name,password_hash) VALUES(?,?,?)",
-                r.roomId, r.name, r.passwordHash) == 1);
+    /** The user who adds a room may enter it. False if the id or the name is taken. */
+    public CompletableFuture<Boolean> addRoom(String roomId, String name, String passwordHash, String userId) {
+        return db.call(c -> {
+            String key = Tokens.random(16);
+            if (Sql.update(c, "INSERT OR IGNORE INTO rooms(room_key,room_id,name,password_hash) VALUES(?,?,?,?)",
+                    key, roomId, name, passwordHash) == 0) return false;
+            Sql.update(c, "INSERT INTO user_rooms(user_id,room_key) SELECT user_id,? FROM users WHERE user_id=? AND all_rooms=0",
+                    key, userId);
+            return true;
+        });
     }
 
-    /** Removes the room with its devices and returns their ids. Empty if there is no such room. */
-    public CompletableFuture<Optional<List<String>>> removeRoom(String roomId) {
+    /** Removes the room with its devices and returns their ids. Empty if the user knows no such room. */
+    public CompletableFuture<Optional<List<String>>> removeRoom(String roomKey, String userId) {
         return db.call(c -> {
             List<String> devices = Sql.list(c, rs -> rs.getString(1),
-                    "SELECT device_id FROM devices WHERE room_id=?", roomId);
-            return Sql.update(c, "DELETE FROM rooms WHERE room_id=?", roomId) == 1
+                    "SELECT device_id FROM devices WHERE room_key=?", roomKey);
+            return Sql.update(c, "DELETE FROM rooms WHERE room_key=? AND" + allowed("rooms", "?"), roomKey, userId) == 1
                     ? Optional.of(devices) : Optional.empty();
         });
     }
@@ -62,8 +80,10 @@ public final class DeviceStore {
         return db.call(c -> Sql.list(c, DeviceStore::device, "SELECT * FROM devices ORDER BY name, device_id"));
     }
 
-    public CompletableFuture<Optional<Device>> device(String deviceId) {
-        return db.call(c -> Sql.one(c, DeviceStore::device, "SELECT * FROM devices WHERE device_id=?", deviceId));
+    /** Empty if there is no such device in a room that the user may enter. */
+    public CompletableFuture<Optional<Device>> deviceOf(String userId, String deviceId) {
+        return db.call(c -> Sql.one(c, DeviceStore::device,
+                "SELECT * FROM devices WHERE device_id=? AND" + allowed("devices", "?"), deviceId, userId));
     }
 
     public CompletableFuture<Optional<Device>> deviceByToken(String tokenHash) {
@@ -74,16 +94,16 @@ public final class DeviceStore {
      * Creates the device or gives the known one a new token.
      * The password of one room must not be enough to take over a device of another one.
      */
-    public CompletableFuture<Enrollment> enroll(String deviceId, String roomId, String name, String tokenHash) {
+    public CompletableFuture<Enrollment> enroll(String deviceId, String roomKey, String name, String tokenHash) {
         return db.call(c -> {
-            int stored = Sql.update(c, "INSERT INTO devices(device_id,room_id,name,token_hash,last_seen_at)"
-                            + " SELECT ?,room_id,?,?,? FROM rooms WHERE room_id=?"
+            int stored = Sql.update(c, "INSERT INTO devices(device_id,room_key,name,token_hash,last_seen_at)"
+                            + " SELECT ?,room_key,?,?,? FROM rooms WHERE room_key=?"
                             + " ON CONFLICT(device_id) DO UPDATE SET name=excluded.name,"
                             + " token_hash=excluded.token_hash, last_seen_at=excluded.last_seen_at"
-                            + " WHERE room_id=excluded.room_id",
-                    deviceId, name, tokenHash, System.currentTimeMillis(), roomId);
+                            + " WHERE room_key=excluded.room_key",
+                    deviceId, name, tokenHash, System.currentTimeMillis(), roomKey);
             if (stored == 1) return Enrollment.DONE;
-            return Sql.one(c, rs -> 1, "SELECT 1 FROM rooms WHERE room_id=?", roomId).isEmpty()
+            return Sql.one(c, rs -> 1, "SELECT 1 FROM rooms WHERE room_key=?", roomKey).isEmpty()
                     ? Enrollment.ROOM_GONE : Enrollment.IN_OTHER_ROOM;
         });
     }
@@ -135,15 +155,16 @@ public final class DeviceStore {
     }
 
     public CompletableFuture<Optional<TunnelAccess>> tunnelByToken(String token) {
-        return db.call(c -> Sql.one(c, DeviceStore::access, ACCESS + " WHERE token=?", token));
+        return db.call(c -> Sql.one(c, DeviceStore::access,
+                ACCESS + " JOIN devices USING(device_id) WHERE token=? AND" + allowed("devices", "tunnel_tokens.user_id"), token));
     }
 
     private static Room room(ResultSet rs) throws SQLException {
-        return new Room(rs.getString("room_id"), rs.getString("name"), rs.getString("password_hash"));
+        return new Room(rs.getString("room_key"), rs.getString("room_id"), rs.getString("name"), rs.getString("password_hash"));
     }
 
     private static Device device(ResultSet rs) throws SQLException {
-        return new Device(rs.getString("device_id"), rs.getString("room_id"), rs.getString("name"),
+        return new Device(rs.getString("device_id"), rs.getString("room_key"), rs.getString("name"),
                 rs.getLong("last_seen_at"), rs.getBytes("last_hello"), rs.getBytes("last_state"));
     }
 

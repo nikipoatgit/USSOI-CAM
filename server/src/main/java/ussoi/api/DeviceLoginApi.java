@@ -64,24 +64,23 @@ public final class DeviceLoginApi {
         String password = call.raw("roomPwd", UserApi.MAX_PASSWORD);
         if (!loginLimit.tryAcquire(address)) throw tooMany(call);
         return store.room(roomId)
-                .thenCompose(room -> passwords.verify(password, room.map(Room::passwordHash).orElse(null)))
-                .thenCompose(correct -> {
+                .thenCompose(room -> passwords.verify(password, room.map(Room::passwordHash).orElse(null)).thenCompose(correct -> {
                     if (!correct) throw refused(phone, WRONG_ROOM);
                     loginLimit.release(address);
-                    return enroll(phone, roomId);
-                });
+                    return enroll(phone, room.orElseThrow());
+                }));
     }
 
-    private CompletableFuture<Reply> enroll(Phone phone, String roomId) {
+    private CompletableFuture<Reply> enroll(Phone phone, Room room) {
         String token = Tokens.random(32);
-        return store.enroll(phone.deviceId, roomId, phone.name, Tokens.hash(token)).thenApply(result -> switch (result) {
+        return store.enroll(phone.deviceId, room.roomKey(), phone.name, Tokens.hash(token)).thenApply(result -> switch (result) {
             case ROOM_GONE -> throw refused(phone, WRONG_ROOM);
             case IN_OTHER_ROOM -> throw refused(phone, "This phone belongs to another room. Ask an admin"
                     + " to remove the phone on the admin page, then connect again.");
             case DONE -> {
                 log.info("{}: phone \"{}\" logged in to room {} from {}, app {}",
-                        phone.deviceId, phone.name, roomId, phone.address, phone.appVersion);
-                events.add(EventLog.Level.INFO, "device", "logged in to room " + roomId + " from " + phone.address,
+                        phone.deviceId, phone.name, room.roomId(), phone.address, phone.appVersion);
+                events.add(EventLog.Level.INFO, "device", "logged in to room " + room.roomId() + " from " + phone.address,
                         phone.deviceId, null, null);
                 yield Reply.of(Reply.object().put("deviceToken", token).put("deviceId", phone.deviceId));
             }

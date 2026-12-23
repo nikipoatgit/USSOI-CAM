@@ -1,5 +1,6 @@
 package ussoi.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
@@ -8,8 +9,10 @@ import ussoi.auth.Passwords;
 import ussoi.auth.Role;
 import ussoi.db.DeviceStore;
 import ussoi.db.DeviceStore.Device;
+import ussoi.db.DeviceStore.Room;
 import ussoi.db.EventLog;
 import ussoi.db.UserStore;
+import ussoi.db.UserStore.Rooms;
 import ussoi.db.UserStore.User;
 import ussoi.device.Browser;
 import ussoi.device.DeviceSession;
@@ -21,8 +24,11 @@ import ussoi.http.Routes;
 import ussoi.tunnel.Tunnels;
 import ussoi.ws.OpenLogins;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 /** Users, devices and live connections, for admins only. */
 public final class AdminApi {
@@ -54,16 +60,20 @@ public final class AdminApi {
         routes.secured("/api/admin/users/add", Role.ADMIN, sealed.opened("/api/admin/users/add", this::addUser));
         routes.secured("/api/admin/users/remove", Role.ADMIN, this::removeUser);
         routes.secured("/api/admin/users/password", Role.ADMIN, sealed.opened("/api/admin/users/password", this::setPassword));
+        routes.secured("/api/admin/users/rooms", Role.ADMIN, this::setRooms);
         routes.secured("/api/admin/devices/remove", Role.ADMIN, this::removeDevice);
         routes.secured("/api/admin/connections", Role.ADMIN, this::connections);
     }
 
     private CompletableFuture<Reply> listUsers(Call call) {
-        return users.list().thenApply(all -> {
+        return users.list().thenCombine(users.selectedRooms(), (all, selected) -> {
             ArrayNode result = Reply.array();
             for (User u : all) {
-                result.addObject().put("userId", u.userId()).put("name", u.name())
-                        .put("role", u.role().json()).put("createdAt", u.createdAt());
+                List<String> rooms = u.role() == Role.ADMIN ? null : selected.get(u.userId());
+                ObjectNode node = result.addObject().put("userId", u.userId()).put("name", u.name())
+                        .put("role", u.role().json()).put("createdAt", u.createdAt()).put("allRooms", rooms == null);
+                ArrayNode keys = node.putArray("roomKeys");
+                if (rooms != null) rooms.forEach(keys::add);
             }
             return Reply.of(result);
         });
@@ -75,14 +85,44 @@ public final class AdminApi {
         String password = call.raw("password", UserApi.MAX_PASSWORD);
         Role role = Role.parse(call.text("role", 16))
                 .orElseThrow(() -> new ApiException(400, "The role must be admin, operator or viewer."));
+        Rooms rooms = role == Role.ADMIN ? Rooms.ALL : rooms(call);
         UserApi.requireStrong(password);
         return passwords.hash(password)
-                .thenCompose(hash -> users.add(new User(userId, name, role, System.currentTimeMillis(), hash)))
+                .thenCompose(hash -> users.add(new User(userId, name, role, System.currentTimeMillis(), hash), rooms))
                 .thenApply(added -> {
                     if (!added) throw new ApiException(409, "A user with this id already exists.");
-                    record(call, "added user " + userId + " as " + role.json(), null);
+                    record(call, "added user " + userId + " as " + role.json() + " for " + describe(rooms), null);
                     return Reply.ok();
                 });
+    }
+
+    private CompletableFuture<Reply> setRooms(Call call) {
+        String userId = call.text("userId", Call.MAX_NAME);
+        Rooms rooms = rooms(call);
+        return users.setRooms(userId, rooms).thenApply(found -> {
+            if (!found) throw new ApiException(404, "There is no such user.");
+            logins.recheckUser(userId);
+            tunnels.closeUser(userId);
+            record(call, "gave user " + userId + " " + describe(rooms), null);
+            return Reply.ok();
+        });
+    }
+
+    /** Must be said, so that nobody gets all rooms by a forgotten field. */
+    private static Rooms rooms(Call call) {
+        JsonNode all = call.body().path("allRooms");
+        JsonNode keys = call.body().path("roomKeys");
+        if (!all.isBoolean() || !all.booleanValue() && !keys.isArray()) {
+            throw new ApiException(400, "Choose the rooms of this user.");
+        }
+        if (all.booleanValue()) return Rooms.ALL;
+        List<String> result = new ArrayList<>();
+        keys.forEach(key -> result.add(key.asText()));
+        return new Rooms(false, result);
+    }
+
+    private static String describe(Rooms rooms) {
+        return rooms.all() ? "all rooms" : "the rooms " + String.join(", ", rooms.keys());
     }
 
     private CompletableFuture<Reply> removeUser(Call call) {
@@ -124,14 +164,15 @@ public final class AdminApi {
     }
 
     private CompletableFuture<Reply> connections(Call call) {
-        return store.devices().thenCompose(all -> {
+        return store.devices().thenCombine(store.rooms(), (all, rooms) -> {
+            Map<String, String> names = rooms.stream().collect(Collectors.toMap(Room::roomKey, Room::name));
             CompletableFuture<ArrayNode> result = CompletableFuture.completedFuture(Reply.array());
             for (Device device : all) {
                 CompletableFuture<List<Browser>> browsers = devices.find(device.deviceId())
                         .map(DeviceSession::browsers).orElse(CompletableFuture.completedFuture(List.of()));
                 result = result.thenCombine(browsers, (array, list) -> {
                     ObjectNode node = array.addObject().put("deviceId", device.deviceId()).put("name", device.name())
-                            .put("roomId", device.roomId()).put("online", devices.online(device.deviceId()));
+                            .put("roomName", names.get(device.roomKey())).put("online", devices.online(device.deviceId()));
                     ArrayNode peers = node.putArray("browsers");
                     for (Browser b : list) {
                         peers.addObject().put("peerId", b.peerId()).put("userId", b.userId()).put("role", b.role().json());
@@ -140,7 +181,7 @@ public final class AdminApi {
                 });
             }
             return result.thenApply(Reply::of);
-        });
+        }).thenCompose(reply -> reply);
     }
 
     private void record(Call call, String what, String deviceId) {

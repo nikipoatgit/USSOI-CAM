@@ -4,6 +4,8 @@ package ussoi.ws;
 public final class CloseCode {
     public static final int GOING_AWAY = 1001;
     public static final int PROTOCOL_ERROR = 1002;
+    /** Connect again, to be checked again. */
+    public static final int CHECK_AGAIN = 1012;
     public static final int TOO_SLOW = 1013;
     public static final int LOGIN_AGAIN = 4401;
     public static final int UNKNOWN_TARGET = 4404;

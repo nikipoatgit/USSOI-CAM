@@ -24,7 +24,7 @@ public final class Database implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(Database.class);
 
     /** Entry n upgrades version n to n+1. Never change an entry that has been released. */
-    private static final List<String> MIGRATIONS = List.of("""
+    static final List<String> MIGRATIONS = List.of("""
             CREATE TABLE users (
               user_id TEXT PRIMARY KEY, name TEXT NOT NULL, password_hash TEXT NOT NULL,
               role TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -69,6 +69,25 @@ public final class Database implements AutoCloseable {
               PRIMARY KEY (device_id, at)) WITHOUT ROWID;
             ALTER TABLE events ADD COLUMN detail TEXT;
             ALTER TABLE events ADD COLUMN result TEXT;
+            """, """
+            ALTER TABLE rooms RENAME COLUMN room_id TO room_key;
+            ALTER TABLE devices RENAME COLUMN room_id TO room_key;
+            PRAGMA defer_foreign_keys=ON;
+            ALTER TABLE rooms ADD COLUMN room_id TEXT NOT NULL DEFAULT '';
+            UPDATE rooms SET room_id=room_key;
+            UPDATE rooms SET room_key=lower(hex(randomblob(16)));
+            UPDATE devices SET room_key=(SELECT r.room_key FROM rooms r WHERE r.room_id=devices.room_key);
+            CREATE UNIQUE INDEX rooms_id ON rooms (room_id);
+            UPDATE rooms SET name=name || ' (' || room_id || ')' WHERE EXISTS
+              (SELECT 1 FROM rooms o WHERE o.name=rooms.name COLLATE NOCASE AND o.rowid<rooms.rowid);
+            UPDATE rooms SET name=name || ' ' || room_key WHERE EXISTS
+              (SELECT 1 FROM rooms o WHERE o.name=rooms.name COLLATE NOCASE AND o.rowid<rooms.rowid);
+            CREATE UNIQUE INDEX rooms_name ON rooms (name COLLATE NOCASE);
+            ALTER TABLE users ADD COLUMN all_rooms INTEGER NOT NULL DEFAULT 1;
+            CREATE TABLE user_rooms (
+              user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+              room_key TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+              PRIMARY KEY (user_id, room_key));
             """);
 
     @FunctionalInterface
