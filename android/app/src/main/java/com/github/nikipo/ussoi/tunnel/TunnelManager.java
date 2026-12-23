@@ -6,6 +6,7 @@ import android.hardware.usb.UsbManager;
 import com.github.nikipo.ussoi.control.Protocol;
 import com.github.nikipo.ussoi.control.RequestRouter;
 import com.github.nikipo.ussoi.control.Scheduler;
+import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.network.ServerAddress;
 import com.github.nikipo.ussoi.network.ServerSocket;
 import com.github.nikipo.ussoi.storage.Settings;
@@ -88,7 +89,9 @@ public final class TunnelManager implements RequestRouter.Tunnels {
         tunnel.stop(requestId);
         List<Tunnel> one = new ArrayList<>();
         one.add(tunnel);
-        whenReleased(one, () -> reply.accept(Protocol.ok()));
+        whenReleased(one, released -> reply.accept(released ? Protocol.ok() : Protocol.error(
+                ErrorCode.ERROR_CODE_TIMEOUT, tunnel.config.name + " is closed, but the phone has not let go of the "
+                        + "device yet. If it does not open again, unplug it or restart the app.")));
     }
 
     /** Opens what the operator had open before Android ended the process. */
@@ -105,7 +108,10 @@ public final class TunnelManager implements RequestRouter.Tunnels {
 
     public void shutdown(Runnable done) {
         for (Tunnel tunnel : tunnels.values()) tunnel.stop("");
-        whenReleased(new ArrayList<>(tunnels.values()), done);
+        whenReleased(new ArrayList<>(tunnels.values()), released -> {
+            if (!released) AppLog.w("tunnel", "a device was not released in time");
+            done.run();
+        });
     }
 
     private Tunnel find(String id, Consumer<Response> reply) {
@@ -121,19 +127,21 @@ public final class TunnelManager implements RequestRouter.Tunnels {
         if (open ? ids.add(id) : ids.remove(id)) settings.setOpenTunnels(ids);
     }
 
-    private void whenReleased(List<Tunnel> stopped, Runnable done) {
+    private void whenReleased(List<Tunnel> stopped, Consumer<Boolean> done) {
         List<TunnelAttempt> attempts = new ArrayList<>();
         for (Tunnel tunnel : stopped) if (tunnel.lastAttempt() != null) attempts.add(tunnel.lastAttempt());
         new Thread(() -> {
+            boolean released = true;
             long end = System.nanoTime() + RELEASE_LIMIT_MS * 1_000_000;
             try {
                 for (TunnelAttempt attempt : attempts) {
-                    attempt.awaitRelease(Math.max(0, (end - System.nanoTime()) / 1_000_000));
+                    released &= attempt.awaitRelease(Math.max(0, (end - System.nanoTime()) / 1_000_000));
                 }
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                released = false;
             }
-            scheduler.post(done);
+            boolean all = released;
+            scheduler.post(() -> done.accept(all));
         }, "tunnel-release").start();
     }
 
