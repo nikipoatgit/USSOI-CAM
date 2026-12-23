@@ -68,8 +68,8 @@ public final class AdminApi {
     }
 
     private CompletableFuture<Reply> addUser(Call call) {
-        String userId = call.text("userId", 64);
-        String name = call.text("name", 64);
+        String userId = call.text("userId", Call.MAX_NAME);
+        String name = call.text("name", Call.MAX_NAME);
         String password = call.raw("password", UserApi.MAX_PASSWORD);
         Role role = Role.parse(call.text("role", 16))
                 .orElseThrow(() -> new ApiException(400, "The role must be admin, operator or viewer."));
@@ -84,7 +84,7 @@ public final class AdminApi {
     }
 
     private CompletableFuture<Reply> removeUser(Call call) {
-        String userId = call.text("userId", 64);
+        String userId = call.text("userId", Call.MAX_NAME);
         return users.remove(userId).thenApply(result -> switch (result) {
             case NOT_FOUND -> throw new ApiException(404, "There is no such user.");
             case LAST_ADMIN -> throw new ApiException(409, "The last admin cannot be removed.");
@@ -98,7 +98,7 @@ public final class AdminApi {
     }
 
     private CompletableFuture<Reply> setPassword(Call call) {
-        String userId = call.text("userId", 64);
+        String userId = call.text("userId", Call.MAX_NAME);
         String password = call.raw("password", UserApi.MAX_PASSWORD);
         UserApi.requireStrong(password);
         String own = call.session().tokenHash();
@@ -112,7 +112,7 @@ public final class AdminApi {
     }
 
     private CompletableFuture<Reply> removeDevice(Call call) {
-        String deviceId = call.text("deviceId", 64);
+        String deviceId = call.text("deviceId", Call.MAX_NAME);
         return store.removeDevice(deviceId).thenApply(removed -> {
             if (!removed) throw new ApiException(404, "There is no such device.");
             devices.remove(deviceId);

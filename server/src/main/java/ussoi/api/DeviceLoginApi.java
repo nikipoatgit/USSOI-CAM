@@ -13,6 +13,7 @@ import ussoi.auth.Passwords;
 import ussoi.auth.RateLimiter;
 import ussoi.auth.Tokens;
 import ussoi.db.DeviceStore;
+import ussoi.db.DeviceStore.Room;
 import ussoi.db.EventLog;
 import ussoi.http.ApiException;
 import ussoi.http.Call;
@@ -29,6 +30,11 @@ import java.util.concurrent.CompletableFuture;
 public final class DeviceLoginApi {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Logger log = LoggerFactory.getLogger("DeviceLogin");
+
+    private static final String WRONG_ROOM = "Wrong room or room password.";
+
+    /** Who is logging in, as far as it says so itself. */
+    private record Phone(String deviceId, String name, String appVersion, String address) {}
 
     private record Secret(String roomId, String password, String challenge) {}
 
@@ -74,41 +80,47 @@ public final class DeviceLoginApi {
                     + ". Update the app or the server so both match.");
         }
         String deviceId = deviceId(call);
-        String name = Text.clean(call.text("deviceName", 256), 64);
+        String name = Text.clean(call.text("deviceName", 256), Call.MAX_NAME);
         String appVersion = call.text("appVersion", 32);
         String data = call.raw("data", 4096);
         String address = call.client().address();
         if (!loginLimit.tryAcquire(address)) throw tooMany(call);
 
+        Phone phone = new Phone(deviceId, name, appVersion, address);
         return passwords.run(() -> decrypt(data)).thenCompose(secret -> {
-            // The phone may not retry a 401, but a restart must not stop it, so this is a 5xx.
-            if (secret == null) throw new ApiException(503, "The server restarted during the login. Try again.");
-            if (!challenges.redeem(secret.challenge)) {
-                // A repeated or late login is not a wrong password, so the phone must try again.
-                log.warn("{}: login with a used or expired challenge from {}", deviceId, address);
-                throw new ApiException(503, "The login expired. Try again.");
-            }
-            return store.room(secret.roomId).thenCompose(room -> passwords
-                    .verify(secret.password, room.map(DeviceStore.Room::passwordHash).orElse(null))
+            requireFresh(secret, phone);
+            return store.room(secret.roomId)
+                    .thenCompose(room -> passwords.verify(secret.password, room.map(Room::passwordHash).orElse(null)))
                     .thenCompose(correct -> {
-                        if (!correct) throw refused(deviceId, address, "Wrong room or room password.");
+                        if (!correct) throw refused(phone, WRONG_ROOM);
                         loginLimit.release(address);
-                        String token = Tokens.random(32);
-                        return store.enroll(deviceId, secret.roomId, name, Tokens.hash(token)).thenApply(stored -> {
-                            if (stored == DeviceStore.Enrollment.ROOM_GONE) {
-                                throw refused(deviceId, address, "Wrong room or room password.");
-                            }
-                            if (stored == DeviceStore.Enrollment.IN_OTHER_ROOM) {
-                                throw refused(deviceId, address, "This phone belongs to another room. Ask an admin"
-                                        + " to remove the phone on the admin page, then connect again.");
-                            }
-                            log.info("{}: phone \"{}\" logged in to room {} from {}, app {}",
-                                    deviceId, name, secret.roomId, address, appVersion);
-                            events.add(EventLog.Level.INFO, "device", "logged in to room " + secret.roomId + " from "
-                                    + address, deviceId, null, null);
-                            return Reply.of(Reply.object().put("deviceToken", token).put("deviceId", deviceId));
-                        });
-                    }));
+                        return enroll(phone, secret.roomId);
+                    });
+        });
+    }
+
+    /** The phone may not retry a 401, but a restart or a slow login must not stop it, so these are a 5xx. */
+    private void requireFresh(Secret secret, Phone phone) {
+        if (secret == null) throw new ApiException(503, "The server restarted during the login. Try again.");
+        if (!challenges.redeem(secret.challenge)) {
+            log.warn("{}: login with a used or expired challenge from {}", phone.deviceId, phone.address);
+            throw new ApiException(503, "The login expired. Try again.");
+        }
+    }
+
+    private CompletableFuture<Reply> enroll(Phone phone, String roomId) {
+        String token = Tokens.random(32);
+        return store.enroll(phone.deviceId, roomId, phone.name, Tokens.hash(token)).thenApply(result -> switch (result) {
+            case ROOM_GONE -> throw refused(phone, WRONG_ROOM);
+            case IN_OTHER_ROOM -> throw refused(phone, "This phone belongs to another room. Ask an admin"
+                    + " to remove the phone on the admin page, then connect again.");
+            case DONE -> {
+                log.info("{}: phone \"{}\" logged in to room {} from {}, app {}",
+                        phone.deviceId, phone.name, roomId, phone.address, phone.appVersion);
+                events.add(EventLog.Level.INFO, "device", "logged in to room " + roomId + " from " + phone.address,
+                        phone.deviceId, null, null);
+                yield Reply.of(Reply.object().put("deviceToken", token).put("deviceId", phone.deviceId));
+            }
         });
     }
 
@@ -132,9 +144,10 @@ public final class DeviceLoginApi {
         }
     }
 
-    private ApiException refused(String deviceId, String address, String message) {
-        log.warn("{}: login refused from {}: {}", deviceId, address, message);
-        events.add(EventLog.Level.WARN, "device", "login refused from " + address + ": " + message, deviceId, null, null);
+    private ApiException refused(Phone phone, String message) {
+        log.warn("{}: login refused from {}: {}", phone.deviceId, phone.address, message);
+        events.add(EventLog.Level.WARN, "device", "login refused from " + phone.address + ": " + message,
+                phone.deviceId, null, null);
         return new ApiException(401, message);
     }
 

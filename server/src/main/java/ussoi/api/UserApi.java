@@ -17,6 +17,7 @@ import ussoi.db.UserStore;
 import ussoi.device.Devices;
 import ussoi.http.ApiException;
 import ussoi.http.Call;
+import ussoi.http.Client;
 import ussoi.http.Reply;
 import ussoi.http.Routes;
 import ussoi.http.SessionCookie;
@@ -66,7 +67,7 @@ public final class UserApi {
     }
 
     private CompletableFuture<Reply> login(Call call) {
-        String userId = call.text("userId", 64);
+        String userId = call.text("userId", Call.MAX_NAME);
         String password = call.raw("password", MAX_PASSWORD);
         String address = call.client().address();
         if (!loginLimit.tryAcquire(address)) {
@@ -78,16 +79,20 @@ public final class UserApi {
             return passwords.verify(password, user == null ? null : user.passwordHash()).thenCompose(correct -> {
                 if (!correct) throw wrongLogin(userId, address);
                 loginLimit.release(address);
-                String token = Tokens.random(32);
-                long expiresAt = System.currentTimeMillis() + SESSION_LIFETIME.toMillis();
-                return users.addSession(user, Tokens.hash(token), expiresAt).thenApply(stored -> {
-                    if (!stored) throw wrongLogin(userId, address);
-                    log.info("user {} logged in from {}", userId, address);
-                    events.add(EventLog.Level.INFO, "login", "logged in from " + address, null, userId, null);
-                    return Reply.of(Reply.object().put("ok", true).put("role", user.role().json()).put("name", user.name()))
-                            .withCookie(SessionCookie.set(token, SESSION_LIFETIME.toSeconds(), call.client().secure()));
-                });
+                return openSession(user, call.client());
             });
+        });
+    }
+
+    private CompletableFuture<Reply> openSession(UserStore.User user, Client client) {
+        String token = Tokens.random(32);
+        long expiresAt = System.currentTimeMillis() + SESSION_LIFETIME.toMillis();
+        return users.addSession(user, Tokens.hash(token), expiresAt).thenApply(stored -> {
+            if (!stored) throw wrongLogin(user.userId(), client.address());
+            log.info("user {} logged in from {}", user.userId(), client.address());
+            events.add(EventLog.Level.INFO, "login", "logged in from " + client.address(), null, user.userId(), null);
+            return Reply.of(Reply.object().put("ok", true).put("role", user.role().json()).put("name", user.name()))
+                    .withCookie(SessionCookie.set(token, SESSION_LIFETIME.toSeconds(), client.secure()));
         });
     }
 
@@ -130,8 +135,8 @@ public final class UserApi {
     }
 
     private CompletableFuture<Reply> addRoom(Call call) {
-        String roomId = call.text("roomId", 64);
-        String name = call.text("roomName", 64);
+        String roomId = call.text("roomId", Call.MAX_NAME);
+        String name = call.text("roomName", Call.MAX_NAME);
         String password = call.raw("password", MAX_PASSWORD);
         requireStrong(password);
         if (!DeviceLoginApi.fits(roomId, password)) {
@@ -146,7 +151,7 @@ public final class UserApi {
     }
 
     private CompletableFuture<Reply> removeRoom(Call call) {
-        String roomId = call.text("roomId", 64);
+        String roomId = call.text("roomId", Call.MAX_NAME);
         return store.removeRoom(roomId).thenApply(removed -> {
             List<String> ids = removed.orElseThrow(() -> new ApiException(404, "There is no such room."));
             ids.forEach(devices::remove);
@@ -156,7 +161,7 @@ public final class UserApi {
     }
 
     private CompletableFuture<Reply> tunnels(Call call) {
-        String deviceId = call.text("deviceId", 64);
+        String deviceId = call.text("deviceId", Call.MAX_NAME);
         return store.device(deviceId).thenCompose(device -> {
             if (device.isEmpty()) throw new ApiException(404, "There is no such device.");
             return store.tunnels(deviceId, call.session().tokenHash());
