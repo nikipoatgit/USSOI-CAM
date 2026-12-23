@@ -54,8 +54,8 @@ final class LoginClient {
 
     LoginClient(OkHttpClient client, SessionConfig config) {
         // A redirect would turn the POST into a GET; the user has to enter the real address instead.
-        // OkHttp must not resend a login whose answer was lost: its challenge works once, and the server's 401 for
-        // the second one would look like a wrong password.
+        // OkHttp must not resend a login whose answer was lost: its challenge works once, so the second one is
+        // refused. The next attempt asks for a new challenge.
         this.client = client.newBuilder().followRedirects(false).retryOnConnectionFailure(false)
                 .callTimeout(20, TimeUnit.SECONDS).build();
         this.config = config;

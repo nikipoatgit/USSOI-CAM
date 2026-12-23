@@ -84,7 +84,9 @@ public final class DeviceLoginApi {
             // The phone may not retry a 401, but a restart must not stop it, so this is a 5xx.
             if (secret == null) throw new ApiException(503, "The server restarted during the login. Try again.");
             if (!challenges.redeem(secret.challenge)) {
-                throw refused(deviceId, address, "The login expired or is not valid. Try again.");
+                // A repeated or late login is not a wrong password, so the phone must try again.
+                log.warn("{}: login with a used or expired challenge from {}", deviceId, address);
+                throw new ApiException(503, "The login expired. Try again.");
             }
             return store.room(secret.roomId).thenCompose(room -> passwords
                     .verify(secret.password, room.map(DeviceStore.Room::passwordHash).orElse(null))

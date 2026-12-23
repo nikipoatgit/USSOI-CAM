@@ -11,7 +11,7 @@ Generated code: `android/` and `server/` generate at build time. `web/` commits 
 | `/ws/device/control` | phone | `Authorization: Bearer <deviceToken>` | binary frames, one `Envelope` each |
 | `/ws/user?deviceId=` | browser | session cookie | binary frames, one `Envelope` each |
 | `/ws/device/data?tunnelId=` | phone | Bearer | raw serial bytes |
-| `/ws/data?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads |
+| `/ws/data?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads. Each user has their own token |
 
 No video passes through the server. Query parameters may come in any order.
 
@@ -25,7 +25,7 @@ Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone soc
 1. `{type:"getKey"}` returns `{publicKey, challenge}`.
 2. `{type:"login", deviceId, deviceName, appVersion, protocolVersion, data}` returns `{deviceToken, deviceId}`. `data` is base64 RSA-OAEP (SHA-256, MGF1 SHA-256) of `{roomId, roomPwd, challenge}`.
 
-`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. Errors: `401 {error}` wrong room, password or challenge (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff).
+`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. Errors: `401 {error}` wrong room or password, or the phone belongs to another room (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff and a new challenge). A used or expired challenge is a `503`.
 
 ## Request rules
 
@@ -43,7 +43,7 @@ Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone soc
 4. No connection within 15 s, or ICE `failed`, ends in `FAILED` with `NO_UDP_PATH`. There is **no fallback** through the server. `disconnected` gets 10 s to recover.
 5. `PeerGone` from the owner stops the stream. Recording is never affected by stream or network events.
 
-ICE servers come from the server's config in `ServerHello`, to both ends.
+ICE servers come from the server's config in `ServerHello`, to both ends. The server may repeat `ServerHello` on an open socket to renew them; that does not disturb a running stream.
 
 ### `WEBRTC`
 Offer has receive-only video and, if wanted, audio.
@@ -63,7 +63,7 @@ The browser creates one data channel, label `video`, `ordered:false, maxRetransm
 
 - Keyframes start with SPS and PPS. No B-frames.
 - A frame missing any packet is dropped. After a loss the browser drops deltas until the next keyframe and sends the single byte `0x01` on the same channel to ask for one, repeating every 300 ms until it arrives. The phone honours at most one request per 250 ms.
-- When `bufferedAmount` passes about 150 ms of the current bitrate, the phone skips frames up to the next keyframe and requests one from its encoder. It never queues old video.
+- When `bufferedAmount` passes about 150 ms of the current bitrate, the phone skips frames up to the next keyframe and requests one from its encoder. It never queues old video, except that one keyframe may drain on top of that limit.
 - Works only where the data channel finds a UDP path: LAN, public addresses, most NATs through STUN, or a TURN relay. Needs `VideoDecoder`, so HTTPS or localhost.
 
 ## Setups

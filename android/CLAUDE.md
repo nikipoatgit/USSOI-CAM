@@ -68,7 +68,7 @@ any -> STOPPING -> STOPPED
 ```
 
 - `REJECTED` never retries by itself: the service stops and shows why. If a recording runs, only stream and tunnels end; the service stops when the recording ends or the user presses Stop.
-- `LoginClient` must not let OkHttp resend a request: a challenge works once, so a resent login gets a 401.
+- `LoginClient` must not let OkHttp resend a request: a challenge works once, so a resent login gets a 503.
 - The token is kept between attempts and dropped when the server refuses it.
 - A change of the default network starts a new attempt at once, and restarts open tunnels.
 - Backoff restarts from the beginning only after the server's greeting, not when the socket opens.

@@ -160,7 +160,7 @@ class ServerIntegrationTest {
         assertEquals(401, phoneLogin("wrong-password", 3).status);
         JsonNode key = post("/api/device/authenticate", null, Map.of("type", "getKey")).body;
         assertEquals(200, phoneLogin(key, "room-password", 3).status);
-        assertEquals(401, phoneLogin(key, "room-password", 3).status, "a challenge works once");
+        assertEquals(503, phoneLogin(key, "room-password", 3).status, "a challenge works once, and the phone retries");
         assertEquals(4401, socket("/ws/device/control", "Authorization", "Bearer nonsense").closeCode());
         assertEquals(4401, socket("/ws/device/control").closeCode());
     }
