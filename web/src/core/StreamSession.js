@@ -31,6 +31,9 @@ const TRANSITIONS = {
 const COMPONENT = 'stream'
 const CONNECT_TIMEOUT_MS = 15_000
 const RECOVER_TIMEOUT_MS = 10_000
+const STALL_CHECK_MS = 1_000
+const STALLED_MS = 5_000
+const STALL_RESTART_GAP_MS = 15_000
 
 const lostError = () => new OperatorError(ErrorCode.UNSPECIFIED, 'The video connection to the phone was lost.')
 
@@ -61,6 +64,8 @@ export class StreamSession {
     this.peerId = ''
     this.linkUp = false
     this.phonePhase = Phase.UNSPECIFIED
+    this.held = false // the phone sends no video on purpose
+    this.stallRestartAt = -Infinity
   }
 
   snapshot() {
@@ -119,6 +124,7 @@ export class StreamSession {
 
   deviceState(stream) {
     this.phonePhase = stream?.phase ?? Phase.UNSPECIFIED
+    this.held = Boolean(stream?.paused || stream?.linkPaused)
     if (!stream || !this.#in(Session.NEGOTIATING, Session.LIVE, Session.RECOVERING)) return
     const { attempt } = this
     if (attempt.orphaned) {
@@ -161,6 +167,7 @@ export class StreamSession {
       orphaned: false,
       media: null, // from the phone's Ok on
       timer: null,
+      stallTimer: null,
     }
     this.attempt = attempt
     const problem = config.mode === StreamMode.H264_UDP ? this.checkH264() : null
@@ -216,12 +223,44 @@ export class StreamSession {
       if (this.#in(Session.LIVE)) return
       clearTimeout(attempt.timer)
       this.#fire('CONNECTED', 'media path is up')
+      if (attempt.media.player) this.#watchPicture(attempt)
     } else if (this.#in(Session.LIVE)) {
       // The phone also closes the media when the control link breaks, and that news can arrive later.
       // So wait for it, or for the phone's own reason, before giving up.
       this.#recover(attempt, state === Media.LOST ? 'media path closed' : 'media path interrupted')
     } else if (state === Media.LOST && this.#in(Session.NEGOTIATING)) {
       this.#fail(attempt.media.noPathError())
+    }
+  }
+
+  /**
+   * After heavy packet loss a data channel can stay at a few bytes per second although the network is good again.
+   * Only a new connection cures that.
+   */
+  #watchPicture(attempt) {
+    clearInterval(attempt.stallTimer)
+    let decoded = -1
+    let since = 0
+    attempt.stallTimer = setInterval(() => {
+      const now = Date.now()
+      const { framesDecoded } = attempt.media.player.counters()
+      if (framesDecoded !== decoded || this.held || !this.linkUp || !this.#in(Session.LIVE)) {
+        decoded = framesDecoded
+        since = now
+      } else if (now - since >= STALLED_MS && now - this.stallRestartAt >= STALL_RESTART_GAP_MS) {
+        this.stallRestartAt = now
+        this.#reconnect(attempt)
+      }
+    }, STALL_CHECK_MS)
+  }
+
+  async #reconnect(attempt) {
+    log('warn', COMPONENT, 'no picture for 5 s, connecting again')
+    attempt.orphaned = true // so the phone's OFF starts it again
+    try {
+      await this.control.request('stopStream')
+    } catch (error) {
+      if (this.linkUp && this.#current(attempt)) this.#fail(error)
     }
   }
 
@@ -235,7 +274,7 @@ export class StreamSession {
     if (!this.linkUp || !attempt?.orphaned || !this.#in(Session.LIVE, Session.RECOVERING)) return
     if (!this.#phoneFree()) return
     this.#release(attempt)
-    if (this.#fire('RESTART', 'control link is back')) this.#begin({ ...attempt.config, takeOver: false })
+    if (this.#fire('RESTART', 'the phone is free again')) this.#begin({ ...attempt.config, takeOver: false })
   }
 
   // ---- Leaving ----
@@ -268,6 +307,7 @@ export class StreamSession {
 
   #release(attempt) {
     clearTimeout(attempt.timer)
+    clearInterval(attempt.stallTimer)
     attempt.media?.close()
     if (this.attempt === attempt) this.attempt = null
   }

@@ -108,6 +108,11 @@ public final class DefaultMediaController implements MediaController {
     }
 
     @Override
+    public void setVideoShare(int percent) {
+        media.post(() -> stream.setVideoShare(percent));
+    }
+
+    @Override
     public void shutdown(Runnable done) {
         boolean accepted = media.post(() -> {
             if (released) {

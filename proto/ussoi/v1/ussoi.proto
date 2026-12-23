@@ -22,6 +22,7 @@ message Envelope {
     DeviceEvent device_event = 17;    // phone -> all browsers, for the operator's log
     DeviceOnline device_online = 18;  // server -> browsers
     PeerGone peer_gone = 19;          // server -> phone, that browser disconnected
+    LinkProbe link_probe = 20;        // phone -> server, which sends it straight back
   }
 }
 
@@ -52,6 +53,7 @@ message IceServer {
 
 message DeviceOnline { bool online = 1; }
 message PeerGone {}
+message LinkProbe { uint32 id = 1; }
 
 enum Role {
   ROLE_UNSPECIFIED = 0;
@@ -176,6 +178,9 @@ message StreamState {
   bool paused = 6;
   uint32 rotation_degrees = 7;
   Error error = 8;
+  // Set by the phone on a weak link, so that video gives way to control, telemetry and tunnels:
+  uint32 link_limit_bps = 9;  // video is held to this, 0 = not limited
+  bool link_paused = 10;      // no video is sent until the link is better
 }
 
 message RecordingState {

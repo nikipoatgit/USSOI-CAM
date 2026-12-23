@@ -31,7 +31,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 | `UssoiApp` | starts logging |
 | `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention) |
 | `service/` | `UssoiService` (foreground service, one `Session`), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
-| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `Backoff`, `ControlThread` |
+| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
 | `network/` | `ServerFinder` (servers on the Wi-Fi, over mDNS), `ServerRow` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
 | `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |

@@ -19,6 +19,15 @@ Close codes: `4401` token not valid, log in again. `4404` unknown device or tunn
 
 Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone socket silent for 25 s. Online means the control socket is open; it does not depend on telemetry. Telemetry is sent every 2 s; the phone skips a reading while older messages still wait for the network, so that a slow link carries the newest one.
 
+## Weak links
+
+Video goes another way than control, but both share the phone's radio. So video has to give way:
+
+- The phone sends `LinkProbe` twice a second, never more than one at a time, and the server sends it straight back. The time this takes shows queues that the phone cannot see, such as those in the radio.
+- When the time grows, the phone lowers the video bitrate in steps (60, 35, 20, 10 % of the wanted one) and then, only if the lowest one is still too much, pauses the video. It comes back in the same steps when the link is good again. `StreamState.link_limit_bps` and `link_paused` tell the operator.
+- A data channel can stay nearly stopped after heavy loss. If live, unpaused H.264 video shows no picture for 5 s, the browser stops the stream and starts it again.
+- While video is paused and the control connection is lost, it stays paused until the phone is connected again.
+
 ## Finding the server on a LAN
 
 The server announces itself with mDNS / DNS-SD (Bonjour) as service type `_ussoi._tcp`, on every private IPv4 address it listens on. Nothing is announced when it listens on loopback only, when `http.port` redirects to HTTPS, or when `lan.announce=false`.

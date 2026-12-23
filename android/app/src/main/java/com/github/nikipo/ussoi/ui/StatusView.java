@@ -106,8 +106,8 @@ final class StatusView {
                 text = R.string.activity_waiting;
                 break;
             case PHASE_LIVE:
-                text = stream.getPaused() ? R.string.activity_paused : R.string.activity_live;
-                color = stream.getPaused() ? PLAIN : R.color.live;
+                text = stream.getLinkPaused() ? R.string.activity_link_paused : stream.getPaused() ? R.string.activity_paused : R.string.activity_live;
+                color = stream.getLinkPaused() ? R.color.attention : stream.getPaused() ? PLAIN : R.color.live;
                 break;
             case PHASE_STOPPING:
                 text = R.string.activity_stopping;

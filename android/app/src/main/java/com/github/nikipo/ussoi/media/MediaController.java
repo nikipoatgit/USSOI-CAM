@@ -44,6 +44,9 @@ public interface MediaController {
 
     void onPeerGone(String peerId);
 
+    /** How much of its bitrate the running stream may use on a weak link; 0 pauses the video. */
+    void setVideoShare(int percent);
+
     /** Stops everything and finalises any recording, then runs {@code done} on the control thread. */
     void shutdown(Runnable done);
 }

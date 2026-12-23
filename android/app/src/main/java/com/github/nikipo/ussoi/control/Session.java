@@ -1,6 +1,7 @@
 package com.github.nikipo.ussoi.control;
 
 import android.content.Context;
+import android.os.SystemClock;
 
 import com.github.nikipo.ussoi.BuildConfig;
 import com.github.nikipo.ussoi.logging.AppLog;
@@ -27,6 +28,7 @@ import ussoi.v1.DeviceEvent;
 import ussoi.v1.DeviceHello;
 import ussoi.v1.DeviceState;
 import ussoi.v1.Envelope;
+import ussoi.v1.LinkProbe;
 import ussoi.v1.RecordingState;
 import ussoi.v1.Response;
 import ussoi.v1.Signal;
@@ -66,6 +68,7 @@ public final class Session {
     private final NetworkWatcher network;
     private final RequestRouter router;
     private final Outbox outbox;
+    private final LinkGuard linkGuard = new LinkGuard();
 
     private DeviceState state = DeviceState.newBuilder()
             .setStream(StreamState.newBuilder().setPhase(StreamState.Phase.PHASE_OFF))
@@ -74,6 +77,8 @@ public final class Session {
     private ServerSocket socket;
     private Scheduler.Task retryTimer;
     private Scheduler.Task telemetryTimer;
+    private Scheduler.Task linkTimer;
+    private int videoShare = 100;
     private boolean mediaReleased;
     private boolean tunnelsReleased;
 
@@ -169,6 +174,9 @@ public final class Session {
             case PEER_GONE:
                 media.onPeerGone(envelope.getPeerId());
                 break;
+            case LINK_PROBE:
+                linkGuard.answered(envelope.getLinkProbe().getId(), SystemClock.elapsedRealtime());
+                break;
             default:
                 AppLog.w("session", "Unexpected message " + envelope.getBodyCase() + " dropped");
         }
@@ -184,7 +192,23 @@ public final class Session {
         // The first reading always goes out, although the greeting may still be in the queue.
         outbox.send(Envelope.newBuilder().setTelemetry(telemetry.read()));
         telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
+        linkGuard.connected();
+        watchLink();
         tunnels.serverReachable();
+    }
+
+    private void watchLink() {
+        long now = SystemClock.elapsedRealtime();
+        int share = linkGuard.update(now, state.getStream().getPhase() == StreamState.Phase.PHASE_LIVE);
+        if (share != videoShare) {
+            AppLog.i("session", "Link delay " + linkGuard.delayMs(now) + " ms, video share " + share + " %");
+            videoShare = share;
+            media.setVideoShare(share);
+        }
+        if (linkGuard.wantsProbe()) {
+            outbox.send(Envelope.newBuilder().setLinkProbe(LinkProbe.newBuilder().setId(linkGuard.nextProbe(now))));
+        }
+        linkTimer = control.after(LinkGuard.TICK_MS, this::watchLink);
     }
 
     private void sendTelemetry() {
@@ -345,6 +369,7 @@ public final class Session {
         public void dropConnection() {
             login.cancel();
             if (telemetryTimer != null) telemetryTimer.cancel();
+            if (linkTimer != null) linkTimer.cancel();
             if (socket != null) socket.close();
             socket = null;
         }

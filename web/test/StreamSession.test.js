@@ -39,7 +39,7 @@ beforeEach(() => {
     control,
     onChange: () => {},
     createPeer: (config) => peers[peers.push(new FakePeer(config)) - 1],
-    createPlayer: (options) => players[players.push({ options, packets: [], start() { this.started = true }, push(p) { this.packets.push(p) }, close() { this.closed = true } }) - 1],
+    createPlayer: (options) => players[players.push({ options, packets: [], start() { this.started = true }, push(p) { this.packets.push(p) }, decoded: 0, counters() { return { framesDecoded: this.decoded } }, close() { this.closed = true } }) - 1],
     checkH264: () => h264Problem,
   })
   session.linkReady({ peerId: 'me', iceServers: [] })
@@ -212,6 +212,25 @@ describe('StreamSession', () => {
     expect(state()).toBe(Session.NEGOTIATING)
     expect(peers.length).toBe(2)
     expect(names()).toEqual(['startStream', 'startStream'])
+  })
+
+  it('connects again when H.264 shows no picture, but not while the phone holds the video', async () => {
+    await live(StreamMode.H264_UDP)
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me', linkPaused: true })
+    vi.advanceTimersByTime(20_000)
+    expect(names()).toEqual(['startStream'])
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me' })
+    for (let i = 0; i < 10; i++) { players[0].decoded++; vi.advanceTimersByTime(1_000) }
+    expect(names()).toEqual(['startStream'])
+    vi.advanceTimersByTime(6_000)
+    await flush()
+    expect(names()).toEqual(['startStream', 'stopStream'])
+    session.deviceState({ phase: Phase.STOPPING, ownerPeerId: 'me' })
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    expect(names()).toEqual(['startStream', 'stopStream', 'startStream'])
+    expect(state()).toBe(Session.NEGOTIATING)
+    expect(peers[0].closed).toBe(true)
   })
 
   it('fails when the control link drops during negotiation', async () => {

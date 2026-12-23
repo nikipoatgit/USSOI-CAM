@@ -106,6 +106,10 @@ public class RequestRouterTest {
         }
 
         @Override
+        public void setVideoShare(int percent) {
+        }
+
+        @Override
         public void shutdown(Runnable done) {
         }
     }

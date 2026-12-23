@@ -132,6 +132,7 @@ public final class DeviceSession {
                 case TELEMETRY -> broadcast(envelope);
                 case DEVICE_EVENT -> onEvent(envelope);
                 case SIGNAL -> onPhoneSignal(envelope);
+                case LINK_PROBE -> peer.send(envelope);
                 default -> log.warn("{}: phone may not send {}, ignored", deviceId, envelope.getBodyCase());
             }
         });

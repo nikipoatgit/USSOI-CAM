@@ -251,6 +251,8 @@ class ServerIntegrationTest {
         assertEquals("answer", a.await(Envelope.BodyCase.SIGNAL).getSignal().getAnswerSdp());
         assertTrue(b.silentFor(200));
 
+        phone.send(Envelope.newBuilder().setLinkProbe(LinkProbe.newBuilder().setId(7)));
+        assertEquals(7, phone.await(Envelope.BodyCase.LINK_PROBE).getLinkProbe().getId());
         phone.send(Envelope.newBuilder().setTelemetry(Telemetry.newBuilder().setSentAtMs(9)));
         assertEquals(9, a.await(Envelope.BodyCase.TELEMETRY).getTelemetry().getSentAtMs());
         assertEquals(9, b.await(Envelope.BodyCase.TELEMETRY).getTelemetry().getSentAtMs());

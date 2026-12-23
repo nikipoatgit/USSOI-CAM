@@ -43,6 +43,9 @@ public final class StreamService {
     private static final String COMPONENT = "stream";
     /** libwebrtc encodes tracks at no more than this. */
     private static final int WEBRTC_MAX_FPS = 60;
+    /** Encoders do not follow lower targets, so on a weaker link the video pauses instead. */
+    private static final int MIN_LINK_LIMIT_BPS = 150_000;
+    private static final int FULL_SHARE = 100;
 
     private final Context context;
     private final Handler media;
@@ -65,6 +68,7 @@ public final class StreamService {
     private boolean audioMuted;
     private boolean paused;
     private int rotation;
+    private int videoShare = FULL_SHARE;
 
     /** @param recordingVideo what is being recorded, or null */
     public StreamService(Context context, Handler media, CameraCatalog catalog, CameraEngine camera,
@@ -159,6 +163,26 @@ public final class StreamService {
         fsm.fail(error);
     }
 
+    /** @param percent of the wanted bitrate that the link leaves for video; 0 pauses it */
+    public void setVideoShare(int percent) {
+        if (!fsm.isRunning() || path == null || percent == videoShare) return;
+        MediaLog.i(COMPONENT, requestId, "weak link control: video share " + videoShare + " % -> " + percent + " %");
+        videoShare = percent;
+        applyLinkLimits();
+        publish();
+    }
+
+    private void applyLinkLimits() {
+        path.setBitrate(allowedBitrate());
+        path.setPaused(paused || videoShare == 0);
+    }
+
+    private int allowedBitrate() {
+        int wanted = video.getBitrateBps();
+        long share = (long) wanted * videoShare / FULL_SHARE;
+        return (int) Math.min(wanted, Math.max(MIN_LINK_LIMIT_BPS, share));
+    }
+
     public void shutdown() {
         fsm.shutdown();
     }
@@ -208,7 +232,7 @@ public final class StreamService {
     private void applyLive(UpdateStream update) {
         if (update.hasBitrateBps()) {
             video = Bitrates.withStreamDefault(video.toBuilder().setBitrateBps(update.getBitrateBps()).build());
-            path.setBitrate(video.getBitrateBps());
+            path.setBitrate(allowedBitrate());
         }
         if (update.hasAudioMuted()) {
             audioMuted = update.getAudioMuted();
@@ -216,7 +240,7 @@ public final class StreamService {
         }
         if (update.hasPaused()) {
             paused = update.getPaused();
-            path.setPaused(paused);
+            path.setPaused(paused || videoShare == 0);
         }
         if (update.hasRotationDegrees()) {
             rotation = update.getRotationDegrees();
@@ -235,7 +259,8 @@ public final class StreamService {
         state.setMode(mode).setVideo(video);
         if (fsm.error() != null) return state.setError(fsm.error()).build();
         return state.setOwnerPeerId(fsm.current().peerId)
-                .setAudioMuted(audioMuted).setPaused(paused).setRotationDegrees(rotation).build();
+                .setAudioMuted(audioMuted).setPaused(paused).setRotationDegrees(rotation)
+                .setLinkLimitBps(videoShare == FULL_SHARE ? 0 : allowedBitrate()).setLinkPaused(videoShare == 0).build();
     }
 
     private static StreamState.Phase phase(StreamFsm.State state) {
@@ -302,6 +327,7 @@ public final class StreamService {
                 audioMuted = false;
                 paused = false;
                 rotation = 0;
+                videoShare = FULL_SHARE;
             }
             publish();
             if (fsm.state() == StreamFsm.State.FAILED) listener.onStreamFailed(fsm.error(), requestId);
