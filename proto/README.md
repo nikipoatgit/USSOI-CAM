@@ -41,13 +41,26 @@ The server announces itself with mDNS / DNS-SD (Bonjour) as service type `_ussoi
 
 The phone listens only while its setup screen is visible and builds `http://<address>:<port>` from the answer. The announcement is a convenience, not proof of identity: anyone on the network can send one. So the phone shows name and address, never connects or sends the room password until the user picks a server and presses Start, and the announcement carries no secret or room name.
 
+## Encrypted passwords
+
+A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/device/authenticate`, `/api/user/login`, `/api/user/rooms/add`, `/api/admin/users/add` and `/api/admin/users/password`.
+
+1. `POST /api/key` returns `{publicKey, challenge}`. The key pair is new for each server process. A challenge works once, for 60 s.
+2. The body of the real call is `{sealed}`: base64 of the X-Wing ciphertext (1120 bytes) followed by the AES-256-GCM output with its 16 byte tag. The message inside is the JSON of the call's fields and `challenge`.
+
+- X-Wing joins X25519 and ML-KEM-768, so a recorded login stays closed also to a later quantum computer.
+- Key (32 bytes) and nonce (12 bytes), in this order: HKDF-SHA256 of the X-Wing secret, no salt, info `USSOI sealed box v1`.
+- Additional data: the API path as the server sees it, for example `/api/user/login`.
+- A message that cannot be opened, and a used or expired challenge, are a `503`: get a new key and try again.
+- `sealed-box-test.properties` is one message that the tests of all three sides open. Its seed is no real key.
+
+This protects passwords from anyone who listens. It does not replace HTTPS: someone who can change the traffic could swap the key or the web page, and on plain HTTP the session cookie and the device token stay readable.
+
 ## Phone login (HTTP, JSON)
 
-`POST /api/device/authenticate`
-1. `{type:"getKey"}` returns `{publicKey, challenge}`.
-2. `{type:"login", deviceId, deviceName, appVersion, protocolVersion, data}` returns `{deviceToken, deviceId}`. `data` is base64 RSA-OAEP (SHA-256, MGF1 SHA-256) of `{roomId, roomPwd, challenge}`.
+`POST /api/device/authenticate` with `{protocolVersion, sealed}` returns `{deviceToken, deviceId}`. Inside `sealed`: `{roomId, roomPwd, deviceId, deviceName, appVersion, challenge}`. The version stays outside so that it can be checked first.
 
-`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. Errors: `401 {error}` wrong room or password, or the phone belongs to another room (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff and a new challenge). A used or expired challenge is a `503`.
+`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. Errors: `401 {error}` wrong room or password, or the phone belongs to another room (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff and a new challenge).
 
 ## Request rules
 

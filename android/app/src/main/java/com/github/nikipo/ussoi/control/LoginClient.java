@@ -1,7 +1,5 @@
 package com.github.nikipo.ussoi.control;
 
-import android.util.Base64;
-
 import androidx.annotation.NonNull;
 
 import com.github.nikipo.ussoi.BuildConfig;
@@ -13,18 +11,11 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.KeyFactory;
-import java.security.PublicKey;
-import java.security.spec.MGF1ParameterSpec;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.concurrent.TimeUnit;
-
-import javax.crypto.Cipher;
-import javax.crypto.spec.OAEPParameterSpec;
-import javax.crypto.spec.PSource;
 
 import okhttp3.Call;
 import okhttp3.Callback;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -44,8 +35,8 @@ final class LoginClient {
     }
 
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
-    /** The most that the server's RSA-2048 key can carry with OAEP and SHA-256. */
-    private static final int MAX_SECRET_BYTES = 190;
+    /** What the login is encrypted for. A server behind a path prefix still sees its own path. */
+    private static final String LOGIN_PATH = "/api/device/authenticate";
 
     private final OkHttpClient client;
     private final SessionConfig config;
@@ -87,38 +78,28 @@ final class LoginClient {
         }
 
         void fetchKey() {
-            try {
-                post(new JSONObject().put("type", "getKey"), this::sendCredentials);
-            } catch (JSONException e) {
-                throw new IllegalStateException(e);
-            }
+            post(config.server.key(), new JSONObject(), this::sendCredentials);
         }
 
         private void sendCredentials(JSONObject key) throws JSONException, GeneralSecurityException {
             byte[] secret = new JSONObject()
                     .put("roomId", config.room)
                     .put("roomPwd", config.password)
+                    .put("deviceId", config.deviceId)
+                    .put("deviceName", config.phoneName)
+                    .put("appVersion", BuildConfig.VERSION_NAME)
                     .put("challenge", key.getString("challenge"))
                     .toString().getBytes(StandardCharsets.UTF_8);
-            if (secret.length > MAX_SECRET_BYTES) {
-                // The server creates no such room, so trying again cannot help.
-                listener.onRefused("The room and password are too long together. Check them in the app.");
-                return;
-            }
-            post(new JSONObject()
-                            .put("type", "login")
-                            .put("deviceId", config.deviceId)
-                            .put("deviceName", config.phoneName)
-                            .put("appVersion", BuildConfig.VERSION_NAME)
+            post(config.server.login(), new JSONObject()
                             .put("protocolVersion", Protocol.VERSION)
-                            .put("data", encrypt(secret, key.getString("publicKey"))),
+                            .put("sealed", SealedBox.seal(key.getString("publicKey"), LOGIN_PATH, secret)),
                     answer -> listener.onToken(answer.getString("deviceToken")));
         }
 
-        private synchronized void post(JSONObject body, Step next) {
+        private synchronized void post(HttpUrl url, JSONObject body, Step next) {
             if (cancelled) return;
             Request request = new Request.Builder()
-                    .url(config.server.login())
+                    .url(url)
                     .post(RequestBody.create(body.toString(), JSON))
                     .build();
             call = client.newCall(request);
@@ -136,7 +117,8 @@ final class LoginClient {
                         else reportHttpError(r, text);
                     } catch (IOException e) {
                         reportFailure(e);
-                    } catch (JSONException | GeneralSecurityException | IllegalArgumentException e) {
+                    } catch (JSONException | GeneralSecurityException | IllegalArgumentException
+                             | IllegalStateException e) {
                         listener.onFailed("The server's login answer was not understood. Is this a USSOI 3 server?");
                     }
                 }
@@ -179,16 +161,5 @@ final class LoginClient {
         } catch (JSONException e) {
             return otherwise;
         }
-    }
-
-    private static String encrypt(byte[] secret, String publicKeyPem) throws GeneralSecurityException {
-        String base64 = publicKeyPem.replaceAll("-----[A-Z ]+-----", "").replaceAll("\\s", "");
-        PublicKey key = KeyFactory.getInstance("RSA")
-                .generatePublic(new X509EncodedKeySpec(Base64.decode(base64, Base64.DEFAULT)));
-        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
-        // Android's default for this name uses SHA-1 in MGF1; the server expects SHA-256.
-        cipher.init(Cipher.ENCRYPT_MODE, key, new OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256,
-                PSource.PSpecified.DEFAULT));
-        return Base64.encodeToString(cipher.doFinal(secret), Base64.NO_WRAP);
     }
 }

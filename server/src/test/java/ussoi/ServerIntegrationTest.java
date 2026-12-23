@@ -7,11 +7,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ussoi.auth.TestSealer;
 import ussoi.v1.*;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.OAEPParameterSpec;
-import javax.crypto.spec.PSource;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
@@ -23,12 +21,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.KeyFactory;
-import java.security.PublicKey;
-import java.security.spec.MGF1ParameterSpec;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
-import java.util.Base64;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
@@ -56,7 +50,7 @@ class ServerIntegrationTest {
     void start() throws Exception {
         startServer();
         admin = login("admin", adminPassword);
-        assertEquals(200, post("/api/user/rooms/add", admin, Map.of("roomId", "r1", "roomName", "Field", "password", "room-password")).status);
+        assertEquals(200, postSealed("/api/user/rooms/add", admin, Map.of("roomId", "r1", "roomName", "Field", "password", "room-password")).status);
     }
 
     @AfterEach
@@ -94,8 +88,23 @@ class ServerIntegrationTest {
         return new Http(r.statusCode(), JSON.readTree(r.body()), r.headers().firstValue("Set-Cookie").orElse(null));
     }
 
+    private JsonNode key() throws Exception {
+        return post("/api/key", null, Map.of()).body;
+    }
+
+    /** What browsers and phones send for a call with a password. */
+    private Http postSealed(String path, String cookie, Map<String, String> fields) throws Exception {
+        return post(path, cookie, seal(key(), path, fields));
+    }
+
+    private static Map<String, Object> seal(JsonNode key, String path, Map<String, String> fields) throws Exception {
+        Map<String, String> message = new HashMap<>(fields);
+        message.put("challenge", key.get("challenge").asText());
+        return Map.of("sealed", TestSealer.seal(key.get("publicKey").asText(), path, JSON.writeValueAsBytes(message)));
+    }
+
     private String login(String user, String password) throws Exception {
-        Http r = post("/api/user/login", null, Map.of("userId", user, "password", password));
+        Http r = postSealed("/api/user/login", null, Map.of("userId", user, "password", password));
         assertEquals(200, r.status);
         assertTrue(r.cookie.contains("HTTPOnly") && r.cookie.contains("SameSite=Strict"));
         assertFalse(r.cookie.contains("Secure"));
@@ -103,25 +112,20 @@ class ServerIntegrationTest {
     }
 
     private String addUser(String id, String role) throws Exception {
-        assertEquals(200, post("/api/admin/users/add", admin,
+        assertEquals(200, postSealed("/api/admin/users/add", admin,
                 Map.of("userId", id, "name", id, "password", "password-" + id, "role", role)).status);
         return login(id, "password-" + id);
     }
 
     private Http phoneLogin(String roomPassword, int version) throws Exception {
-        JsonNode key = post("/api/device/authenticate", null, Map.of("type", "getKey")).body;
-        return phoneLogin(key, roomPassword, version);
+        return phoneLogin(key(), roomPassword, version);
     }
 
     private Http phoneLogin(JsonNode key, String roomPassword, int version) throws Exception {
-        PublicKey rsa = KeyFactory.getInstance("RSA").generatePublic(
-                new X509EncodedKeySpec(Base64.getDecoder().decode(key.get("publicKey").asText())));
-        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, rsa, new OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT));
-        String data = Base64.getEncoder().encodeToString(cipher.doFinal(JSON.writeValueAsBytes(
-                Map.of("roomId", "r1", "roomPwd", roomPassword, "challenge", key.get("challenge").asText()))));
-        return post("/api/device/authenticate", null, Map.of("type", "login", "deviceId", DEVICE, "deviceName", "Drone",
-                "appVersion", "3.0.0", "protocolVersion", version, "data", data));
+        Map<String, Object> body = new HashMap<>(seal(key, "/api/device/authenticate", Map.of("roomId", "r1",
+                "roomPwd", roomPassword, "deviceId", DEVICE, "deviceName", "Drone", "appVersion", "3.0.0")));
+        body.put("protocolVersion", version);
+        return post("/api/device/authenticate", null, body);
     }
 
     private String phoneToken() throws Exception {
@@ -159,7 +163,7 @@ class ServerIntegrationTest {
     void phoneLoginRules() throws Exception {
         assertEquals(426, phoneLogin("room-password", 2).status);
         assertEquals(401, phoneLogin("wrong-password", 3).status);
-        JsonNode key = post("/api/device/authenticate", null, Map.of("type", "getKey")).body;
+        JsonNode key = key();
         assertEquals(200, phoneLogin(key, "room-password", 3).status);
         assertEquals(503, phoneLogin(key, "room-password", 3).status, "a challenge works once, and the phone retries");
         assertEquals(4401, socket("/ws/device/control", "Authorization", "Bearer nonsense").closeCode());
@@ -167,12 +171,20 @@ class ServerIntegrationTest {
     }
 
     @Test
-    void roomIdAndPasswordMustFitIntoTheLogin() throws Exception {
-        for (int length : new int[]{115, 116}) {
-            String password = "/\"".repeat(10) + "p".repeat(length - 40);
-            Http added = post("/api/user/rooms/add", admin, Map.of("roomId", "r2", "roomName", "Long", "password", password));
-            assertEquals(length == 115 ? 200 : 400, added.status, added.body.toString());
-        }
+    void passwordsAreAcceptedOnlyEncryptedOnceAndForTheirPath() throws Exception {
+        String login = "/api/user/login";
+        Map<String, String> fields = Map.of("userId", "admin", "password", adminPassword);
+        assertEquals(400, post(login, null, fields).status, "not encrypted");
+        assertEquals(400, post("/api/user/rooms/add", admin, Map.of("roomId", "r2", "roomName", "R", "password", "room-password")).status);
+
+        Map<String, Object> sealed = seal(key(), login, fields);
+        assertEquals(503, post("/api/admin/users/password", admin, sealed).status, "made for another path");
+        assertEquals(200, post(login, null, sealed).status);
+        assertEquals(503, post(login, null, sealed).status, "a recorded login is useless");
+
+        assertEquals(503, post(login, null, Map.of("sealed", "bm90IHNlYWxlZA==")).status);
+        assertEquals(503, post(login, null, Map.of("sealed", "?")).status);
+        assertEquals(401, postSealed("/api/admin/users/add", null, fields).status, "encryption does not replace the login");
     }
 
     @Test
@@ -343,7 +355,7 @@ class ServerIntegrationTest {
                 + post("/api/device/tunnels", operator, Map.of("deviceId", DEVICE)).body.get(0).get("token").asText();
         TestSocket theirTool = socket(theirs);
         Thread.sleep(200);
-        assertEquals(200, post("/api/admin/users/password", admin, Map.of("userId", "op", "password", "password-2")).status);
+        assertEquals(200, postSealed("/api/admin/users/password", admin, Map.of("userId", "op", "password", "password-2")).status);
         assertEquals(4404, theirTool.closeCode());
         assertEquals(4404, socket(theirs).closeCode());
         controller.sendBytes(new byte[]{6});
@@ -402,7 +414,7 @@ class ServerIntegrationTest {
         assertThrows(Exception.class, () -> socket("/ws/user?deviceId=" + DEVICE, "Cookie", admin, "Origin", "https://evil.example"));
         int status = 0;
         for (int i = 0; i < 11; i++) {
-            status = post("/api/user/login", null, Map.of("userId", "admin", "password", "guess")).status;
+            status = postSealed("/api/user/login", null, Map.of("userId", "admin", "password", "guess")).status;
         }
         assertEquals(429, status);
         assertEquals(404, post("/api/nothing", admin, Map.of()).status);

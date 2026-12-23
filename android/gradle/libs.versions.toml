@@ -12,6 +12,7 @@ core = "1.13.1"
 documentfile = "1.0.0"
 lifecycle = "2.10.0"
 securityCrypto = "1.1.0-alpha06"
+bouncycastle = "1.87"
 junit = "4.13.2"
 
 [libraries]
@@ -26,6 +27,7 @@ androidx-core = { group = "androidx.core", name = "core", version.ref = "core" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 androidx-lifecycle-livedata = { group = "androidx.lifecycle", name = "lifecycle-livedata", version.ref = "lifecycle" }
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
+bouncycastle = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
 mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

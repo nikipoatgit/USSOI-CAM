@@ -4,7 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.LongSupplier;
 
-/** One-time values that make a recorded phone login useless. Valid once, for 60 seconds. */
+/** One-time values that make a recorded login useless. Valid once, for 60 seconds. */
 public final class Challenges {
     public static final int BYTES = 24;
     static final long LIFETIME_MS = 60_000;

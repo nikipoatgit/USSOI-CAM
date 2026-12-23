@@ -40,6 +40,10 @@ public final class ServerAddress {
         return !base.isHttps() && !LOCAL_HOST.matcher(base.host()).matches();
     }
 
+    public HttpUrl key() {
+        return base.newBuilder().addPathSegments("api/key").build();
+    }
+
     public HttpUrl login() {
         return base.newBuilder().addPathSegments("api/device/authenticate").build();
     }

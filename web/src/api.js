@@ -1,3 +1,5 @@
+import { seal } from './core/sealedBox.js'
+
 export class ApiError extends Error {
   constructor(status, message) {
     super(message)
@@ -21,6 +23,12 @@ export async function api(path, body = {}) {
   const data = await response.json().catch(() => null)
   if (!response.ok) throw new ApiError(response.status, data?.error || `The ground station answered with error ${response.status}.`)
   return data
+}
+
+/** The same for a call that carries a password: the body is encrypted for the server, also on plain HTTP. */
+export async function sealedApi(path, body) {
+  const { publicKey, challenge } = await api('/api/key')
+  return api(path, { sealed: seal(publicKey, path, { ...body, challenge }) })
 }
 
 /** Address of a WebSocket on the ground station, secure when the page is. */

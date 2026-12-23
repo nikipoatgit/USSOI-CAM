@@ -21,6 +21,7 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/core/FrameAssembler.js` | H264_UDP packets to ordered frames, pure |
 | `src/core/H264Player.js` | WebCodecs decoder and canvas; asks for keyframes |
 | `src/core/DeviceModel.js` | Joins the above into one immutable snapshot for `useSyncExternalStore` |
+| `src/core/sealedBox.js` | Encrypts calls that carry a password (`sealedApi` in `src/api.js`), in JavaScript because plain HTTP has no `crypto.subtle` |
 | `src/core/gating.js` | Why each control is disabled, as operator text |
 | `src/core/notice.js` | Which event shows by itself above the controls |
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |

@@ -21,7 +21,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 - `local.properties` with `sdk.dir` is required and gitignored.
 - Protobuf classes (`ussoi.v1.*`, javalite) are generated from `../proto` at build time. Do not commit them.
 - **The version is only in `app/build.gradle.kts`** (`versionName`, `versionCode` = major*10000 + minor*100 + patch). Code reads `BuildConfig.VERSION_NAME`. The protocol version is `control/Protocol.VERSION`.
-- Minify is off. Turning R8 on will need keep rules for libwebrtc and protobuf-lite.
+- Minify is off. Turning R8 on will need keep rules for libwebrtc and protobuf-lite, and will drop the unused parts of Bouncy Castle (1.5 MB).
 - `VersionChecker` compares with the GitHub releases of this repo. Tag app releases `v3.1.0`; tags starting with `server-` and prereleases are skipped.
 
 ## Map
@@ -31,7 +31,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 | `UssoiApp` | starts logging |
 | `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention) |
 | `service/` | `UssoiService` (foreground service, one `Session`), `StayConnected` (starts it again after a reboot, an update or a kill), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
-| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
+| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `SealedBox` (encrypts the login), `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
 | `network/` | `ServerFinder` (servers on the Wi-Fi, over mDNS), `ServerRow` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
 | `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |

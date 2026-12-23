@@ -15,7 +15,7 @@ import java.util.function.Supplier;
 
 /**
  * Salted PBKDF2 hashes, stored as "pbkdf2$iterations$salt$hash". Hashing is slow on purpose, so it and the
- * RSA work run on their own small pool with a bounded queue; when that is full the caller gets a
+ * decryption run on their own small pool with a bounded queue; when that is full the caller gets a
  * RejectedExecutionException in the future.
  */
 public final class Passwords implements AutoCloseable {

@@ -31,8 +31,8 @@ Java root: `src/main/java/ussoi/`
 | `http/SocketGate` | Who may open which WebSocket |
 | `http/Client` | Caller's address and whether it came over TLS, also behind a proxy |
 | `http/StaticFiles` | The web UI. A path without a dot in its last part gets `index.html` |
-| `api/` | Handlers: `UserApi`, `AdminApi`, `DeviceLoginApi` |
-| `auth/` | Roles, PBKDF2 passwords, tokens, RSA login key, challenges, rate limits |
+| `api/` | Handlers: `UserApi`, `AdminApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first |
+| `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords), challenges, rate limits |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`; checks the protocol version |
 | `ws/OpenLogins` | Closes browser sockets when their login ends |
@@ -45,20 +45,23 @@ Java root: `src/main/java/ussoi/`
 ## HTTP
 Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}` with text for people: 400 bad input, 401 not logged in, 403 role or foreign origin, 404, 405, 409 already exists, 426 wrong app version, 429 too many attempts, 500, 503 busy.
 
+Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/README.md`.
+
 | Path | Role | Body | Answer |
 |---|---|---|---|
-| `/api/user/login` | open | `userId, password` | `{ok, role, name}` and the login cookie |
+| `/api/key` | open | | `{publicKey, challenge}` |
+| `/api/user/login` * | open | `userId, password` | `{ok, role, name}` and the login cookie |
 | `/api/user/logout` | viewer | | `{ok}` |
 | `/api/user/me` | viewer | | `{userId, name, role}` |
 | `/api/user/devices` | viewer | | `[{roomId, roomName, devices: [{deviceId, name, online, lastSeenMs}]}]` |
-| `/api/user/rooms/add` | operator | `roomId, roomName, password` | `{ok}`. Refused if ID and password do not fit into the phone's RSA message (about 117 bytes together) |
+| `/api/user/rooms/add` * | operator | `roomId, roomName, password` | `{ok}` |
 | `/api/user/rooms/remove` | operator | `roomId` | `{ok}`, removes its devices too |
 | `/api/device/tunnels` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]`. The token is the caller's own |
-| `/api/device/authenticate` | open | see `../proto/README.md` | |
+| `/api/device/authenticate` * | open | see `../proto/README.md` | |
 | `/api/admin/users` | admin | | `[{userId, name, role, createdAt}]` |
-| `/api/admin/users/add` | admin | `userId, name, password, role` | `{ok}` |
+| `/api/admin/users/add` * | admin | `userId, name, password, role` | `{ok}` |
 | `/api/admin/users/remove` | admin | `userId` | `{ok}`. The last admin cannot be removed. Also ends their tunnel tokens and open serial tools |
-| `/api/admin/users/password` | admin | `userId, password` | `{ok}`, ends that user's other logins, tunnel tokens and open serial tools |
+| `/api/admin/users/password` * | admin | `userId, password` | `{ok}`, ends that user's other logins, tunnel tokens and open serial tools |
 | `/api/admin/devices/remove` | admin | `deviceId` | `{ok}` |
 | `/api/admin/connections` | admin | | `[{deviceId, name, roomId, online, browsers: [{peerId, userId, role}]}]` |
 
@@ -81,7 +84,7 @@ Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}`
 - **Never block a Netty event loop.** Anything slow returns a `CompletableFuture`.
 - Each `DeviceSession` and each `Tunnel` belongs to one event loop. Their public methods only hand over to it with `loop.execute`, so their fields need no locks. Do not touch the fields from a callback of the database.
 - Peers live on other loops. `Peer.send`, `Peer.close` and `SocketHandler.close` may be called from any thread.
-- One thread `db` runs all SQL (`Database.call`). Two `crypto-` threads do PBKDF2 and RSA behind a queue of 64; when that is full the caller gets 503. Two `files-` threads read web files.
+- One thread `db` runs all SQL (`Database.call`). Two `crypto-` threads do PBKDF2 and decryption behind a queue of 64; when that is full the caller gets 503. Two `files-` threads read web files.
 - One thread `lan` does all mDNS work, because JmDNS blocks for seconds. The goodbye runs while the server stops and may delay the exit by 3 s at most.
 - Tunnel payloads are reference counted: `Tunnel.received` takes over one reference.
 - Stopping: sockets first, so the sessions can save their state, then the loops, the database last.

@@ -2,6 +2,13 @@ package ussoi.auth;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.util.Base64;
+import java.util.Properties;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,6 +37,31 @@ class AuthTest {
         now.addAndGet(Challenges.LIFETIME_MS);
         assertFalse(challenges.redeem(late));
         assertFalse(challenges.redeem("made up"));
+    }
+
+    @Test
+    void opensTheMessageThatAllSidesTest() throws Exception {
+        Properties shared = new Properties();
+        try (Reader file = Files.newBufferedReader(Path.of("../proto/sealed-box-test.properties"))) {
+            shared.load(file);
+        }
+        SealedBox box = new SealedBox(Base64.getDecoder().decode(shared.getProperty("seed")));
+        String purpose = shared.getProperty("purpose");
+        String sealed = shared.getProperty("sealed");
+        assertEquals(shared.getProperty("publicKey"), box.publicKey());
+        assertEquals(shared.getProperty("message"), new String(box.open(purpose, sealed), StandardCharsets.UTF_8));
+
+        assertThrows(GeneralSecurityException.class, () -> box.open("/api/other", sealed));
+        assertThrows(GeneralSecurityException.class, () -> new SealedBox().open(purpose, sealed));
+        byte[] changed = Base64.getDecoder().decode(sealed);
+        for (int at : new int[]{0, 1100, changed.length - 1}) {
+            changed[at] ^= 1;
+            assertThrows(GeneralSecurityException.class, () -> box.open(purpose, Base64.getEncoder().encodeToString(changed)));
+            changed[at] ^= 1;
+        }
+        for (String broken : new String[]{"", "AAAA", "not base64"}) {
+            assertThrows(GeneralSecurityException.class, () -> box.open(purpose, broken));
+        }
     }
 
     @Test

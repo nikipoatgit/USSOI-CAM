@@ -43,10 +43,11 @@ public final class UserApi {
     private final OpenLogins logins;
     private final Passwords passwords;
     private final EventLog events;
+    private final SealedRequests sealed;
     private final RateLimiter loginLimit = new RateLimiter(10, 5 * 60_000, System::currentTimeMillis);
 
     public UserApi(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, OpenLogins logins,
-                   Passwords passwords, EventLog events) {
+                   Passwords passwords, EventLog events, SealedRequests sealed) {
         this.users = users;
         this.store = store;
         this.devices = devices;
@@ -54,14 +55,15 @@ public final class UserApi {
         this.logins = logins;
         this.passwords = passwords;
         this.events = events;
+        this.sealed = sealed;
     }
 
     public void register(Routes routes) {
-        routes.open("/api/user/login", this::login);
+        routes.open("/api/user/login", sealed.opened("/api/user/login", this::login));
         routes.secured("/api/user/logout", Role.VIEWER, this::logout);
         routes.secured("/api/user/me", Role.VIEWER, this::me);
         routes.secured("/api/user/devices", Role.VIEWER, this::devices);
-        routes.secured("/api/user/rooms/add", Role.OPERATOR, this::addRoom);
+        routes.secured("/api/user/rooms/add", Role.OPERATOR, sealed.opened("/api/user/rooms/add", this::addRoom));
         routes.secured("/api/user/rooms/remove", Role.OPERATOR, this::removeRoom);
         routes.secured("/api/device/tunnels", Role.OPERATOR, this::tunnels);
     }
@@ -139,9 +141,6 @@ public final class UserApi {
         String name = call.text("roomName", Call.MAX_NAME);
         String password = call.raw("password", MAX_PASSWORD);
         requireStrong(password);
-        if (!DeviceLoginApi.fits(roomId, password)) {
-            throw new ApiException(400, "The room ID and password are too long together. Use a shorter password.");
-        }
         return passwords.hash(password).thenCompose(hash -> store.addRoom(new Room(roomId, name, hash)))
                 .thenApply(added -> {
                     if (!added) throw new ApiException(409, "A room with this id already exists.");

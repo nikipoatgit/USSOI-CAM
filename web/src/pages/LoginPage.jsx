@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../api.js'
+import { sealedApi } from '../api.js'
 import { Brand, Button, ErrorText, Field } from '../ui/ui.jsx'
 import ui from '../ui/ui.module.css'
 
@@ -15,7 +15,7 @@ export default function LoginPage() {
     setBusy(true)
     setError(null)
     try {
-      await api('/api/user/login', { userId: form.get('userId'), password: form.get('password') })
+      await sealedApi('/api/user/login', { userId: form.get('userId'), password: form.get('password') })
       navigate('/home', { replace: true })
     } catch (failure) {
       setError(failure.message)

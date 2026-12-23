@@ -35,9 +35,10 @@ public final class AdminApi {
     private final OpenLogins logins;
     private final Passwords passwords;
     private final EventLog events;
+    private final SealedRequests sealed;
 
     public AdminApi(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, OpenLogins logins,
-                    Passwords passwords, EventLog events) {
+                    Passwords passwords, EventLog events, SealedRequests sealed) {
         this.users = users;
         this.store = store;
         this.devices = devices;
@@ -45,13 +46,14 @@ public final class AdminApi {
         this.logins = logins;
         this.passwords = passwords;
         this.events = events;
+        this.sealed = sealed;
     }
 
     public void register(Routes routes) {
         routes.secured("/api/admin/users", Role.ADMIN, this::listUsers);
-        routes.secured("/api/admin/users/add", Role.ADMIN, this::addUser);
+        routes.secured("/api/admin/users/add", Role.ADMIN, sealed.opened("/api/admin/users/add", this::addUser));
         routes.secured("/api/admin/users/remove", Role.ADMIN, this::removeUser);
-        routes.secured("/api/admin/users/password", Role.ADMIN, this::setPassword);
+        routes.secured("/api/admin/users/password", Role.ADMIN, sealed.opened("/api/admin/users/password", this::setPassword));
         routes.secured("/api/admin/devices/remove", Role.ADMIN, this::removeDevice);
         routes.secured("/api/admin/connections", Role.ADMIN, this::connections);
     }

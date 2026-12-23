@@ -32,6 +32,10 @@ android {
         buildConfig = true
         viewBinding = true
     }
+    packaging {
+        // Bouncy Castle's classes for newer Java versions and its texts; the app uses only the X-Wing part.
+        resources.excludes += setOf("META-INF/versions/**", "org/bouncycastle/**")
+    }
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -57,6 +61,7 @@ dependencies {
     implementation(libs.usb.serial)
     implementation(libs.webrtc)
     implementation(libs.material)
+    implementation(libs.bouncycastle)
     implementation(libs.androidx.activity)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core)

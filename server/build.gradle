@@ -20,6 +20,7 @@ dependencies {
     implementation "io.netty:netty-handler:$nettyVersion"
     implementation "com.google.protobuf:protobuf-java:$protobufVersion"
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.1'
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.87'
     implementation 'org.xerial:sqlite-jdbc:3.45.1.0'
     implementation 'org.jmdns:jmdns:3.6.5'
     implementation 'org.slf4j:slf4j-api:2.0.9'

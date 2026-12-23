@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ussoi.api.AdminApi;
 import ussoi.api.DeviceLoginApi;
+import ussoi.api.SealedRequests;
 import ussoi.api.UserApi;
 import ussoi.auth.Passwords;
 import ussoi.auth.Role;
@@ -89,9 +90,11 @@ public final class Server implements AutoCloseable {
         Devices devices = new Devices(loops, store, tunnels, ice, events);
         OpenLogins logins = new OpenLogins();
         Routes routes = new Routes(users);
-        new UserApi(users, store, devices, tunnels, logins, passwords, events).register(routes);
-        new AdminApi(users, store, devices, tunnels, logins, passwords, events).register(routes);
-        new DeviceLoginApi(store, passwords, events).register(routes);
+        SealedRequests sealed = new SealedRequests(passwords);
+        sealed.register(routes);
+        new UserApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
+        new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
+        new DeviceLoginApi(store, passwords, events, sealed).register(routes);
 
         scheduleUpkeep(events, devices, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
