@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { TunnelState_Kind as Kind, TunnelState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
+import { socketUrl } from '../../api.js'
 import { fromProtoError } from '../../core/errors.js'
 import { useApi } from '../../hooks.js'
 import { Button, ErrorText, Field, State } from '../../ui/ui.jsx'
@@ -88,8 +89,7 @@ function Tools({ route }) {
 function Address({ label, token, mode }) {
   const input = useRef(null)
   const [copied, setCopied] = useState(false)
-  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  const url = `${scheme}://${window.location.host}/ws/data?token=${encodeURIComponent(token)}&mode=${mode}`
+  const url = socketUrl('/ws/data', { token, mode })
   const copy = () => {
     // navigator.clipboard is missing on plain-HTTP pages, so use the older way everywhere.
     input.current.select()

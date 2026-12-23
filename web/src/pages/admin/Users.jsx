@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { api } from '../../api.js'
-import { useApi, useUser } from '../../hooks.js'
+import { useApi, useRemove, useUser } from '../../hooks.js'
+import ApiForm from '../../ui/ApiForm.jsx'
 import { Button, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 
@@ -9,20 +9,9 @@ const ROLES = { viewer: 'Viewer', operator: 'Operator', admin: 'Admin' }
 export default function Users() {
   const me = useUser().user
   const { data: users, error, reload } = useApi('/api/admin/users')
-  const [removeError, setRemoveError] = useState(null)
+  const { remove, removeError } = useRemove('/api/admin/users/remove', reload)
   const [open, setOpen] = useState(null) // the one open form: 'add', or the user whose password changes
   const close = () => setOpen(null)
-
-  const remove = async (userId) => {
-    if (!window.confirm(`Remove user "${userId}"?`)) return
-    try {
-      await api('/api/admin/users/remove', { userId })
-      setRemoveError(null)
-      await reload()
-    } catch (failure) {
-      setRemoveError(failure.message)
-    }
-  }
 
   return (
     <>
@@ -42,17 +31,21 @@ export default function Users() {
                 Password
               </Button>
               {user.userId !== me.userId && (
-                <Button kind="plain" aria-label={`Remove ${user.userId}`} onClick={() => remove(user.userId)}>
+                <Button
+                  kind="plain"
+                  aria-label={`Remove ${user.userId}`}
+                  onClick={() => remove(`Remove user "${user.userId}"?`, { userId: user.userId })}
+                >
                   Remove
                 </Button>
               )}
             </div>
             {open === user.userId && (
-              <UserForm label="Set password" path="/api/admin/users/password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
+              <ApiForm label="Set password" path="/api/admin/users/password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
                 <Field label={`New password for ${user.userId}`}>
                   <input name="password" type="password" autoComplete="new-password" required autoFocus />
                 </Field>
-              </UserForm>
+              </ApiForm>
             )}
           </li>
         ))}
@@ -63,7 +56,7 @@ export default function Users() {
         </div>
       )}
       {open === 'add' && (
-        <UserForm label="Add user" path="/api/admin/users/add" onDone={reload} onClose={close}>
+        <ApiForm label="Add user" path="/api/admin/users/add" onDone={reload} onClose={close}>
           <Field label="Name">
             <input name="name" required autoFocus />
           </Field>
@@ -80,37 +73,8 @@ export default function Users() {
               <option value="admin">Admin: everything</option>
             </select>
           </Field>
-        </UserForm>
+        </ApiForm>
       )}
     </>
-  )
-}
-
-/** Sends its fields together with `fixed`, and closes when that worked. */
-function UserForm({ label, path, fixed, onDone, onClose, children }) {
-  const [error, setError] = useState(null)
-  const submit = async (event) => {
-    event.preventDefault()
-    try {
-      await api(path, { ...fixed, ...Object.fromEntries(new FormData(event.target)) })
-      await onDone()
-      onClose()
-    } catch (failure) {
-      setError(failure.message)
-    }
-  }
-  return (
-    <form className={ui.form} onSubmit={submit} autoComplete="off" aria-label={label}>
-      {children}
-      <ErrorText>{error}</ErrorText>
-      <div className={ui.actions}>
-        <Button type="submit" kind="primary">
-          {label}
-        </Button>
-        <Button kind="plain" onClick={onClose}>
-          Cancel
-        </Button>
-      </div>
-    </form>
   )
 }

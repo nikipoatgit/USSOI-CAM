@@ -4,6 +4,8 @@ const DEFAULTS = { width: 1280, height: 720, fps: 30 }
 
 export const sizeKey = ({ width, height }) => `${width}x${height}`
 
+export const cameraName = ({ cameraId, label }) => label || `Camera ${cameraId}`
+
 /** Sizes of a camera with their frame rates, largest first. High speed rates are added on request. */
 export function sizesOf(camera, highSpeed) {
   const merged = new Map()

@@ -7,7 +7,7 @@ const MAX_EVENTS = 300
 
 /** Everything the device page shows, as one immutable snapshot for useSyncExternalStore. */
 export class DeviceModel {
-  constructor({ url, createSocket, sessionOptions }) {
+  constructor({ url, createSocket }) {
     this.listeners = new Set()
     this.nextEventId = 1
     this.greeting = null
@@ -32,7 +32,7 @@ export class DeviceModel {
       onMessage: (body) => this.#receive(body),
       onState: (link) => this.#linkChanged(link),
     })
-    this.session = new StreamSession({ ...sessionOptions, control: this.client, onChange: () => this.#sessionChanged() })
+    this.session = new StreamSession({ control: this.client, onChange: () => this.#sessionChanged() })
     this.view.session = this.session.snapshot()
   }
 

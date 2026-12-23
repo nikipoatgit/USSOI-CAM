@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { StreamMode } from '../../gen/ussoi/v1/ussoi_pb.js'
-import { Session } from '../../core/StreamSession.js'
+import { isIdle } from '../../core/StreamSession.js'
 import { allowsHighSpeed, fitVideo, loadChoices, recordingVideo, saveChoices } from '../../core/videoSettings.js'
 
 /**
@@ -17,7 +17,7 @@ export default function useVideoChoices({ deviceId, model, view, reasons }) {
 
   const cameras = view.device?.cameras ?? []
   const { session, state } = view
-  const mine = session.state !== Session.IDLE && session.state !== Session.FAILED
+  const mine = !isIdle(session.state)
   const mode = (mine && session.mode) || choices.mode
   const inUse = (reasons.updateStream === null && state.stream.video) || null
   const recording = reasons.changeCamera && state?.recording?.video

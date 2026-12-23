@@ -23,6 +23,13 @@ export async function api(path, body = {}) {
   return data
 }
 
+/** Address of a WebSocket on the ground station, secure when the page is. */
+export function socketUrl(path, query) {
+  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  const params = Object.entries(query).map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+  return `${scheme}://${window.location.host}${path}?${params.join('&')}`
+}
+
 export async function fetchUser() {
   const user = await api('/api/user/me')
   return { ...user, role: user.role.toLowerCase() }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useParams } from 'react-router-dom'
-import { Link } from '../../core/ControlClient.js'
+import { socketUrl } from '../../api.js'
+import { CloseCode, Link } from '../../core/ControlClient.js'
 import { DeviceModel } from '../../core/DeviceModel.js'
 import { controlReasons } from '../../core/gating.js'
 import { Session } from '../../core/StreamSession.js'
@@ -22,9 +23,6 @@ const LINK_TEXT = {
   [Link.ENDED]: ['bad', 'Disconnected'],
 }
 
-const socketUrl = (deviceId) =>
-  `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws/user?deviceId=${encodeURIComponent(deviceId)}`
-
 export default function DevicePage() {
   const { deviceId } = useParams()
   return <Device key={deviceId} deviceId={deviceId} />
@@ -32,7 +30,7 @@ export default function DevicePage() {
 
 function Device({ deviceId }) {
   const { recheck } = useUser()
-  const [model] = useState(() => new DeviceModel({ url: socketUrl(deviceId) }))
+  const [model] = useState(() => new DeviceModel({ url: socketUrl('/ws/user', { deviceId }) }))
   const view = useSyncExternalStore(model.subscribe, model.getView)
   const { data: rooms } = useApi('/api/user/devices')
   const [tab, setTab] = useState(null)
@@ -45,7 +43,7 @@ function Device({ deviceId }) {
 
   // A refused socket looks like any other drop, so ask whether the session is still valid.
   useEffect(() => {
-    if (view.link === Link.WAITING_RETRY || view.linkEndCode === 4401) recheck()
+    if (view.link === Link.WAITING_RETRY || view.linkEndCode === CloseCode.SIGNED_OUT) recheck()
   }, [view.link, view.linkEndCode, recheck])
 
   const { link, online, role, peerId, state } = view

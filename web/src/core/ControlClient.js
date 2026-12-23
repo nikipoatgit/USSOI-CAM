@@ -22,11 +22,19 @@ const TRANSITIONS = {
   ENDED: { START: Link.CONNECTING, STOP: Link.STOPPED },
 }
 
+/** Close codes after which the page must not reconnect by itself, see proto/README.md. */
+export const CloseCode = Object.freeze({
+  SIGNED_OUT: 4401,
+  UNKNOWN_DEVICE: 4404,
+  REPLACED: 4409,
+  WRONG_VERSION: 4426,
+})
+
 const FINAL_CLOSE = {
-  4401: 'Your session has ended. Sign in again.',
-  4404: 'The ground station does not know this device.',
-  4409: 'This page was replaced by a newer connection.',
-  4426: 'This page and the ground station have different versions. Reload the page.',
+  [CloseCode.SIGNED_OUT]: 'Your session has ended. Sign in again.',
+  [CloseCode.UNKNOWN_DEVICE]: 'The ground station does not know this device.',
+  [CloseCode.REPLACED]: 'This page was replaced by a newer connection.',
+  [CloseCode.WRONG_VERSION]: 'This page and the ground station have different versions. Reload the page.',
 }
 
 const COMPONENT = 'control'
@@ -140,7 +148,7 @@ export class ControlClient {
       return
     }
     if (envelope.protocolVersion !== PROTOCOL_VERSION) {
-      this.#refuse(4426)
+      this.#refuse(CloseCode.WRONG_VERSION)
       return
     }
     const { body, requestId } = envelope

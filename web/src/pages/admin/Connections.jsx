@@ -1,3 +1,4 @@
+import { phoneName } from '../../core/format.js'
 import { useApi } from '../../hooks.js'
 import { ErrorText, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
@@ -12,7 +13,7 @@ export default function Connections() {
         {devices?.map((device) => (
           <li key={device.deviceId} className={ui.row}>
             <span className={ui.rowMain}>
-              <strong>{device.name || 'Unnamed phone'}</strong>
+              <strong>{phoneName(device)}</strong>
               <small>
                 Room {device.roomId}, {device.deviceId}
               </small>

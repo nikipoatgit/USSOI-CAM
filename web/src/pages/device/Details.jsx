@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import { StreamMode, StreamState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
-import { Link } from '../../core/ControlClient.js'
 import { bytes, megabits } from '../../core/format.js'
 import { readings } from '../../core/telemetry.js'
 import { Button } from '../../ui/ui.jsx'
@@ -9,17 +8,16 @@ import css from './Panel.module.css'
 
 const MODES = { [StreamMode.WEBRTC]: 'WebRTC', [StreamMode.H264_UDP]: 'H.264 over UDP' }
 
-export default function Details({ model, view, stats }) {
+export default function Details({ model, view, reasons, stats }) {
   const [info, setInfo] = useState(null)
   const { device, telemetry } = view
   const id = device?.identity
-  const reason = (view.link !== Link.READY && 'Not connected to the ground station.') || (!view.online && 'The phone is offline.') || null
   const load = useCallback(async () => {
     const answer = await model.command('Reading the device details', 'getInfo')
     if (answer) setInfo(answer)
   }, [model])
 
-  const reachable = !reason
+  const reachable = reasons.unreachable === null
   useEffect(() => {
     if (!reachable) return undefined
     const first = setTimeout(load)
@@ -33,7 +31,7 @@ export default function Details({ model, view, stats }) {
       <Rows
         title="Phone"
         extra={
-          <Button kind="plain" reason={reason} onClick={load}>
+          <Button kind="plain" reason={reasons.unreachable} onClick={load}>
             Refresh
           </Button>
         }

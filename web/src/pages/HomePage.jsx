@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api } from '../api.js'
-import { ago } from '../core/format.js'
-import { useApi, useUser } from '../hooks.js'
+import { ago, phoneName } from '../core/format.js'
+import { useApi, useRemove, useUser } from '../hooks.js'
+import ApiForm from '../ui/ApiForm.jsx'
 import { Button, ErrorText, Field, State, TopBar } from '../ui/ui.jsx'
 import ui from '../ui/ui.module.css'
 import css from './HomePage.module.css'
@@ -42,17 +42,8 @@ export default function HomePage() {
 }
 
 function Room({ room, mayEdit, onChange }) {
-  const [error, setError] = useState(null)
-  const remove = async () => {
-    if (!window.confirm(`Remove room "${room.roomName}"? Its ${room.devices.length} phone(s) are removed too and can no longer sign in to it.`)) return
-    try {
-      await api('/api/user/rooms/remove', { roomId: room.roomId })
-      setError(null)
-      await onChange()
-    } catch (failure) {
-      setError(failure.message)
-    }
-  }
+  const { remove, removeError } = useRemove('/api/user/rooms/remove', onChange)
+  const question = `Remove room "${room.roomName}"? Its ${room.devices.length} phone(s) are removed too and can no longer sign in to it.`
   return (
     <section className={css.room}>
       <header className={css.head}>
@@ -60,12 +51,12 @@ function Room({ room, mayEdit, onChange }) {
           {room.roomName} <span className={ui.muted}>ID {room.roomId}</span>
         </h2>
         {mayEdit && (
-          <Button kind="plain" aria-label={`Remove room ${room.roomName}`} onClick={remove}>
+          <Button kind="plain" aria-label={`Remove room ${room.roomName}`} onClick={() => remove(question, { roomId: room.roomId })}>
             Remove
           </Button>
         )}
       </header>
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>{removeError}</ErrorText>
       {room.devices.length === 0 && (
         <div className={css.hint}>
           <p>No phone has signed in yet.</p>
@@ -81,7 +72,7 @@ function Room({ room, mayEdit, onChange }) {
         {room.devices.toSorted(onlineFirst).map((device) => (
           <li key={device.deviceId}>
             <Link className={css.phone} to={`/device/${encodeURIComponent(device.deviceId)}`}>
-              <span className={css.name}>{device.name || 'Unnamed phone'}</span>
+              <span className={css.name}>{phoneName(device)}</span>
               {device.online ? <State tone="good">Online</State> : <span className={ui.muted}>Offline, seen {ago(device.lastSeenMs)}</span>}
             </Link>
           </li>
@@ -92,19 +83,8 @@ function Room({ room, mayEdit, onChange }) {
 }
 
 function AddRoom({ onAdded, onClose }) {
-  const [error, setError] = useState(null)
-  const add = async (event) => {
-    event.preventDefault()
-    try {
-      await api('/api/user/rooms/add', Object.fromEntries(new FormData(event.target)))
-      await onAdded()
-      onClose()
-    } catch (failure) {
-      setError(failure.message)
-    }
-  }
   return (
-    <form className={ui.form} onSubmit={add} autoComplete="off" aria-label="Add room">
+    <ApiForm label="Add room" path="/api/user/rooms/add" onDone={onAdded} onClose={onClose}>
       <Field label="Name">
         <input name="roomName" required autoFocus />
       </Field>
@@ -114,15 +94,6 @@ function AddRoom({ onAdded, onClose }) {
       <Field label="Room password, entered on the phone">
         <input name="password" type="password" autoComplete="new-password" required />
       </Field>
-      <ErrorText>{error}</ErrorText>
-      <div className={ui.actions}>
-        <Button type="submit" kind="primary">
-          Add room
-        </Button>
-        <Button kind="plain" onClick={onClose}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </ApiForm>
   )
 }

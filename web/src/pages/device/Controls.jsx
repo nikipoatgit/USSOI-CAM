@@ -1,5 +1,6 @@
 import { RecordingState_Phase as RecPhase } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { duration } from '../../core/format.js'
+import { cameraName } from '../../core/videoSettings.js'
 import { useNow } from '../../hooks.js'
 import { Button, State } from '../../ui/ui.jsx'
 import css from './Controls.module.css'
@@ -47,7 +48,7 @@ export default function Controls({ model, view, reasons, choices, listening, set
             >
               {cameras.map((camera) => (
                 <option key={camera.cameraId} value={camera.cameraId}>
-                  {camera.label || `Camera ${camera.cameraId}`}
+                  {cameraName(camera)}
                 </option>
               ))}
             </select>

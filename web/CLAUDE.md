@@ -16,7 +16,8 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 |---|---|
 | `src/core/` | Everything without React, unit tested in `test/` |
 | `src/core/ControlClient.js` | Control socket: greeting, requests matched by `request_id`, reconnect, close codes |
-| `src/core/StreamSession.js` | This browser's own stream, both modes, from `start_stream` to teardown |
+| `src/core/StreamSession.js` | This browser's own stream, both modes: its states, from `start_stream` to teardown |
+| `src/core/MediaConnection.js` | The media path of one attempt: peer connection, ICE, tracks or data channel |
 | `src/core/FrameAssembler.js` | H264_UDP packets to ordered frames, pure |
 | `src/core/H264Player.js` | WebCodecs decoder and canvas; asks for keyframes |
 | `src/core/DeviceModel.js` | Joins the above into one immutable snapshot for `useSyncExternalStore` |
@@ -28,15 +29,15 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
-| `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu |
-| `src/hooks.js`, `src/RequireUser.jsx` | API polling, signed-in user, role guard |
+| `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add and password forms |
+| `src/hooks.js`, `src/RequireUser.jsx` | API polling, removing after a question, signed-in user, role guard |
 
 ## State machines
 Both use `StateMachine.js`: a transition table, illegal events ignored and logged, each change logged as `component: OLD -> NEW (reason) rid=...`.
 
 - **Link** `STOPPED, CONNECTING, READY, WAITING_RETRY, ENDED`. READY means `ServerHello` arrived; a later one brings new TURN credentials. A request without an answer for 12 s means the link is dead (the server always answers within 10 s), so it reconnects. After 15 s without any message it sends `get_info` as a test, because the browser reports no error for a path that died silently. `ENDED` follows 4401, 4404, 4409 and 4426: no automatic reconnect.
 - **Session** `IDLE, REQUESTING, NEGOTIATING, LIVE, RECOVERING, STOPPING, FAILED`.
-  - All resources of one try live in an `attempt`, closed by `#release()`. Callbacks of old attempts must check `#current(attempt)`.
+  - All resources of one try live in an `attempt`, closed by `#release()`. Its `MediaConnection` calls nobody after `close()`; code that awaited something must check `#current(attempt)`.
   - Stop waits for a pending `start_stream` before sending `stop_stream`.
   - If only the control link drops, the picture stays as long as the phone sends. When the link is back and the phone reports `OFF`, the same stream is started again.
   - Lost media goes to `RECOVERING` for 10 s, because the phone's reason or the news of a dropped control link may arrive after the media closed.
