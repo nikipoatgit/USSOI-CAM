@@ -4,11 +4,14 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
 
+import com.github.nikipo.ussoi.logging.AppLog;
+import com.hoho.android.usbserial.driver.CdcAcmSerialDriver;
 import com.hoho.android.usbserial.driver.UsbSerialDriver;
 import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
 
 import java.io.IOException;
+import java.util.Map;
 
 import ussoi.v1.ErrorCode;
 
@@ -18,20 +21,26 @@ final class UsbLink implements SerialLink {
 
     private final UsbManager manager;
     private final UsbPermission permission;
+    private final Map<String, UsbLink> inUse;
     private final TunnelConfig config;
     private volatile UsbSerialPort port;
     private volatile boolean closed;
 
-    UsbLink(UsbManager manager, UsbPermission permission, TunnelConfig config) {
+    /** @param inUse shared by all links, so that two tunnels never open the same device */
+    UsbLink(UsbManager manager, UsbPermission permission, Map<String, UsbLink> inUse, TunnelConfig config) {
         this.manager = manager;
         this.permission = permission;
+        this.inUse = inUse;
         this.config = config;
     }
 
     @Override
     public void open() throws LinkException {
         UsbDevice device = findDevice();
-        if (device == null) throw new LinkException(ErrorCode.ERROR_CODE_NOT_FOUND, "The USB device is not plugged in.");
+        if (device == null) {
+            throw new LinkException(ErrorCode.ERROR_CODE_NOT_FOUND,
+                    "The USB device is not plugged in, or another tunnel uses it.");
+        }
         if (!manager.hasPermission(device)) {
             permission.requestOnce(device);
             throw new LinkException(ErrorCode.ERROR_CODE_PERMISSION,
@@ -41,6 +50,19 @@ final class UsbLink implements SerialLink {
         if (driver == null) {
             throw new LinkException(ErrorCode.ERROR_CODE_UNSUPPORTED, "This USB device is not a known serial adapter.");
         }
+        if (inUse.putIfAbsent(device.getDeviceName(), this) != null) {
+            throw new LinkException(ErrorCode.ERROR_CODE_NOT_FOUND, "Another tunnel uses this USB device.");
+        }
+        try {
+            port = openPort(device, driver);
+        } catch (LinkException | RuntimeException e) {
+            inUse.values().remove(this);
+            throw e;
+        }
+        if (closed) close();
+    }
+
+    private UsbSerialPort openPort(UsbDevice device, UsbSerialDriver driver) throws LinkException {
         UsbDeviceConnection connection = manager.openDevice(device);
         if (connection == null) {
             throw new LinkException(ErrorCode.ERROR_CODE_NOT_FOUND, "The USB device could not be opened.");
@@ -56,8 +78,8 @@ final class UsbLink implements SerialLink {
             throw new LinkException(ErrorCode.ERROR_CODE_INTERNAL,
                     "The USB serial port did not start: " + e.getMessage());
         }
-        port = opening;
-        if (closed) close();
+        if (driver instanceof CdcAcmSerialDriver) announceReader(opening);
+        return opening;
     }
 
     @Override
@@ -80,7 +102,21 @@ final class UsbLink implements SerialLink {
     public void close() {
         closed = true;
         UsbSerialPort open = port;
-        if (open != null) closeQuietly(open);
+        if (open == null) return;
+        closeQuietly(open);
+        inUse.values().remove(this);
+    }
+
+    /**
+     * Many devices with their own USB port send nothing before DTR tells them that somebody listens. On adapters with
+     * a separate UART chip DTR is a real wire that may reset the board behind it, so those are left alone.
+     */
+    private void announceReader(UsbSerialPort opening) {
+        try {
+            opening.setDTR(true);
+        } catch (IOException | RuntimeException e) {
+            AppLog.i("tunnel." + config.id, "the device does not take DTR: " + e.getMessage());
+        }
     }
 
     private static void closeQuietly(UsbSerialPort port) {
@@ -95,6 +131,7 @@ final class UsbLink implements SerialLink {
         UsbDevice sameModel = null;
         for (UsbDevice device : manager.getDeviceList().values()) {
             if (device.getVendorId() != config.vendorId || device.getProductId() != config.productId) continue;
+            if (inUse.containsKey(device.getDeviceName())) continue;
             if (config.serialNumber.isEmpty()) return device;
             if (!manager.hasPermission(device)) sameModel = device; // its serial number cannot be read yet
             else if (config.serialNumber.equals(device.getSerialNumber())) return device;

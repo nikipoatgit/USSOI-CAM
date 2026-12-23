@@ -7,12 +7,15 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
 
+import java.util.HashSet;
+import java.util.Set;
+
 /** Shows Android's USB question. The answer is not awaited: the next attempt sees whether access was given. */
 public final class UsbPermission {
 
     private final Context context;
     private final UsbManager manager;
-    private String asked = "";
+    private final Set<String> asked = new HashSet<>();
 
     public UsbPermission(Context context) {
         this.context = context;
@@ -21,9 +24,7 @@ public final class UsbPermission {
 
     /** Asks once per plug-in, so that retries do not put up question after question. */
     synchronized void requestOnce(UsbDevice device) {
-        if (asked.equals(device.getDeviceName())) return;
-        asked = device.getDeviceName();
-        request(device);
+        if (asked.add(device.getDeviceName())) request(device);
     }
 
     public void request(UsbDevice device) {
@@ -34,6 +35,6 @@ public final class UsbPermission {
 
     /** The operator starts the tunnel again, so a refusal may be reconsidered. */
     synchronized void allowNewRequest() {
-        asked = "";
+        asked.clear();
     }
 }

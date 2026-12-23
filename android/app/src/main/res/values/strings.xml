@@ -15,7 +15,7 @@
     <string name="state_backoff">No connection, trying again</string>
     <string name="state_stopping">Stopping</string>
     <string name="state_stopped">Stopped</string>
-    <string name="state_rejected">The server refused this phone</string>
+    <string name="state_rejected">Refused by the server. A running recording goes on until you press Stop.</string>
     <string name="server_section">Server</string>
     <string name="locked_while_running">Stop first to change these settings.</string>
     <string name="server_address">Server address</string>
@@ -37,6 +37,7 @@
     <string name="no_usb_devices">No USB serial device is plugged in. Plug it in and open this again.</string>
     <string name="no_bluetooth_devices">No other paired device was found. Turn Bluetooth on and pair the device in Android first.</string>
     <string name="pair_device">Pair a device</string>
+    <string name="usb_allow_first">Allow access to the adapter, then tap Add again.</string>
     <string name="usb_device">USB device</string>
     <string name="baud_rate">Baud rate</string>
     <string name="tunnel_name">Name (optional)</string>
@@ -51,6 +52,8 @@
     <string name="perm_microphone_why">Without it video has no sound.</string>
     <string name="perm_location">Location</string>
     <string name="perm_location_why">Without it the operator does not see where the phone is.</string>
+    <string name="perm_precise">Precise location</string>
+    <string name="perm_precise_why">Only approximate location is allowed, so the shown position can be kilometres off.</string>
     <string name="perm_bluetooth">Nearby devices</string>
     <string name="perm_bluetooth_why">Needed for Bluetooth serial tunnels.</string>
     <string name="perm_notifications">Notifications</string>

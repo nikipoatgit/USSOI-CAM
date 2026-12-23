@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <usb-device vendor-id="1209"  /> <!-- stm32h743  -->
+    <!-- Flight controllers. Ids in this file are decimal. -->
+    <usb-device vendor-id="4617" />  <!-- 0x1209: ArduPilot and other open source boards -->
+    <usb-device vendor-id="9900" />  <!-- 0x26AC: 3DR, PX4 -->
+    <usb-device vendor-id="11694" /> <!-- 0x2DAE: CubePilot -->
+    <usb-device vendor-id="12642" /> <!-- 0x3162: Holybro -->
 
     <!-- 0x0403 / 0x60??: FTDI -->
     <usb-device vendor-id="1027" product-id="24577" /> <!-- 0x6001: FT232R -->

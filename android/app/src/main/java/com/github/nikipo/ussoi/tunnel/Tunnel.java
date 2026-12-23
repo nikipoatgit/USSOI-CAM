@@ -69,6 +69,11 @@ final class Tunnel {
         fsm.stop(requestId);
     }
 
+    void networkChanged() {
+        fsm.networkChanged(Error.newBuilder().setCode(ErrorCode.ERROR_CODE_DEVICE_OFFLINE)
+                .setMessage("The phone changed network, so the tunnel reconnects. Data on the way may be lost.").build());
+    }
+
     void retryNow() {
         fsm.retryNow();
     }

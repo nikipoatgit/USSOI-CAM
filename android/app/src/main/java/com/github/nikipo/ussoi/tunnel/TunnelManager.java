@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -46,6 +47,8 @@ public final class TunnelManager implements RequestRouter.Tunnels {
     private final Settings settings;
     private final Listener listener;
     private final UsbPermission usbPermission;
+    /** Which link holds a USB device, by device name. Used by the tunnels' own threads. */
+    private final Map<String, UsbLink> usbInUse = new ConcurrentHashMap<>();
     private final Map<String, Tunnel> tunnels = new LinkedHashMap<>();
     private final Map<String, String> reportedProblems = new HashMap<>();
 
@@ -100,6 +103,11 @@ public final class TunnelManager implements RequestRouter.Tunnels {
             Tunnel tunnel = tunnels.get(id);
             if (tunnel != null) tunnel.start("", response -> { });
         }
+    }
+
+    /** {@link #serverReachable} follows as soon as the new network works. */
+    public void networkChanged() {
+        for (Tunnel tunnel : tunnels.values()) tunnel.networkChanged();
     }
 
     public void serverReachable() {
@@ -167,7 +175,7 @@ public final class TunnelManager implements RequestRouter.Tunnels {
     private SerialLink link(TunnelConfig config) {
         if (config.kind == TunnelState.Kind.KIND_BLUETOOTH) return new BluetoothLink(context, config.address);
         UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
-        return new UsbLink(usb, usbPermission, config);
+        return new UsbLink(usb, usbPermission, usbInUse, config);
     }
 
     /** Runs on the tunnel's own thread. */

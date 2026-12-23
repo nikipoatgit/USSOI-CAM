@@ -140,6 +140,27 @@ public class TunnelTest {
     }
 
     @Test
+    public void leavesTheOldNetworkAtOnce() throws Exception {
+        expectSocket();
+        ServerSide second = expectSocket();
+        FakeLink first = open();
+
+        control.execute(tunnel::networkChanged);
+        assertFailure(Phase.PHASE_RETRYING, ErrorCode.ERROR_CODE_DEVICE_OFFLINE);
+        assertTrue(first.closed.await(WAIT_S, TimeUnit.SECONDS));
+        control.execute(tunnel::retryNow);
+        expectPhase(Phase.PHASE_OPENING);
+        expectPhase(Phase.PHASE_OPEN);
+        nextLink().incoming.add(new byte[]{4});
+        assertArrayEquals(new byte[]{4}, second.received.await(1));
+
+        control.execute(() -> tunnel.stop("stop"));
+        expectPhase(Phase.PHASE_CLOSED);
+        control.execute(tunnel::networkChanged);
+        assertNull(states.poll(200, TimeUnit.MILLISECONDS));
+    }
+
+    @Test
     public void doesNotFightAConnectionThatReplacedIt() throws Exception {
         ServerSide remote = expectSocket();
         open();

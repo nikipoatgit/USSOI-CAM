@@ -62,6 +62,11 @@ final class TunnelFsm {
         enter(State.OPEN, null, "device and server connected");
     }
 
+    /** The attempt runs over a network that is gone, which it would notice only much later. */
+    void networkChanged(Error error) {
+        if (state == State.OPENING || state == State.OPEN) lost(generation, error);
+    }
+
     /** The device or the server connection could not be opened or was lost. */
     void lost(int from, Error error) {
         if (state != State.OPENING && state != State.OPEN || from != generation) {

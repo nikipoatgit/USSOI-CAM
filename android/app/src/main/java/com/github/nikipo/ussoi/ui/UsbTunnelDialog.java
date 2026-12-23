@@ -6,9 +6,11 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Bundle;
 import android.widget.ArrayAdapter;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.DialogFragment;
 
 import com.github.nikipo.ussoi.R;
@@ -50,24 +52,30 @@ public final class UsbTunnelDialog extends DialogFragment {
         view.device.setAdapter(adapter(names));
         view.baudRate.setAdapter(adapter(Arrays.asList(BAUD_RATES)));
         if (state == null) view.baudRate.setSelection(Arrays.asList(BAUD_RATES).indexOf(115200));
-        return dialog.setView(view.getRoot())
-                .setPositiveButton(R.string.add, (d, which) -> {
-                    int chosen = view.device.getSelectedItemPosition();
-                    String name = String.valueOf(view.name.getText()).trim();
-                    add(usb, devices.get(chosen), name.isEmpty() ? names.get(chosen) : name,
-                            (Integer) view.baudRate.getSelectedItem());
-                })
-                .create();
+        AlertDialog shown = dialog.setView(view.getRoot()).setPositiveButton(R.string.add, null).create();
+        // Set here because a listener given to the builder always closes the dialog.
+        shown.setOnShowListener(d -> shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int chosen = view.device.getSelectedItemPosition();
+            UsbDevice device = devices.get(chosen);
+            if (!usb.hasPermission(device)) {
+                // Without access the serial number cannot be read, and it tells two equal adapters apart.
+                new UsbPermission(requireContext().getApplicationContext()).request(device);
+                Toast.makeText(requireContext(), R.string.usb_allow_first, Toast.LENGTH_LONG).show();
+                return;
+            }
+            String name = String.valueOf(view.name.getText()).trim();
+            add(device, name.isEmpty() ? names.get(chosen) : name, (Integer) view.baudRate.getSelectedItem());
+            dismiss();
+        }));
+        return shown;
     }
 
-    private void add(UsbManager usb, UsbDevice device, String name, int baudRate) {
-        boolean allowed = usb.hasPermission(device);
+    private void add(UsbDevice device, String name, int baudRate) {
         Settings settings = Settings.get(requireContext());
         List<TunnelConfig> tunnels = settings.tunnels();
         tunnels.add(TunnelConfig.usb(tunnels, name, device.getVendorId(), device.getProductId(),
-                allowed ? device.getSerialNumber() : "", baudRate));
+                device.getSerialNumber(), baudRate));
         settings.setTunnels(tunnels);
-        if (!allowed) new UsbPermission(requireContext().getApplicationContext()).request(device);
         ((MainActivity) requireActivity()).showTunnels();
     }
 
