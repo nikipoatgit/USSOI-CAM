@@ -34,9 +34,14 @@ public final class Permissions {
         List<Need> missing = new ArrayList<>();
         for (Need need : all()) {
             boolean granted = false;
-            // For location, approximate access already helps; the other groups have one name.
+            // For location, approximate access already helps and is handled below; the other groups have one name.
             for (String name : need.names) granted |= has(context, name);
             if (!granted) missing.add(need);
+        }
+        if (hasLocation(context) && !has(context, Manifest.permission.ACCESS_FINE_LOCATION)) {
+            // Android ignores a question for precise access alone.
+            missing.add(new Need(R.string.perm_precise, R.string.perm_precise_why,
+                    Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION));
         }
         return missing;
     }

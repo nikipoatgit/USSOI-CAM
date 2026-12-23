@@ -37,6 +37,8 @@ public final class UssoiService extends Service {
     private Session session;
     private boolean stopping;
     private boolean startAgain;
+    private boolean refused;
+    private boolean limited;
     private State state = State.IDLE;
     private String problem = "";
 
@@ -103,9 +105,14 @@ public final class UssoiService extends Service {
         notification.clearStopped();
         wakeLock.acquire();
         problem = "";
+        refused = false;
         session = new Session(this, SessionConfig.from(settings), settings, afterProcessEnd,
                 (next, reason) -> main.post(() -> onSessionState(next, reason)));
         session.start();
+        if (limited) {
+            session.warn("Android restarted the app in the background. Camera, sound and location work again after "
+                    + "somebody opens the app on the phone.");
+        }
     }
 
     private void onSessionState(State next, String reason) {
@@ -118,9 +125,12 @@ public final class UssoiService extends Service {
                 problem = "";
                 break;
             case REJECTED:
+                // The session ends itself, but not before a running recording has ended.
                 problem = reason;
-                notification.showStopped(reason);
-                requestStop();
+                refused = true;
+                break;
+            case STOPPING:
+                stopping = true;
                 break;
             case STOPPED:
                 onSessionEnded();
@@ -149,6 +159,7 @@ public final class UssoiService extends Service {
             startAgain = false;
             startSession(false);
         } else {
+            if (refused) notification.showStopped(problem);
             leave();
         }
     }
@@ -167,10 +178,10 @@ public final class UssoiService extends Service {
     }
 
     private boolean enterForeground() {
-        if (tryForeground(allowedTypes())) return true;
+        limited = !tryForeground(allowedTypes());
         // From the background Android refuses camera, microphone and location. Serial tunnels still work, and
         // opening the app calls refresh(), which adds the rest.
-        return tryForeground(connectedDevice());
+        return !limited || tryForeground(connectedDevice());
     }
 
     private boolean tryForeground(int types) {

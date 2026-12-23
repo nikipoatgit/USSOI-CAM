@@ -35,7 +35,7 @@ import ussoi.v1.StreamState;
 
 /**
  * Everything that lives between one start and one stop of the service. All fields belong to the control thread;
- * only {@link #start}, {@link #stop} and {@link #permissionsChanged} may be called from elsewhere.
+ * only {@link #start}, {@link #stop}, {@link #permissionsChanged} and {@link #warn} may be called from elsewhere.
  */
 public final class Session {
 
@@ -65,6 +65,7 @@ public final class Session {
     private final NetworkWatcher network;
     private final RequestRouter router;
     private final Deque<DeviceEvent> unsentEvents = new ArrayDeque<>();
+    private final KeptSignals keptSignals = new KeptSignals();
 
     private DeviceState state = DeviceState.newBuilder()
             .setStream(StreamState.newBuilder().setPhase(StreamState.Phase.PHASE_OFF))
@@ -85,7 +86,7 @@ public final class Session {
         login = new LoginClient(client, config);
         media = createMedia(settings);
         telemetry = new TelemetryReader(this.context, control.looper());
-        network = new NetworkWatcher(this.context, () -> control.post(fsm::networkChanged));
+        network = new NetworkWatcher(this.context, () -> control.post(this::onNetworkChanged));
         tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,
                 new TunnelManager.Listener() {
                     @Override
@@ -123,11 +124,28 @@ public final class Session {
         control.post(telemetry::start);
     }
 
+    /** Tells the operator about a problem of the service itself. */
+    public void warn(String message) {
+        control.post(() -> report(DeviceEvent.newBuilder()
+                .setAtMs(System.currentTimeMillis())
+                .setLevel(DeviceEvent.Level.LEVEL_WARN)
+                .setComponent("service")
+                .setMessage(message)
+                .build()));
+    }
+
+    private void onNetworkChanged() {
+        fsm.networkChanged();
+        tunnels.networkChanged();
+    }
+
     private MediaController createMedia(Settings settings) {
         return new DefaultMediaController(context, control.looper(), new StorageFolder(context, settings)::videos,
                 new MediaController.Listener() {
                     @Override
                     public void onStreamState(StreamState stream) {
+                        if (stream.getPhase() != StreamState.Phase.PHASE_WAITING_PEER
+                                && stream.getPhase() != StreamState.Phase.PHASE_LIVE) keptSignals.clear();
                         updateState(state.toBuilder().setStream(stream).build());
                     }
 
@@ -138,7 +156,10 @@ public final class Session {
 
                     @Override
                     public void onSignal(String peerId, Signal signal) {
-                        send(Envelope.newBuilder().setPeerId(peerId).setSignal(signal));
+                        Envelope.Builder envelope = Envelope.newBuilder().setPeerId(peerId).setSignal(signal);
+                        boolean online = fsm.state() == ConnectionFsm.State.ONLINE;
+                        keptSignals.add(envelope, online);
+                        if (online) send(envelope);
                     }
 
                     @Override
@@ -184,6 +205,7 @@ public final class Session {
                 .setIdentity(DeviceDetails.identity(context))
                 .addAllCameras(media.cameras())));
         send(Envelope.newBuilder().setDeviceState(state));
+        keptSignals.takeForNewConnection().forEach(this::send);
         while (!unsentEvents.isEmpty()) send(Envelope.newBuilder().setDeviceEvent(unsentEvents.poll()));
         sendTelemetry();
         tunnels.serverReachable();
@@ -198,6 +220,27 @@ public final class Session {
         if (next.equals(state)) return;
         state = next;
         if (fsm.state() == ConnectionFsm.State.ONLINE) send(Envelope.newBuilder().setDeviceState(state));
+        else if (fsm.state() == ConnectionFsm.State.REJECTED) stopUnlessRecording();
+    }
+
+    /** The server refused this phone for good. Only a running recording is worth staying for. */
+    private void onRejected() {
+        if (stopUnlessRecording()) return;
+        tunnels.shutdown(() -> { });
+        // Nobody can control the stream any more, as if its owner had left.
+        media.onPeerGone(state.getStream().getOwnerPeerId());
+    }
+
+    private boolean stopUnlessRecording() {
+        switch (state.getRecording().getPhase()) {
+            case PHASE_STARTING:
+            case PHASE_ON:
+            case PHASE_STOPPING:
+                return false;
+            default:
+                fsm.stop();
+                return true;
+        }
     }
 
     private void report(DeviceEvent event) {
@@ -321,6 +364,7 @@ public final class Session {
         public void onState(ConnectionFsm.State next, String reason) {
             if (next == ConnectionFsm.State.ONLINE) greetServer();
             listener.onState(next, reason);
+            if (next == ConnectionFsm.State.REJECTED) onRejected();
         }
     }
 }

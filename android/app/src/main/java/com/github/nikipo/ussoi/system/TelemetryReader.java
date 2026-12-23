@@ -26,7 +26,7 @@ public final class TelemetryReader {
         location = new LocationReader(context, looper);
     }
 
-    /** May be called again after the location permission was granted. */
+    /** May be called again after a location permission was granted. */
     public void start() {
         location.start();
     }

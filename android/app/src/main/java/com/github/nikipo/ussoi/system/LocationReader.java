@@ -1,5 +1,6 @@
 package com.github.nikipo.ussoi.system;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.location.LocationListener;
@@ -26,6 +27,7 @@ final class LocationReader {
     private final Fix gps = new Fix();
     private final Fix network = new Fix();
     private boolean running;
+    private boolean precise;
 
     LocationReader(Context context, Looper looper) {
         this.context = context;
@@ -34,8 +36,13 @@ final class LocationReader {
     }
 
     void start() {
-        if (running || manager == null || !Permissions.hasLocation(context)) return;
+        if (manager == null || !Permissions.hasLocation(context)) return;
+        // Android keeps blurring the positions of a listener that was registered with approximate access.
+        boolean nowPrecise = Permissions.has(context, Manifest.permission.ACCESS_FINE_LOCATION);
+        if (running && precise == nowPrecise) return;
+        stop();
         running = true;
+        precise = nowPrecise;
         listen(LocationManager.GPS_PROVIDER, gps);
         listen(LocationManager.NETWORK_PROVIDER, network);
     }

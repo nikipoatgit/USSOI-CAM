@@ -51,7 +51,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 5. Every change of stream, recording or tunnels sends a complete new `DeviceState`.
 6. Stop: `STOPPING`, release media and tunnels (limit 8 s), `STOPPED`, then the service ends. A start during a stop runs afterwards.
 
-A lost connection does not stop recording, tunnels or a running stream. Streams end through ICE or `PeerGone`.
+A lost connection does not stop recording, tunnels or a running stream. Streams end through ICE or `PeerGone`. ICE candidates of the running stream are sent again after a reconnect (`KeptSignals`), because a network change makes new ones just when the control socket breaks.
 
 ## State machines
 
@@ -67,9 +67,10 @@ AUTHENTICATING, CONNECTING, ONLINE -> REJECTED       wrong password or version, 
 any -> STOPPING -> STOPPED
 ```
 
-- `REJECTED` never retries by itself: the service stops and shows why.
+- `REJECTED` never retries by itself: the service stops and shows why. If a recording runs, only stream and tunnels end; the service stops when the recording ends or the user presses Stop.
+- `LoginClient` must not let OkHttp resend a request: a challenge works once, so a resent login gets a 401.
 - The token is kept between attempts and dropped when the server refuses it.
-- A change of the default network starts a new attempt at once.
+- A change of the default network starts a new attempt at once, and restarts open tunnels.
 - Backoff restarts from the beginning only after the server's greeting, not when the socket opens.
 
 **Stream** (`media/stream/StreamFsm`)
@@ -103,6 +104,7 @@ any -> CLOSED                                        stop
 - `start_tunnel` is answered when the tunnel is open or the first try failed, at the latest after 9 s (the server gives up after 10 s).
 - One `TunnelAttempt` is one try, used once. The next attempt waits until the previous one has let go of the device.
 - Bytes are never dropped silently: if 256 KiB wait on either side, the attempt ends with an error that says data was lost.
+- Two tunnels never open the same USB device. DTR is set only on devices with their own USB port (CDC ACM); on UART adapters it may be wired to a reset.
 
 **Stale callbacks:** connection and tunnel attempts have a generation number, and each camera change is an attempt object. A callback of an older one is ignored. Keep this when adding asynchronous work.
 
@@ -132,8 +134,8 @@ Rules:
 
 - Both modes use the same `PeerSession`: the browser offers, the phone answers. ICE servers come from `ServerHello`.
 - `WEBRTC`: library encoder and congestion control, optional audio, at most 60 fps, camera and rotation can change while live.
-- `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio, camera change or rotation. When the channel fills up, `FrameSender` skips to the next keyframe.
-- Stream and recording may run together on one camera. The camera runs at the recording's rate, which must be at least the stream's; the stream drops frames through `FrameRelay`. High-speed sessions use one size for all outputs.
+- `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio, camera change or rotation. When the channel fills up, `FrameSender` skips to the next keyframe: at most 150 ms of video may wait, plus one keyframe while it drains.
+- Stream and recording may run together on one camera. The camera runs at the recording's rate, which must be at least the stream's; the stream drops frames through `FrameRelay`. High-speed sessions use one size for all outputs and give the stream at most 30 fps, so a faster stream is refused then.
 - Recordings continue in a new file before the 4 GB limit of MP4 on Android 8 and later. On Android 7 the recording stops there with an error.
 
 ## Errors and logs
@@ -144,7 +146,7 @@ Rules:
 
 ## Android specifics
 
-- The service starts only with the foreground types whose permission is granted. If Android refuses camera, microphone and location (a restart from the background), it runs with `connectedDevice` alone; opening the app adds the rest through `UssoiService.refresh`.
+- The service starts only with the foreground types whose permission is granted. If Android refuses camera, microphone and location (a restart from the background), it runs with `connectedDevice` alone; the operator gets an event about it, and opening the app adds the rest through `UssoiService.refresh`.
 - After Android ends the process, the sticky restart opens the tunnels that were open. Stream and recording are not resumed.
 - `Settings` resets itself if the keystore key no longer matches. The phone then has a new `deviceId` and empty fields.
 - Backup is off, so that a second phone cannot get the same `deviceId`.
@@ -155,7 +157,7 @@ Rules:
 
 `app/src/test` runs on the JVM with stubbed Android classes (`isReturnDefaultValues`), so stubs return null or 0 and `org.json` does nothing there.
 
-- State machines: connection, stream, recording. Also backoff, request router, camera plan, frame sender, packet layout, log rotation, addresses, versions, power values.
+- State machines: connection, stream, recording. Also backoff, kept signals, request router, camera plan, frame sender, packet layout, log rotation, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
 
 **Not tested on any device yet:** version 3 was written without one. This includes Camera2 and high-speed sessions, both video modes end to end, encoders, recording and file switching, USB and Bluetooth links, permissions, the foreground service on each Android version, network changes and the UI. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.

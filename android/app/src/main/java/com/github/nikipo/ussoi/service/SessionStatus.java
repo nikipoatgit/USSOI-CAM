@@ -29,6 +29,6 @@ public final class SessionStatus {
     }
 
     public boolean isRunning() {
-        return state != State.STOPPED && state != State.REJECTED;
+        return state != State.STOPPED;
     }
 }
