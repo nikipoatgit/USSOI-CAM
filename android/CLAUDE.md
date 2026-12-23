@@ -29,10 +29,10 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 | Path | Contents |
 |---|---|
 | `UssoiApp` | starts logging |
-| `ui/` | `MainActivity` (only screen), the two dialogs that add tunnels, `StateText` |
+| `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention) |
 | `service/` | `UssoiService` (foreground service, one `Session`), notification, `SessionStatus` (what the UI shows) |
 | `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `RequestRouter`, `Backoff`, `ControlThread` |
-| `network/` | `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
+| `network/` | `ServerFinder` (servers on the Wi-Fi, over mDNS), `ServerRow` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
 | `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |
 | `media/stream/` | `StreamFsm`, `StreamService`, `PeerSession`, one `VideoPath` per mode (`WebRtcPath`, `H264UdpPath`), encoder and packets |
@@ -150,7 +150,9 @@ Rules:
 - After Android ends the process, the sticky restart opens the tunnels that were open. Stream and recording are not resumed.
 - `Settings` resets itself if the keystore key no longer matches. The phone then has a new `deviceId` and empty fields.
 - Backup is off, so that a second phone cannot get the same `deviceId`.
-- Clear text traffic is allowed for `http://` servers on a LAN; the UI warns.
+- Clear text traffic is allowed for `http://` servers on a LAN; the UI warns when the address is not a private one.
+- `ServerFinder` runs only while the setup screen is visible. Android before 14 resolves one service at a time, so `ResolveQueue` asks in turn, and up to Android 13 a multicast lock is needed. Each run needs a new listener.
+- A found server is only a hint, because anyone on the network can announce one. Choosing a row never connects.
 - USB reads have no timeout on purpose: a timed read loses bytes on many devices. Closing the port ends the read.
 
 ## Tests

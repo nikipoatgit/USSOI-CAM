@@ -17,13 +17,14 @@ Take the APK from the [Releases page](https://github.com/nikipoatgit/USSOI-CAM/r
 
 ## Set up
 
-1. Enter the **server address**, for example `https://station.example.com` or `http://192.168.1.10:8080`. Without `http://` or `https://` the app uses https. Plain http is not encrypted: use it only on a network you trust. An https server needs a certificate that Android trusts.
-2. Enter the **room** and **room password** that the administrator of the ground station gave you, and a **name** for this phone.
-3. Fix what is listed under **Needs attention**. Each entry says what does not work without it. Recording needs a folder; the app puts `videos` and `log` in it.
-4. For a flight controller, use **Add USB** (plug it in first) or **Add Bluetooth** (pair it in Android's settings first).
-5. Press **Start**. When the state is *Online*, the phone appears in the browser. The operator starts video, recording and tunnels from there.
+1. Under **Ground station**, tap yours. The app lists every USSOI server it finds on this Wi-Fi. It never connects by itself.
+   For a server on the internet, or one that is not listed, tap **Enter address** and type it, for example `https://station.example.com` or `http://192.168.1.10:8080`. Without `http://` or `https://` the app uses https. Plain http is not encrypted: use it only on a network you trust. An https server needs a certificate that Android trusts.
+2. Enter the **room** and **room password** that the administrator of the ground station gave you.
+3. Press **Start** and allow what Android asks for. When the state is *Online*, the phone appears in the browser. The operator starts video, recording and tunnels from there.
 
-Settings are locked while the app runs. Press **Stop** to change them.
+If the screen says that something **needs attention**, tap it. Each entry says what does not work without it. Recording needs a folder; the app puts `videos` and `log` in it.
+
+**Settings** has the name of this phone, the folder for recordings and the flight controller: use **Add USB** (plug it in first) or **Add Bluetooth** (pair it in Android's settings first). Press **Stop** before you change the name or the flight controller.
 
 ## Connect a flight controller
 
@@ -41,6 +42,8 @@ If the cable or the network fails, the tunnel closes and the phone keeps trying 
 | What you see | What to do |
 |---|---|
 | The server refused this phone | Check room and password, and that app and server have the same version |
+| The ground station is not listed | Phone and server must be on the same network, and some guest Wi-Fi networks keep devices apart. Use **Enter address** |
+| It is listed, but there is no connection | A firewall on the server computer probably blocks its port, 8080 by default |
 | No connection, trying again | The line below it gives the reason. Check the address and the network |
 | Online, but no video | A firewall blocks UDP between phone and browser. Use another network or set up a TURN relay on the ground station |
 | It stops when the screen is off | Allow *Background use* under Needs attention. Some makers have an extra battery setting |
