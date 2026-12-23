@@ -1,9 +1,9 @@
 import { ErrorCode, StreamMode, StreamState_Phase as Phase } from '../gen/ussoi/v1/ussoi_pb.js'
-import { OperatorError, explainNoUdpPath, fromProtoError, h264Unavailable } from './errors.js'
+import { OperatorError, fromProtoError, h264Unavailable } from './errors.js'
 import { H264Player } from './H264Player.js'
 import { log } from './log.js'
+import { Media, MediaConnection } from './MediaConnection.js'
 import { StateMachine } from './StateMachine.js'
-import { readTotals } from './streamStats.js'
 
 export const Session = Object.freeze({
   IDLE: 'IDLE',
@@ -31,15 +31,14 @@ const TRANSITIONS = {
 const COMPONENT = 'stream'
 const CONNECT_TIMEOUT_MS = 15_000
 const RECOVER_TIMEOUT_MS = 10_000
-const KEYFRAME_REQUEST = new Uint8Array([1])
 
 const lostError = () => new OperatorError(ErrorCode.UNSPECIFIED, 'The video connection to the phone was lost.')
 
 /**
- * This browser's own stream, for both modes: start_stream, offer, answer, ICE, playback, teardown.
+ * This browser's own stream, for both modes, from start_stream to teardown. The media itself is a MediaConnection.
  *
  * Everything belonging to one try lives in an `attempt`. Callbacks of an old attempt do nothing,
- * and #release() closes all it holds, so no exit path can leak a peer connection.
+ * and #release() closes all it holds, so no exit path can leak a connection.
  */
 export class StreamSession {
   constructor({
@@ -69,8 +68,8 @@ export class StreamSession {
       state: this.machine.state,
       error: this.error,
       mode: this.attempt?.config.mode ?? StreamMode.UNSPECIFIED,
-      mediaStream: this.attempt?.mediaStream ?? null,
-      player: this.attempt?.player ?? null,
+      mediaStream: this.attempt?.media?.mediaStream ?? null,
+      player: this.attempt?.media?.player ?? null,
     }
   }
 
@@ -92,8 +91,7 @@ export class StreamSession {
   }
 
   async readTotals(nowMs) {
-    const { peer, player } = this.attempt ?? {}
-    return peer ? readTotals(await peer.getStats(), player?.counters(), nowMs) : null
+    return (await this.attempt?.media?.readTotals(nowMs)) ?? null
   }
 
   // ---- Control link ----
@@ -140,19 +138,15 @@ export class StreamSession {
 
   async signal({ kind }) {
     const { attempt } = this
-    if (!attempt?.peer) return
-    if (kind.case === 'answerSdp') {
+    if (!attempt?.media) return
+    if (kind.case === 'ice') {
+      attempt.media.phoneCandidate(kind.value)
+    } else if (kind.case === 'answerSdp') {
       try {
-        await attempt.peer.setRemoteDescription({ type: 'answer', sdp: kind.value })
+        await attempt.media.acceptAnswer(kind.value)
       } catch {
         if (this.#current(attempt)) this.#fail(new OperatorError(ErrorCode.INTERNAL, "The phone's video answer could not be used by this browser."))
-        return
       }
-      attempt.answered = true
-      attempt.earlyCandidates.splice(0).forEach((candidate) => this.#addCandidate(attempt, candidate))
-    } else if (kind.case === 'ice') {
-      if (attempt.answered) this.#addCandidate(attempt, kind.value)
-      else attempt.earlyCandidates.push(kind.value)
     }
   }
 
@@ -165,14 +159,7 @@ export class StreamSession {
       starting: null, // settles when start_stream is answered
       phoneActive: false, // the phone may be streaming for us and has to be told to stop
       orphaned: false,
-      peer: null,
-      channel: null,
-      player: null,
-      mediaStream: null,
-      answered: false,
-      earlyCandidates: [],
-      localTypes: new Set(),
-      remoteTypes: new Set(),
+      media: null, // from the phone's Ok on
       timer: null,
     }
     this.attempt = attempt
@@ -208,87 +195,34 @@ export class StreamSession {
   }
 
   async #negotiate(attempt) {
-    const peer = this.createPeer({ iceServers: this.iceServers })
-    attempt.peer = peer
-    peer.onicecandidate = ({ candidate }) => this.#localCandidate(attempt, candidate)
-    peer.onconnectionstatechange = () => this.#mediaChanged(attempt)
-    attempt.timer = setTimeout(() => this.#fail(this.#noPath(attempt)), CONNECT_TIMEOUT_MS)
-    if (attempt.config.mode === StreamMode.H264_UDP) this.#openChannel(attempt)
-    else this.#openTracks(attempt)
-    const offer = await peer.createOffer()
-    await peer.setLocalDescription(offer)
-    if (this.#current(attempt)) this.control.signal('offerSdp', offer.sdp)
-  }
-
-  #openTracks(attempt) {
-    attempt.mediaStream = new MediaStream()
-    attempt.peer.ontrack = ({ track, receiver }) => {
-      if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0
-      attempt.mediaStream.addTrack(track)
-    }
-    attempt.peer.addTransceiver('video', { direction: 'recvonly' })
-    if (attempt.config.audio) attempt.peer.addTransceiver('audio', { direction: 'recvonly' })
-  }
-
-  #openChannel(attempt) {
-    const channel = attempt.peer.createDataChannel('video', { ordered: false, maxRetransmits: 0 })
-    channel.binaryType = 'arraybuffer'
-    attempt.channel = channel
-    attempt.player = this.createPlayer({
-      requestKeyframe: () => {
-        if (channel.readyState === 'open') channel.send(KEYFRAME_REQUEST)
-      },
+    const { mode, audio } = attempt.config
+    attempt.media = new MediaConnection({
+      mode,
+      audio,
+      iceServers: this.iceServers,
+      createPeer: this.createPeer,
+      createPlayer: this.createPlayer,
+      onState: (state) => this.#mediaChanged(attempt, state),
+      onCandidate: (candidate) => this.control.signal('ice', candidate),
       onFatal: (error) => this.#fail(error),
     })
-    channel.onmessage = ({ data }) => attempt.player.push(data)
-    channel.onopen = () => {
-      attempt.player.start()
-      this.#mediaChanged(attempt)
+    attempt.timer = setTimeout(() => this.#fail(attempt.media.noPathError()), CONNECT_TIMEOUT_MS)
+    const sdp = await attempt.media.createOffer()
+    if (this.#current(attempt)) this.control.signal('offerSdp', sdp)
+  }
+
+  #mediaChanged(attempt, state) {
+    if (state === Media.UP) {
+      if (this.#in(Session.LIVE)) return
+      clearTimeout(attempt.timer)
+      this.#fire('CONNECTED', 'media path is up')
+    } else if (this.#in(Session.LIVE)) {
+      // The phone also closes the media when the control link breaks, and that news can arrive later.
+      // So wait for it, or for the phone's own reason, before giving up.
+      this.#recover(attempt, state === Media.LOST ? 'media path closed' : 'media path interrupted')
+    } else if (state === Media.LOST && this.#in(Session.NEGOTIATING)) {
+      this.#fail(attempt.media.noPathError())
     }
-    channel.onclose = () => this.#mediaLost(attempt)
-  }
-
-  #localCandidate(attempt, candidate) {
-    if (!candidate?.candidate || candidate.protocol === 'tcp') return
-    attempt.localTypes.add(candidate.type)
-    this.control.signal('ice', {
-      candidate: candidate.candidate,
-      sdpMid: candidate.sdpMid ?? '',
-      sdpMlineIndex: candidate.sdpMLineIndex ?? 0,
-    })
-  }
-
-  async #addCandidate(attempt, { candidate, sdpMid, sdpMlineIndex }) {
-    const type = / typ (\w+)/.exec(candidate)?.[1]
-    if (type) attempt.remoteTypes.add(type)
-    try {
-      await attempt.peer.addIceCandidate({ candidate, sdpMid: sdpMid || null, sdpMLineIndex: sdpMlineIndex })
-    } catch (error) {
-      log('warn', COMPONENT, `phone candidate not usable: ${error.message}`)
-    }
-  }
-
-  #mediaChanged(attempt) {
-    if (!this.#current(attempt)) return
-    const { peer, channel } = attempt
-    if (peer.connectionState === 'connected') {
-      if ((!channel || channel.readyState === 'open') && !this.#in(Session.LIVE)) {
-        clearTimeout(attempt.timer)
-        this.#fire('CONNECTED', 'media path is up')
-      }
-    } else if (peer.connectionState === 'disconnected') {
-      if (this.#in(Session.LIVE)) this.#recover(attempt, 'media path interrupted')
-    } else if (peer.connectionState === 'failed') {
-      this.#mediaLost(attempt)
-    }
-  }
-
-  #mediaLost(attempt) {
-    if (!this.#current(attempt)) return
-    if (this.#in(Session.NEGOTIATING)) this.#fail(this.#noPath(attempt))
-    // The phone also closes the media when the control link breaks, and that news can arrive later.
-    // So wait for it, or for the phone's own reason, before giving up.
-    else if (this.#in(Session.LIVE)) this.#recover(attempt, 'media path closed')
   }
 
   #recover(attempt, reason) {
@@ -334,22 +268,8 @@ export class StreamSession {
 
   #release(attempt) {
     clearTimeout(attempt.timer)
-    const { peer, channel, player, mediaStream } = attempt
-    if (channel) {
-      channel.onopen = channel.onmessage = channel.onclose = null
-      channel.close()
-    }
-    if (peer) {
-      peer.onicecandidate = peer.onconnectionstatechange = peer.ontrack = null
-      peer.close()
-    }
-    player?.close()
-    mediaStream?.getTracks().forEach((track) => track.stop())
+    attempt.media?.close()
     if (this.attempt === attempt) this.attempt = null
-  }
-
-  #noPath({ localTypes, remoteTypes }) {
-    return explainNoUdpPath({ hasIceServers: this.iceServers.length > 0, localTypes, remoteTypes })
   }
 
   #phoneFree() {
