@@ -1,4 +1,6 @@
 .panel { grid-area: panel; width: 360px; padding: 16px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
+/* A map needs a shape closer to a square: 40 % of the width beside 60 % of video. */
+.wide { width: 40vw; }
 .panel > * { flex-shrink: 0; }
 .group { display: flex; flex-direction: column; gap: 12px; }
 .group + .group { padding-top: 14px; border-top: 1px solid var(--line); }

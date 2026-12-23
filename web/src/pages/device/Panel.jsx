@@ -39,7 +39,7 @@ export function PanelTabs({ open, onOpen, tunnels }) {
 export function Panel({ tab, ...parts }) {
   const Tab = TABS[tab]
   return (
-    <aside id="panel" className={css.panel} aria-label={tab}>
+    <aside id="panel" className={tab === 'Map' ? `${css.panel} ${css.wide}` : css.panel} aria-label={tab}>
       <Tab {...parts} />
     </aside>
   )
