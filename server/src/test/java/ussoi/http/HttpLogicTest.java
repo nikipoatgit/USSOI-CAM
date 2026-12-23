@@ -54,6 +54,7 @@ class HttpLogicTest {
         assertFalse(Client.sameOrigin(request("Host", "10.0.0.5:8080", "Origin", "http://10.0.0.5:3000")));
         assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "https://evil.example")));
         assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "null")));
+        assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "//gs.example.com")));
     }
 
     @Test
