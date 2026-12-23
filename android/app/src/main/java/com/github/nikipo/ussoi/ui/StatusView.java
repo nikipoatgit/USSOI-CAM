@@ -63,53 +63,62 @@ final class StatusView {
     }
 
     private void addRecording(RecordingState recording) {
-        String error = recording.getError().getMessage();
+        int text = R.string.activity_off;
+        int color = PLAIN;
         switch (recording.getPhase()) {
             case PHASE_STARTING:
-                add(R.string.recording, R.string.activity_starting, PLAIN, error);
+                text = R.string.activity_starting;
                 break;
             case PHASE_ON:
-                RowActivityBinding row = add(R.string.recording, R.string.recording, R.color.error, error);
-                row.value.setTypeface(Typeface.DEFAULT_BOLD);
-                row.value.setTextColor(context.getColor(R.color.error));
-                row.value.setFormat(context.getString(R.string.recording_since));
-                row.value.setBase(SystemClock.elapsedRealtime()
-                        - Math.max(0, System.currentTimeMillis() - recording.getStartedAtMs()));
-                row.value.start();
+                text = R.string.recording;
+                color = R.color.error;
                 break;
             case PHASE_STOPPING:
-                add(R.string.recording, R.string.activity_saving, PLAIN, error);
+                text = R.string.activity_saving;
                 break;
             case PHASE_FAILED:
-                add(R.string.recording, R.string.activity_failed, R.color.error, error);
+                text = R.string.activity_failed;
+                color = R.color.error;
                 break;
             default:
-                add(R.string.recording, R.string.activity_off, PLAIN, error);
         }
+        RowActivityBinding row = add(context.getString(R.string.recording), text, color,
+                recording.getError().getMessage());
+        if (recording.getPhase() == RecordingState.Phase.PHASE_ON) showDuration(row, recording.getStartedAtMs());
+    }
+
+    private void showDuration(RowActivityBinding row, long startedAtMs) {
+        row.value.setTypeface(Typeface.DEFAULT_BOLD);
+        row.value.setTextColor(context.getColor(R.color.error));
+        row.value.setFormat(context.getString(R.string.recording_since));
+        row.value.setBase(SystemClock.elapsedRealtime() - Math.max(0, System.currentTimeMillis() - startedAtMs));
+        row.value.start();
     }
 
     private void addVideo(StreamState stream) {
-        String error = stream.getError().getMessage();
+        int text = R.string.activity_off;
+        int color = PLAIN;
         switch (stream.getPhase()) {
             case PHASE_STARTING:
-                add(R.string.video, R.string.activity_starting, PLAIN, error);
+                text = R.string.activity_starting;
                 break;
             case PHASE_WAITING_PEER:
-                add(R.string.video, R.string.activity_waiting, PLAIN, error);
+                text = R.string.activity_waiting;
                 break;
             case PHASE_LIVE:
-                if (stream.getPaused()) add(R.string.video, R.string.activity_paused, PLAIN, error);
-                else add(R.string.video, R.string.activity_live, R.color.live, error);
+                text = stream.getPaused() ? R.string.activity_paused : R.string.activity_live;
+                color = stream.getPaused() ? PLAIN : R.color.live;
                 break;
             case PHASE_STOPPING:
-                add(R.string.video, R.string.activity_stopping, PLAIN, error);
+                text = R.string.activity_stopping;
                 break;
             case PHASE_FAILED:
-                add(R.string.video, R.string.activity_failed, R.color.error, error);
+                text = R.string.activity_failed;
+                color = R.color.error;
                 break;
             default:
-                add(R.string.video, R.string.activity_off, PLAIN, error);
         }
+        add(context.getString(R.string.video), text, color, stream.getError().getMessage());
     }
 
     private void addTunnel(TunnelState tunnel) {
@@ -134,10 +143,6 @@ final class StatusView {
             default:
         }
         add(tunnel.getName(), text, color, tunnel.getError().getMessage());
-    }
-
-    private RowActivityBinding add(int name, int value, int color, String error) {
-        return add(context.getString(name), value, color, error);
     }
 
     private RowActivityBinding add(String name, int value, int color, String error) {

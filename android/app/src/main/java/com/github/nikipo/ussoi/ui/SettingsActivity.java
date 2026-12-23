@@ -95,7 +95,7 @@ public final class SettingsActivity extends AppCompatActivity {
         showTunnels();
     }
 
-    void showTunnels() {
+    private void showTunnels() {
         List<TunnelConfig> tunnels = settings.tunnels();
         view.tunnels.removeAllViews();
         view.noTunnels.setVisibility(tunnels.isEmpty() ? View.VISIBLE : View.GONE);
@@ -110,6 +110,14 @@ public final class SettingsActivity extends AppCompatActivity {
             row.action.setEnabled(!running);
             row.action.setOnClickListener(v -> remove(tunnel.id));
         }
+    }
+
+    /** Called by the two dialogs. */
+    void addTunnel(TunnelConfig tunnel) {
+        List<TunnelConfig> tunnels = settings.tunnels();
+        tunnels.add(tunnel);
+        settings.setTunnels(tunnels);
+        showTunnels();
     }
 
     private void remove(String tunnelId) {

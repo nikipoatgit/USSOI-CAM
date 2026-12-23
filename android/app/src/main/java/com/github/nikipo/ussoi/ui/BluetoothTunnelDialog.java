@@ -5,7 +5,6 @@ import android.app.Dialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
-import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 
@@ -45,7 +44,7 @@ public final class BluetoothTunnelDialog extends DialogFragment {
     @SuppressLint("MissingPermission")
     private List<TunnelConfig> paired() {
         List<TunnelConfig> choices = new ArrayList<>();
-        BluetoothManager manager = (BluetoothManager) requireContext().getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothManager manager = requireContext().getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
         if (adapter == null) return choices;
         List<TunnelConfig> selected = Settings.get(requireContext()).tunnels();
@@ -63,10 +62,6 @@ public final class BluetoothTunnelDialog extends DialogFragment {
     }
 
     private void add(TunnelConfig choice) {
-        Settings settings = Settings.get(requireContext());
-        List<TunnelConfig> tunnels = settings.tunnels();
-        tunnels.add(choice);
-        settings.setTunnels(tunnels);
-        ((SettingsActivity) requireActivity()).showTunnels();
+        ((SettingsActivity) requireActivity()).addTunnel(choice);
     }
 }

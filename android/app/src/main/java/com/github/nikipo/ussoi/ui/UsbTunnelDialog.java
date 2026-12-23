@@ -1,7 +1,6 @@
 package com.github.nikipo.ussoi.ui;
 
 import android.app.Dialog;
-import android.content.Context;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Bundle;
@@ -25,6 +24,7 @@ import com.hoho.android.usbserial.driver.UsbSerialProber;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 /** Adds a USB serial adapter to the selected tunnels. */
 public final class UsbTunnelDialog extends DialogFragment {
@@ -32,11 +32,12 @@ public final class UsbTunnelDialog extends DialogFragment {
     static final String TAG = "usb-tunnel";
     private static final Integer[] BAUD_RATES = {2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800,
             500000, 921600, 1000000, 1500000};
+    private static final int DEFAULT_BAUD_RATE = 115200;
 
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle state) {
-        UsbManager usb = (UsbManager) requireContext().getSystemService(Context.USB_SERVICE);
+        UsbManager usb = requireContext().getSystemService(UsbManager.class);
         List<UsbDevice> devices = new ArrayList<>();
         List<String> names = new ArrayList<>();
         for (UsbSerialDriver driver : UsbSerialProber.getDefaultProber().findAllDrivers(usb)) {
@@ -51,7 +52,7 @@ public final class UsbTunnelDialog extends DialogFragment {
         DialogUsbTunnelBinding view = DialogUsbTunnelBinding.inflate(getLayoutInflater());
         view.device.setAdapter(adapter(names));
         view.baudRate.setAdapter(adapter(Arrays.asList(BAUD_RATES)));
-        if (state == null) view.baudRate.setSelection(Arrays.asList(BAUD_RATES).indexOf(115200));
+        if (state == null) view.baudRate.setSelection(Arrays.asList(BAUD_RATES).indexOf(DEFAULT_BAUD_RATE));
         AlertDialog shown = dialog.setView(view.getRoot()).setPositiveButton(R.string.add, null).create();
         // Set here because a listener given to the builder always closes the dialog.
         shown.setOnShowListener(d -> shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -71,12 +72,9 @@ public final class UsbTunnelDialog extends DialogFragment {
     }
 
     private void add(UsbDevice device, String name, int baudRate) {
-        Settings settings = Settings.get(requireContext());
-        List<TunnelConfig> tunnels = settings.tunnels();
-        tunnels.add(TunnelConfig.usb(tunnels, name, device.getVendorId(), device.getProductId(),
-                device.getSerialNumber(), baudRate));
-        settings.setTunnels(tunnels);
-        ((SettingsActivity) requireActivity()).showTunnels();
+        List<TunnelConfig> existing = Settings.get(requireContext()).tunnels();
+        ((SettingsActivity) requireActivity()).addTunnel(TunnelConfig.usb(existing, name, device.getVendorId(),
+                device.getProductId(), device.getSerialNumber(), baudRate));
     }
 
     private <T> ArrayAdapter<T> adapter(List<T> items) {
@@ -85,6 +83,6 @@ public final class UsbTunnelDialog extends DialogFragment {
 
     private static String nameOf(UsbDevice device) {
         if (device.getProductName() != null) return device.getProductName();
-        return String.format("USB %04X:%04X", device.getVendorId(), device.getProductId());
+        return String.format(Locale.ROOT, "USB %04X:%04X", device.getVendorId(), device.getProductId());
     }
 }
