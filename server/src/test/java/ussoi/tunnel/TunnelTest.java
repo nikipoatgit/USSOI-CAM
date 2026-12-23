@@ -5,8 +5,11 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.PongWebSocketFrame;
 import io.netty.util.concurrent.ImmediateEventExecutor;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -88,6 +91,38 @@ class TunnelTest {
         assertTrue(phone.isActive());
         assertTrue(phone.config().isAutoRead());
         assertEquals(1, firstByte(controller));
+    }
+
+    @Test
+    void aPausedPhoneStillGetsPongs() {
+        TunnelSocket socket = new TunnelSocket(tunnel, TunnelSocket.Mode.PHONE, null);
+        phone.pipeline().addLast(socket);
+        phone.freezeTime();
+        socket.start(phone.pipeline().context(socket));
+        tunnel.attachController(controller);
+        fill(controller, true);
+        tunnel.writabilityChanged();
+        assertFalse(phone.config().isAutoRead());
+        phone.releaseOutbound();
+        // OkHttp fails a socket when nothing answers a ping before the next one, 10 s later.
+        phone.advanceTimeBy(9, TimeUnit.SECONDS);
+        phone.runScheduledPendingTasks();
+        assertInstanceOf(PongWebSocketFrame.class, phone.readOutbound());
+    }
+
+    @Test
+    void endingAUserClosesOnlyTheirTools() {
+        controller.attr(Tunnel.OWNER).set("former");
+        listener.attr(Tunnel.OWNER).set("other");
+        tunnel.attachPhone(phone);
+        tunnel.attachController(controller);
+        tunnel.attachListener(listener);
+        tunnel.closeUser("former");
+        CloseWebSocketFrame close = controller.readOutbound();
+        assertEquals(4404, close.statusCode());
+        close.release();
+        assertNull(listener.readOutbound());
+        assertNull(phone.readOutbound());
     }
 
     @Test

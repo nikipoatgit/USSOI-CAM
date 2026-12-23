@@ -11,6 +11,9 @@ import java.util.Base64;
 
 /** RSA key that protects room passwords on plain HTTP. New for each server process. */
 public final class LoginKey {
+    /** The most that RSA-2048 with OAEP and SHA-256 can carry. */
+    public static final int MAX_BYTES = 190;
+
     private final KeyPair pair;
 
     public LoginKey() {

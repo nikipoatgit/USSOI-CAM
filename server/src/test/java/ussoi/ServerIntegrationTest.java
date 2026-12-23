@@ -166,6 +166,15 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void roomIdAndPasswordMustFitIntoTheLogin() throws Exception {
+        for (int length : new int[]{115, 116}) {
+            String password = "/\"".repeat(10) + "p".repeat(length - 40);
+            Http added = post("/api/user/rooms/add", admin, Map.of("roomId", "r2", "roomName", "Long", "password", password));
+            assertEquals(length == 115 ? 200 : 400, added.status, added.body.toString());
+        }
+    }
+
+    @Test
     void requestsAndResponses() throws Exception {
         String operator = addUser("op", "operator");
         String viewer = addUser("view", "viewer");
@@ -324,6 +333,18 @@ class ServerIntegrationTest {
         assertArrayEquals(new byte[]{4, 5}, serial.nextBytes());
 
         assertEquals(4404, socket("/ws/data?token=wrong&mode=control").closeCode());
+
+        // Another user has another address, which ends with that user.
+        String operator = addUser("op", "operator");
+        String theirs = "/ws/data?mode=listen&token="
+                + post("/api/device/tunnels", operator, Map.of("deviceId", DEVICE)).body.get(0).get("token").asText();
+        TestSocket theirTool = socket(theirs);
+        Thread.sleep(200);
+        assertEquals(200, post("/api/admin/users/password", admin, Map.of("userId", "op", "password", "password-2")).status);
+        assertEquals(4404, theirTool.closeCode());
+        assertEquals(4404, socket(theirs).closeCode());
+        controller.sendBytes(new byte[]{6});
+        assertArrayEquals(new byte[]{6}, serial.nextBytes());
         assertEquals(4404, socket("/ws/device/data?tunnelId=a.b", "Authorization", "Bearer " + token).closeCode());
     }
 

@@ -4,6 +4,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.WriteBufferWaterMark;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
+import io.netty.util.AttributeKey;
 import io.netty.util.concurrent.EventExecutor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +20,9 @@ import java.util.Set;
  */
 public final class Tunnel {
     public enum State { IDLE, PHONE_ONLY, CONTROLLER_ONLY, LINKED }
+
+    /** The user whose token opened a serial tool's socket. */
+    static final AttributeKey<String> OWNER = AttributeKey.valueOf("ussoi.tunnel.owner");
 
     private static final WriteBufferWaterMark RELAY_BUFFER = new WriteBufferWaterMark(64 * 1024, 256 * 1024);
     private static final WriteBufferWaterMark LISTENER_BUFFER = new WriteBufferWaterMark(256 * 1024, 1024 * 1024);
@@ -108,6 +112,19 @@ public final class Tunnel {
             if (controller != null) SocketHandler.close(controller, code, reason);
             for (Channel listener : listeners) SocketHandler.close(listener, code, reason);
         });
+    }
+
+    void closeUser(String userId) {
+        loop.execute(() -> {
+            if (controller != null) closeIfOwned(controller, userId);
+            for (Channel listener : listeners) closeIfOwned(listener, userId);
+        });
+    }
+
+    private static void closeIfOwned(Channel tool, String userId) {
+        if (userId.equals(tool.attr(OWNER).get())) {
+            SocketHandler.close(tool, CloseCode.UNKNOWN_TARGET, "this address is no longer valid");
+        }
     }
 
     private static void replace(Channel old) {

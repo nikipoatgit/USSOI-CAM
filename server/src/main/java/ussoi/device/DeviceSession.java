@@ -4,6 +4,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import io.netty.util.concurrent.EventExecutor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import ussoi.Text;
 import ussoi.Version;
 import ussoi.auth.Role;
@@ -99,8 +100,7 @@ public final class DeviceSession {
                 failAllPending("The phone reconnected before it answered. Try again.");
             }
             transition(DeviceLink.Event.CONNECTED, old == null ? "phone connected" : "phone connection replaced");
-            peer.send(envelope().setServerHello(ServerHello.newBuilder()
-                    .setServerVersion(Version.SERVER).addAllIceServers(ice.forPeer(deviceId))).build());
+            greetPhone();
         });
     }
 
@@ -217,15 +217,7 @@ public final class DeviceSession {
             }
             browsers.put(browser.peerId(), browser);
             log.info("{}: browser {} joined, user={} role={}", deviceId, browser.peerId(), browser.userId(), browser.role());
-            ServerHello.Builder greeting = ServerHello.newBuilder()
-                    .setServerVersion(Version.SERVER)
-                    .addAllIceServers(ice.forPeer(browser.peerId()))
-                    .setPeerId(browser.peerId())
-                    .setRole(browser.role().proto())
-                    .setDeviceOnline(link.online());
-            if (hello != null) greeting.setDevice(hello);
-            if (state != null) greeting.setDeviceState(state);
-            browser.peer().send(envelope().setPeerId(browser.peerId()).setServerHello(greeting).build());
+            greetBrowser(browser);
         });
     }
 
@@ -298,6 +290,31 @@ public final class DeviceSession {
 
     // ---- Both ----
 
+    /** A new greeting is the way to replace TURN credentials that will expire on a long connection. */
+    void renewIceServers() {
+        loop.execute(() -> {
+            if (phone != null) greetPhone();
+            browsers.values().forEach(this::greetBrowser);
+        });
+    }
+
+    private void greetPhone() {
+        phone.send(envelope().setServerHello(ServerHello.newBuilder()
+                .setServerVersion(Version.SERVER).addAllIceServers(ice.forPeer(deviceId))).build());
+    }
+
+    private void greetBrowser(Browser browser) {
+        ServerHello.Builder greeting = ServerHello.newBuilder()
+                .setServerVersion(Version.SERVER)
+                .addAllIceServers(ice.forPeer(browser.peerId()))
+                .setPeerId(browser.peerId())
+                .setRole(browser.role().proto())
+                .setDeviceOnline(link.online());
+        if (hello != null) greeting.setDevice(hello);
+        if (state != null) greeting.setDeviceState(state);
+        browser.peer().send(envelope().setPeerId(browser.peerId()).setServerHello(greeting).build());
+    }
+
     /** The device was deleted. Nothing may use this session afterwards. */
     void remove() {
         loop.execute(() -> {
@@ -348,7 +365,9 @@ public final class DeviceSession {
     }
 
     private void refuse(Browser browser, String rid, String command, ErrorCode code, String message) {
-        log.warn("{}: {} from {} failed: {} rid={}", deviceId, command, browser.peerId(), code, Text.clean(rid, 64));
+        // Browsers also use get_info to test a silent connection, every 15 s while the phone is offline.
+        Level level = command.equals("get_info") && code == ErrorCode.ERROR_CODE_DEVICE_OFFLINE ? Level.DEBUG : Level.WARN;
+        log.atLevel(level).log("{}: {} from {} failed: {} rid={}", deviceId, command, browser.peerId(), code, Text.clean(rid, 64));
         browser.peer().send(envelope().setPeerId(browser.peerId()).setRequestId(rid)
                 .setResponse(Response.newBuilder().setError(Error.newBuilder().setCode(code).setMessage(message)))
                 .build());

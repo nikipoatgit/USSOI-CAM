@@ -11,8 +11,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.function.LongSupplier;
 
-/** ICE servers for one peer. TURN credentials follow coturn's use-auth-secret and last 12 hours. */
+/** ICE servers for one peer. TURN credentials follow coturn's use-auth-secret and last 12 hours, so they are sent again before that. */
 public final class IceServers {
+    public static final int RENEW_H = 6;
     private static final long LIFETIME_S = 12 * 3600;
 
     private final List<String> stunUrls;

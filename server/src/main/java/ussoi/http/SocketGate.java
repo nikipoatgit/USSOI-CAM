@@ -146,7 +146,7 @@ public final class SocketGate {
             }
             return tunnels.ensure(device.get().deviceId(), tunnelId).thenApply(row -> row.isEmpty()
                     ? refuse(CloseCode.UNKNOWN_TARGET, "tunnelId is not valid")
-                    : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE), false,
+                    : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE, null), false,
                             () -> store.deviceByToken(token).thenApply(Optional::isPresent)));
         });
     }
@@ -198,9 +198,9 @@ public final class SocketGate {
             return CompletableFuture.completedFuture(
                     refuse(CloseCode.UNKNOWN_TARGET, "mode must be control or listen"));
         }
-        return store.tunnelByToken(token).thenApply(row -> row.isEmpty()
+        return store.tunnelByToken(token).thenApply(found -> found.isEmpty()
                 ? refuse(CloseCode.UNKNOWN_TARGET, "there is no such tunnel")
-                : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), access), false,
+                : new Verdict(new TunnelSocket(tunnels.tunnel(found.get().tunnel()), access, found.get().userId()), false,
                         () -> store.tunnelByToken(token).thenApply(Optional::isPresent)));
     }
 

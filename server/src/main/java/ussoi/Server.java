@@ -82,10 +82,13 @@ public final class Server implements AutoCloseable {
         OpenLogins logins = new OpenLogins();
         Routes routes = new Routes(users);
         new UserApi(users, store, devices, tunnels, logins, passwords, events).register(routes);
-        new AdminApi(users, store, devices, logins, passwords, events).register(routes);
+        new AdminApi(users, store, devices, tunnels, logins, passwords, events).register(routes);
         new DeviceLoginApi(store, passwords, events).register(routes);
 
         loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.DAYS);
+        if (!config.turnUrls().isEmpty()) {
+            loops.scheduleWithFixedDelay(devices::renewIceServers, IceServers.RENEW_H, IceServers.RENEW_H, TimeUnit.HOURS);
+        }
         loops.scheduleWithFixedDelay(logins::closeExpired, 1, 1, TimeUnit.MINUTES);
 
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {

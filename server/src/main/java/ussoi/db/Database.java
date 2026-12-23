@@ -47,6 +47,18 @@ public final class Database implements AutoCloseable {
               id INTEGER PRIMARY KEY, at INTEGER NOT NULL, level TEXT NOT NULL, component TEXT NOT NULL,
               message TEXT NOT NULL, device_id TEXT, user_id TEXT, request_id TEXT);
             CREATE INDEX events_at ON events (at);
+            """, """
+            DROP TABLE tunnels;
+            CREATE TABLE tunnels (
+              device_id TEXT NOT NULL REFERENCES devices ON DELETE CASCADE,
+              tunnel_id TEXT NOT NULL, name TEXT NOT NULL,
+              PRIMARY KEY (device_id, tunnel_id));
+            CREATE TABLE tunnel_tokens (
+              token TEXT PRIMARY KEY,
+              device_id TEXT NOT NULL, tunnel_id TEXT NOT NULL,
+              user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+              UNIQUE (device_id, tunnel_id, user_id),
+              FOREIGN KEY (device_id, tunnel_id) REFERENCES tunnels ON DELETE CASCADE);
             """);
 
     @FunctionalInterface

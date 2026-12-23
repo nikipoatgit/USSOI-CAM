@@ -50,14 +50,14 @@ Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}`
 | `/api/user/logout` | viewer | | `{ok}` |
 | `/api/user/me` | viewer | | `{userId, name, role}` |
 | `/api/user/devices` | viewer | | `[{roomId, roomName, devices: [{deviceId, name, online, lastSeenMs}]}]` |
-| `/api/user/rooms/add` | operator | `roomId, roomName, password` | `{ok}` |
+| `/api/user/rooms/add` | operator | `roomId, roomName, password` | `{ok}`. Refused if ID and password do not fit into the phone's RSA message (about 117 bytes together) |
 | `/api/user/rooms/remove` | operator | `roomId` | `{ok}`, removes its devices too |
-| `/api/device/tunnels` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]` |
+| `/api/device/tunnels` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]`. The token is the caller's own |
 | `/api/device/authenticate` | open | see `../proto/README.md` | |
 | `/api/admin/users` | admin | | `[{userId, name, role, createdAt}]` |
 | `/api/admin/users/add` | admin | `userId, name, password, role` | `{ok}` |
-| `/api/admin/users/remove` | admin | `userId` | `{ok}`. The last admin cannot be removed |
-| `/api/admin/users/password` | admin | `userId, password` | `{ok}`, ends that user's other logins |
+| `/api/admin/users/remove` | admin | `userId` | `{ok}`. The last admin cannot be removed. Also ends their tunnel tokens and open serial tools |
+| `/api/admin/users/password` | admin | `userId, password` | `{ok}`, ends that user's other logins, tunnel tokens and open serial tools |
 | `/api/admin/devices/remove` | admin | `deviceId` | `{ok}` |
 | `/api/admin/connections` | admin | | `[{deviceId, name, roomId, online, browsers: [{peerId, userId, role}]}]` |
 
@@ -70,6 +70,8 @@ Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}`
 - `SocketGate` finishes its checks **before** answering the handshake. A refused client still gets the handshake and then the close code, because browsers cannot read an HTTP status there. Only an unknown path gets a 404.
 - After opening, it asks again whether the login is still valid, since it may have ended in between.
 - A control socket that cannot keep up is closed with 1013. A dropped message would leave a wrong picture, and a new connection starts with a full snapshot.
+- Tunnel sockets send a pong every 4 s without being asked. The peer's own pings can wait unread behind serial data or while its socket is paused, and OkHttp on the phone gives up after 10 s without a pong.
+- `ServerHello` is sent again every 6 h if TURN is set, with new credentials. Phone and browser replace their ICE servers with it.
 - Close through `SocketHandler.close(...)`, never `channel.close()`: it waits up to 3 s so that the peer sees the code.
 - Phones get the request id as `original~n`, because two browsers may use the same one. The logs show the original, so one id can be followed on all three sides.
 - A stream whose owner is gone (server restart, or the phone was offline when the owner left) is ended by sending the phone `PeerGone` when it reports its state.
@@ -100,6 +102,8 @@ flowchart LR
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
 - Schema changes: append an entry to `Database.MIGRATIONS`, never edit a released one. Entries are split at `;`.
 - `events` keeps logins, requests with their user, and warnings of phones for 14 days. No telemetry goes into the database.
+- `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
+- A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.
 - The last `DeviceHello` and `DeviceState` are saved, so a browser sees an offline phone's details also after a restart.
 
 ## Rules

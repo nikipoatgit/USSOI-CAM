@@ -40,6 +40,10 @@ public final class Devices {
         return session != null && session.online();
     }
 
+    public void renewIceServers() {
+        for (DeviceSession session : sessions.values()) session.renewIceServers();
+    }
+
     /** Call after the device is deleted from the database. */
     public void remove(String deviceId) {
         DeviceSession session = sessions.remove(deviceId);

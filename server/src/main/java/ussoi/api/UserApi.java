@@ -134,6 +134,9 @@ public final class UserApi {
         String name = call.text("roomName", 64);
         String password = call.raw("password", MAX_PASSWORD);
         requireStrong(password);
+        if (!DeviceLoginApi.fits(roomId, password)) {
+            throw new ApiException(400, "The room ID and password are too long together. Use a shorter password.");
+        }
         return passwords.hash(password).thenCompose(hash -> store.addRoom(new Room(roomId, name, hash)))
                 .thenApply(added -> {
                     if (!added) throw new ApiException(409, "A room with this id already exists.");
@@ -156,12 +159,13 @@ public final class UserApi {
         String deviceId = call.text("deviceId", 64);
         return store.device(deviceId).thenCompose(device -> {
             if (device.isEmpty()) throw new ApiException(404, "There is no such device.");
-            return store.tunnels(deviceId);
+            return store.tunnels(deviceId, call.session().tokenHash());
         }).thenApply(rows -> {
             ArrayNode result = Reply.array();
-            for (DeviceStore.TunnelRow row : rows) {
+            for (DeviceStore.TunnelAccess access : rows) {
+                DeviceStore.TunnelRow row = access.tunnel();
                 Tunnel.Usage usage = tunnels.usage(row);
-                result.addObject().put("tunnelId", row.tunnelId()).put("name", row.name()).put("token", row.token())
+                result.addObject().put("tunnelId", row.tunnelId()).put("name", row.name()).put("token", access.token())
                         .put("phoneConnected", usage.phoneConnected()).put("controllers", usage.controllers())
                         .put("listeners", usage.listeners());
             }

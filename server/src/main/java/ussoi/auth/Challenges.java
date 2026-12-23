@@ -6,6 +6,7 @@ import java.util.function.LongSupplier;
 
 /** One-time values that make a recorded phone login useless. Valid once, for 60 seconds. */
 public final class Challenges {
+    public static final int BYTES = 24;
     static final long LIFETIME_MS = 60_000;
     private static final int MAX_OPEN = 10_000;
 
@@ -24,7 +25,7 @@ public final class Challenges {
     public synchronized String issue() {
         long now = clock.getAsLong();
         issued.values().removeIf(at -> now - at >= LIFETIME_MS);
-        String challenge = Tokens.random(24);
+        String challenge = Tokens.random(BYTES);
         issued.put(challenge, now);
         return challenge;
     }

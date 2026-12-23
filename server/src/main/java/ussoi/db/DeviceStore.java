@@ -1,5 +1,7 @@
 package ussoi.db;
 
+import ussoi.auth.Tokens;
+
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
@@ -12,8 +14,14 @@ public final class DeviceStore {
 
     public record Device(String deviceId, String roomId, String name, long lastSeenAt, byte[] hello, byte[] state) {}
 
-    public record TunnelRow(String deviceId, String tunnelId, String name, String token) {}
+    public record TunnelRow(String deviceId, String tunnelId, String name) {}
 
+    /** A user's own token for a tunnel. It works until that user is removed or gets a new password. */
+    public record TunnelAccess(TunnelRow tunnel, String userId, String token) {}
+
+    public enum Enrollment { DONE, ROOM_GONE, IN_OTHER_ROOM }
+
+    private static final String ACCESS = "SELECT * FROM tunnel_tokens JOIN tunnels USING(device_id,tunnel_id)";
     private static final int MAX_TUNNELS_PER_DEVICE = 64;
 
     private final Database db;
@@ -64,14 +72,20 @@ public final class DeviceStore {
 
     /**
      * Creates the device or gives the known one a new token.
-     * False if the room was removed while the password was being checked.
+     * The password of one room must not be enough to take over a device of another one.
      */
-    public CompletableFuture<Boolean> enroll(String deviceId, String roomId, String name, String tokenHash) {
-        return db.call(c -> Sql.update(c, "INSERT INTO devices(device_id,room_id,name,token_hash,last_seen_at)"
-                        + " SELECT ?,room_id,?,?,? FROM rooms WHERE room_id=?"
-                        + " ON CONFLICT(device_id) DO UPDATE SET room_id=excluded.room_id, name=excluded.name,"
-                        + " token_hash=excluded.token_hash, last_seen_at=excluded.last_seen_at",
-                deviceId, name, tokenHash, System.currentTimeMillis(), roomId) == 1);
+    public CompletableFuture<Enrollment> enroll(String deviceId, String roomId, String name, String tokenHash) {
+        return db.call(c -> {
+            int stored = Sql.update(c, "INSERT INTO devices(device_id,room_id,name,token_hash,last_seen_at)"
+                            + " SELECT ?,room_id,?,?,? FROM rooms WHERE room_id=?"
+                            + " ON CONFLICT(device_id) DO UPDATE SET name=excluded.name,"
+                            + " token_hash=excluded.token_hash, last_seen_at=excluded.last_seen_at"
+                            + " WHERE room_id=excluded.room_id",
+                    deviceId, name, tokenHash, System.currentTimeMillis(), roomId);
+            if (stored == 1) return Enrollment.DONE;
+            return Sql.one(c, rs -> 1, "SELECT 1 FROM rooms WHERE room_id=?", roomId).isEmpty()
+                    ? Enrollment.ROOM_GONE : Enrollment.IN_OTHER_ROOM;
+        });
     }
 
     public CompletableFuture<Boolean> removeDevice(String deviceId) {
@@ -88,13 +102,13 @@ public final class DeviceStore {
 
     // ---- Tunnels ----
 
-    /** Finds the tunnel or creates it with the given token. Empty if the device is gone or has too many. */
-    public CompletableFuture<Optional<TunnelRow>> ensureTunnel(String deviceId, String tunnelId, String newToken) {
+    /** Finds the tunnel or creates it. Empty if the device is gone or has too many. */
+    public CompletableFuture<Optional<TunnelRow>> ensureTunnel(String deviceId, String tunnelId) {
         return db.call(c -> {
-            Sql.update(c, "INSERT OR IGNORE INTO tunnels(device_id,tunnel_id,name,token)"
-                            + " SELECT device_id,?,?,? FROM devices WHERE device_id=?"
+            Sql.update(c, "INSERT OR IGNORE INTO tunnels(device_id,tunnel_id,name)"
+                            + " SELECT device_id,?,? FROM devices WHERE device_id=?"
                             + " AND (SELECT count(*) FROM tunnels WHERE device_id=?)<?",
-                    tunnelId, tunnelId, newToken, deviceId, deviceId, MAX_TUNNELS_PER_DEVICE);
+                    tunnelId, tunnelId, deviceId, deviceId, MAX_TUNNELS_PER_DEVICE);
             return Sql.one(c, DeviceStore::tunnel, "SELECT * FROM tunnels WHERE device_id=? AND tunnel_id=?",
                     deviceId, tunnelId);
         });
@@ -107,13 +121,21 @@ public final class DeviceStore {
         });
     }
 
-    public CompletableFuture<List<TunnelRow>> tunnels(String deviceId) {
-        return db.call(c -> Sql.list(c, DeviceStore::tunnel,
-                "SELECT * FROM tunnels WHERE device_id=? ORDER BY tunnel_id", deviceId));
+    /** The device's tunnels with the tokens of the user behind this login. Empty if the login has just ended. */
+    public CompletableFuture<List<TunnelAccess>> tunnels(String deviceId, String sessionTokenHash) {
+        return db.call(c -> {
+            for (TunnelRow row : Sql.list(c, DeviceStore::tunnel, "SELECT * FROM tunnels WHERE device_id=?", deviceId)) {
+                Sql.update(c, "INSERT OR IGNORE INTO tunnel_tokens(token,device_id,tunnel_id,user_id)"
+                                + " SELECT ?,?,?,user_id FROM sessions WHERE token_hash=?",
+                        Tokens.random(24), deviceId, row.tunnelId, sessionTokenHash);
+            }
+            return Sql.list(c, DeviceStore::access, ACCESS + " JOIN sessions s USING(user_id)"
+                    + " WHERE device_id=? AND s.token_hash=? ORDER BY tunnel_id", deviceId, sessionTokenHash);
+        });
     }
 
-    public CompletableFuture<Optional<TunnelRow>> tunnelByToken(String token) {
-        return db.call(c -> Sql.one(c, DeviceStore::tunnel, "SELECT * FROM tunnels WHERE token=?", token));
+    public CompletableFuture<Optional<TunnelAccess>> tunnelByToken(String token) {
+        return db.call(c -> Sql.one(c, DeviceStore::access, ACCESS + " WHERE token=?", token));
     }
 
     private static Room room(ResultSet rs) throws SQLException {
@@ -126,7 +148,10 @@ public final class DeviceStore {
     }
 
     private static TunnelRow tunnel(ResultSet rs) throws SQLException {
-        return new TunnelRow(rs.getString("device_id"), rs.getString("tunnel_id"), rs.getString("name"),
-                rs.getString("token"));
+        return new TunnelRow(rs.getString("device_id"), rs.getString("tunnel_id"), rs.getString("name"));
+    }
+
+    private static TunnelAccess access(ResultSet rs) throws SQLException {
+        return new TunnelAccess(tunnel(rs), rs.getString("user_id"), rs.getString("token"));
     }
 }

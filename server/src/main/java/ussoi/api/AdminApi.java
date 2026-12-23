@@ -18,6 +18,7 @@ import ussoi.http.ApiException;
 import ussoi.http.Call;
 import ussoi.http.Reply;
 import ussoi.http.Routes;
+import ussoi.tunnel.Tunnels;
 import ussoi.ws.OpenLogins;
 
 import java.util.List;
@@ -30,15 +31,17 @@ public final class AdminApi {
     private final UserStore users;
     private final DeviceStore store;
     private final Devices devices;
+    private final Tunnels tunnels;
     private final OpenLogins logins;
     private final Passwords passwords;
     private final EventLog events;
 
-    public AdminApi(UserStore users, DeviceStore store, Devices devices, OpenLogins logins, Passwords passwords,
-                    EventLog events) {
+    public AdminApi(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, OpenLogins logins,
+                    Passwords passwords, EventLog events) {
         this.users = users;
         this.store = store;
         this.devices = devices;
+        this.tunnels = tunnels;
         this.logins = logins;
         this.passwords = passwords;
         this.events = events;
@@ -87,6 +90,7 @@ public final class AdminApi {
             case LAST_ADMIN -> throw new ApiException(409, "The last admin cannot be removed.");
             case REMOVED -> {
                 logins.closeUser(userId, "");
+                tunnels.closeUser(userId);
                 record(call, "removed user " + userId, null);
                 yield Reply.ok();
             }
@@ -101,6 +105,7 @@ public final class AdminApi {
         return passwords.hash(password).thenCompose(hash -> users.setPassword(userId, hash, own)).thenApply(found -> {
             if (!found) throw new ApiException(404, "There is no such user.");
             logins.closeUser(userId, own);
+            tunnels.closeUser(userId);
             record(call, "changed the password of " + userId, null);
             return Reply.ok();
         });

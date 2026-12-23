@@ -2,6 +2,7 @@ package ussoi.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ussoi.Text;
@@ -19,6 +20,7 @@ import ussoi.http.Reply;
 import ussoi.http.Routes;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -52,6 +54,14 @@ public final class DeviceLoginApi {
         });
     }
 
+    /** Whether a phone can encrypt this login. RSA has a fixed size, and the phone's JSON writer also escapes "/". */
+    static boolean fits(String roomId, String password) {
+        ObjectNode secret = Reply.object().put("roomId", roomId).put("roomPwd", password)
+                .put("challenge", Tokens.random(Challenges.BYTES));
+        String json = secret.toString().replace("/", "\\/");
+        return json.getBytes(StandardCharsets.UTF_8).length <= LoginKey.MAX_BYTES;
+    }
+
     private CompletableFuture<Reply> getKey(Call call) {
         if (!keyLimit.tryAcquire(call.client().address())) throw tooMany(call);
         return CompletableFuture.completedFuture(Reply.of(Reply.object()
@@ -83,7 +93,13 @@ public final class DeviceLoginApi {
                         loginLimit.release(address);
                         String token = Tokens.random(32);
                         return store.enroll(deviceId, secret.roomId, name, Tokens.hash(token)).thenApply(stored -> {
-                            if (!stored) throw refused(deviceId, address, "Wrong room or room password.");
+                            if (stored == DeviceStore.Enrollment.ROOM_GONE) {
+                                throw refused(deviceId, address, "Wrong room or room password.");
+                            }
+                            if (stored == DeviceStore.Enrollment.IN_OTHER_ROOM) {
+                                throw refused(deviceId, address, "This phone belongs to another room. Ask an admin"
+                                        + " to remove the phone on the admin page, then connect again.");
+                            }
                             log.info("{}: phone \"{}\" logged in to room {} from {}, app {}",
                                     deviceId, name, secret.roomId, address, appVersion);
                             events.add(EventLog.Level.INFO, "device", "logged in to room " + secret.roomId + " from "

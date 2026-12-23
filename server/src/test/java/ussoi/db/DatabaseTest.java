@@ -2,6 +2,9 @@ package ussoi.db;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ussoi.auth.Role;
+import ussoi.db.DeviceStore.Enrollment;
+import ussoi.db.UserStore.User;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,16 +35,29 @@ class DatabaseTest {
             db.open(dir);
             DeviceStore store = new DeviceStore(db);
             store.addRoom(new DeviceStore.Room("r", "Room", "h")).join();
-            assertFalse(store.enroll("d", "nowhere", "Phone", "t").join());
-            assertTrue(store.enroll("d", "r", "Phone", "t1").join());
-            String token = store.ensureTunnel("d", "usb-0", "first").join().orElseThrow().token();
-            assertTrue(store.enroll("d", "r", "Phone", "t2").join());
-            assertEquals(token, store.ensureTunnel("d", "usb-0", "second").join().orElseThrow().token());
+            assertEquals(Enrollment.ROOM_GONE, store.enroll("d", "nowhere", "Phone", "t").join());
+            assertEquals(Enrollment.DONE, store.enroll("d", "r", "Phone", "t1").join());
+            store.ensureTunnel("d", "usb-0").join().orElseThrow();
+            User user = new User("u", "User", Role.OPERATOR, 0, "h");
+            UserStore users = new UserStore(db);
+            users.add(user).join();
+            users.addSession(user, "s", Long.MAX_VALUE).join();
+            String token = store.tunnels("d", "s").join().getFirst().token();
+            assertTrue(store.tunnels("d", "ended").join().isEmpty());
+
+            assertEquals(Enrollment.DONE, store.enroll("d", "r", "Phone", "t2").join());
+            store.ensureTunnel("d", "usb-0").join().orElseThrow();
+            assertEquals(token, store.tunnels("d", "s").join().getFirst().token(), "the address stays the same");
+            assertEquals("u", store.tunnelByToken(token).join().orElseThrow().userId());
             assertTrue(store.deviceByToken("t1").join().isEmpty());
+
+            store.addRoom(new DeviceStore.Room("other", "Other", "h")).join();
+            assertEquals(Enrollment.IN_OTHER_ROOM, store.enroll("d", "other", "Impostor", "t3").join());
+            assertTrue(store.deviceByToken("t2").join().isPresent());
 
             assertEquals(List.of("d"), store.removeRoom("r").join().orElseThrow());
             assertTrue(store.devices().join().isEmpty());
-            assertTrue(store.tunnelByToken("first").join().isEmpty());
+            assertTrue(store.tunnelByToken(token).join().isEmpty());
         }
     }
 

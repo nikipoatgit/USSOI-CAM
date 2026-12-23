@@ -1,12 +1,22 @@
 package ussoi.device;
 
+import io.netty.util.concurrent.ImmediateEventExecutor;
 import org.junit.jupiter.api.Test;
+import ussoi.auth.Role;
+import ussoi.db.Database;
+import ussoi.db.DeviceStore;
+import ussoi.db.EventLog;
 import ussoi.device.DeviceLink.Event;
 import ussoi.device.DeviceLink.State;
 import ussoi.device.PendingRequests.Pending;
+import ussoi.v1.Envelope;
 import ussoi.v1.IceServer;
+import ussoi.v1.ServerHello;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -48,6 +58,40 @@ class DeviceLogicTest {
         for (int i = 0; i < PendingRequests.MAX; i++) assertTrue(pending.add(new Pending("p", "r" + i, "c")).isPresent());
         assertTrue(pending.add(new Pending("p", "x", "c")).isEmpty());
         assertEquals(PendingRequests.MAX, pending.takeAll().size());
+    }
+
+    @Test
+    void longConnectionsGetNewTurnCredentials() {
+        AtomicLong now = new AtomicLong();
+        IceServers ice = new IceServers(List.of(), List.of("turn:t"), "secret", now::get);
+        Database db = new Database();
+        DeviceSession session = new DeviceSession(new DeviceStore.Device("d", "r", "Phone", 0, null, null),
+                ImmediateEventExecutor.INSTANCE, new DeviceStore(db), null, ice, new EventLog(db));
+        FakePeer phone = new FakePeer();
+        FakePeer page = new FakePeer();
+        session.phoneConnected(phone);
+        session.browserConnected(new Browser("p-1", "u", Role.OPERATOR, page));
+        now.set(TimeUnit.HOURS.toMillis(IceServers.RENEW_H));
+        session.renewIceServers();
+        db.close();
+        for (FakePeer peer : List.of(phone, page)) {
+            ServerHello hello = peer.sent.getLast().getServerHello();
+            assertTrue(hello.getIceServers(0).getUsername().startsWith("64800:"));
+        }
+        assertEquals("p-1", page.sent.getLast().getServerHello().getPeerId());
+        assertTrue(page.sent.getLast().getServerHello().getDeviceOnline());
+    }
+
+    private static final class FakePeer implements Peer {
+        final List<Envelope> sent = new ArrayList<>();
+
+        @Override
+        public void send(Envelope envelope) {
+            sent.add(envelope);
+        }
+
+        @Override
+        public void close(int code, String reason) {}
     }
 
     @Test

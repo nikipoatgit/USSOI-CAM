@@ -4,7 +4,6 @@ import io.netty.channel.EventLoopGroup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ussoi.Text;
-import ussoi.auth.Tokens;
 import ussoi.db.DeviceStore;
 import ussoi.db.DeviceStore.TunnelRow;
 import ussoi.ws.CloseCode;
@@ -15,7 +14,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
-/** All tunnels. A tunnel's token is created the first time the phone mentions it and never changes. */
+/** All tunnels. */
 public final class Tunnels {
     private record Key(String deviceId, String tunnelId) {}
 
@@ -44,7 +43,7 @@ public final class Tunnels {
     /** Empty if the id is not valid or the device is gone. */
     public CompletableFuture<Optional<TunnelRow>> ensure(String deviceId, String tunnelId) {
         if (!TUNNEL_ID.matcher(tunnelId).matches()) return CompletableFuture.completedFuture(Optional.empty());
-        return store.ensureTunnel(deviceId, tunnelId, Tokens.random(24));
+        return store.ensureTunnel(deviceId, tunnelId);
     }
 
     /** The phone announced a tunnel or gave it a new name. */
@@ -59,6 +58,11 @@ public final class Tunnels {
         }).whenComplete((ok, e) -> {
             if (e != null) log.warn("{}: cannot store a tunnel: {}", deviceId, e.getMessage());
         });
+    }
+
+    /** Ends the serial tools of a user whose tokens are no longer valid. */
+    public void closeUser(String userId) {
+        for (Tunnel tunnel : live.values()) tunnel.closeUser(userId);
     }
 
     private void drop(Key key) {

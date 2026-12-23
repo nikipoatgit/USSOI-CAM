@@ -159,7 +159,7 @@ Press **Open** at a serial device on the page of the phone. Two addresses appear
 - **Control**: reads and writes. A second program that connects here replaces the first.
 - **Listen**: only reads, any number of programs.
 
-Both are WebSocket addresses that carry the raw serial bytes, so the ground control program needs WebSocket support or a small bridge. Whoever knows the address can use it: treat it like a password. It stays the same until the phone is removed.
+Both are WebSocket addresses that carry the raw serial bytes, so the ground control program needs WebSocket support or a small bridge. Whoever knows the address can use it: treat it like a password. Every user has their own addresses. They stay the same until the phone or the user is removed, or the user gets a new password; programs that use them are then disconnected.
 
 ## If something does not work
 
@@ -170,6 +170,7 @@ Both are WebSocket addresses that carry the raw serial bytes, so the ground cont
 | Phone online, "No UDP path" | The message names the likely cause. A TURN server usually helps |
 | H.264 mode greyed out | Open the page over HTTPS, in a current Chrome or Edge |
 | "Too many attempts" | Wait 5 minutes |
+| "This phone belongs to another room" | To move a phone, an admin first removes it under **Admin > Devices**, then it connects with the new room |
 
 ## Backup and update
 
