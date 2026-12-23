@@ -5,13 +5,21 @@ import ussoi.auth.Role;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /** Users and their login sessions. */
 public final class UserStore {
     public record User(String userId, String name, Role role, long createdAt, String passwordHash) {}
+
+    /** Which rooms a user may enter. Admins may enter all, whatever is stored. */
+    public record Rooms(boolean all, List<String> keys) {
+        public static final Rooms ALL = new Rooms(true, List.of());
+    }
 
     public record Session(String tokenHash, String userId, String name, Role role, long expiresAt) {}
 
@@ -36,9 +44,39 @@ public final class UserStore {
     }
 
     /** False if the id is taken. */
-    public CompletableFuture<Boolean> add(User u) {
-        return db.call(c -> Sql.update(c, "INSERT OR IGNORE INTO users(user_id,name,password_hash,role,created_at)"
-                + " VALUES(?,?,?,?,?)", u.userId, u.name, u.passwordHash, u.role.json(), u.createdAt) == 1);
+    public CompletableFuture<Boolean> add(User u, Rooms rooms) {
+        return db.callAtomic(c -> {
+            if (Sql.update(c, "INSERT OR IGNORE INTO users(user_id,name,password_hash,role,created_at,all_rooms)"
+                    + " VALUES(?,?,?,?,?,0)", u.userId, u.name, u.passwordHash, u.role.json(), u.createdAt) == 0) return false;
+            storeRooms(c, u.userId, rooms);
+            return true;
+        });
+    }
+
+    /** False if there is no such user. */
+    public CompletableFuture<Boolean> setRooms(String userId, Rooms rooms) {
+        return db.callAtomic(c -> storeRooms(c, userId, rooms));
+    }
+
+    /** The rooms of each user that may not enter all. */
+    public CompletableFuture<Map<String, List<String>>> selectedRooms() {
+        return db.call(c -> {
+            Map<String, List<String>> result = new HashMap<>();
+            Sql.list(c, rs -> result.put(rs.getString(1), new ArrayList<>()), "SELECT user_id FROM users WHERE all_rooms=0");
+            Sql.list(c, rs -> result.get(rs.getString(1)).add(rs.getString(2)),
+                    "SELECT user_id,room_key FROM user_rooms JOIN users USING(user_id) WHERE all_rooms=0");
+            return result;
+        });
+    }
+
+    /** Rooms that are gone meanwhile are left out. */
+    private static boolean storeRooms(Connection c, String userId, Rooms rooms) throws SQLException {
+        if (Sql.update(c, "UPDATE users SET all_rooms=? WHERE user_id=?", rooms.all, userId) == 0) return false;
+        Sql.update(c, "DELETE FROM user_rooms WHERE user_id=?", userId);
+        for (String key : rooms.keys) {
+            Sql.update(c, "INSERT OR IGNORE INTO user_rooms(user_id,room_key) SELECT ?,room_key FROM rooms WHERE room_key=?", userId, key);
+        }
+        return true;
     }
 
     public CompletableFuture<Removal> remove(String userId) {

@@ -94,7 +94,7 @@ public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocke
         channel.eventLoop().schedule(() -> channel.close(), CLOSE_GRACE_S, TimeUnit.SECONDS);
     }
 
-    protected static boolean closing(Channel channel) {
+    public static boolean closing(Channel channel) {
         return channel.attr(CLOSING).get() != null;
     }
 }

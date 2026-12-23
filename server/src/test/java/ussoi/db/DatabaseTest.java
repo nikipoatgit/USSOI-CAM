@@ -9,6 +9,7 @@ import ussoi.db.SettingsStore.Turn;
 import ussoi.db.UserStore.User;
 import ussoi.v1.Telemetry;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -26,7 +27,7 @@ class DatabaseTest {
         Files.writeString(dir.resolve("users.db"), "old");
         try (Database db = new Database()) {
             db.open(dir);
-            assertTrue(new DeviceStore(db).addRoom(new DeviceStore.Room("r", "Room", "h")).join());
+            assertTrue(new DeviceStore(db).addRoom("r", "Room", "h").join());
         }
         assertEquals("old", Files.readString(dir.resolve("users.db.v2-backup")));
         assertFalse(Files.exists(dir.resolve("users.db")));
@@ -41,28 +42,28 @@ class DatabaseTest {
         try (Database db = new Database()) {
             db.open(dir);
             DeviceStore store = new DeviceStore(db);
-            store.addRoom(new DeviceStore.Room("r", "Room", "h")).join();
+            store.addRoom("r", "Room", "h").join();
             assertEquals(Enrollment.ROOM_GONE, store.enroll("d", "nowhere", "Phone", "t").join());
-            assertEquals(Enrollment.DONE, store.enroll("d", "r", "Phone", "t1").join());
+            assertEquals(Enrollment.DONE, store.enroll("d", key(store, "r"), "Phone", "t1").join());
             store.ensureTunnel("d", "usb-0").join().orElseThrow();
             User user = new User("u", "User", Role.OPERATOR, 0, "h");
             UserStore users = new UserStore(db);
-            users.add(user).join();
+            users.add(user, UserStore.Rooms.ALL).join();
             users.addSession(user, "s", Long.MAX_VALUE).join();
             String token = store.tunnels("d", "s").join().getFirst().token();
             assertTrue(store.tunnels("d", "ended").join().isEmpty());
 
-            assertEquals(Enrollment.DONE, store.enroll("d", "r", "Phone", "t2").join());
+            assertEquals(Enrollment.DONE, store.enroll("d", key(store, "r"), "Phone", "t2").join());
             store.ensureTunnel("d", "usb-0").join().orElseThrow();
             assertEquals(token, store.tunnels("d", "s").join().getFirst().token(), "the address stays the same");
             assertEquals("u", store.tunnelByToken(token).join().orElseThrow().userId());
             assertTrue(store.deviceByToken("t1").join().isEmpty());
 
-            store.addRoom(new DeviceStore.Room("other", "Other", "h")).join();
-            assertEquals(Enrollment.IN_OTHER_ROOM, store.enroll("d", "other", "Impostor", "t3").join());
+            store.addRoom("other", "Other", "h").join();
+            assertEquals(Enrollment.IN_OTHER_ROOM, store.enroll("d", key(store, "other"), "Impostor", "t3").join());
             assertTrue(store.deviceByToken("t2").join().isPresent());
 
-            assertEquals(List.of("d"), store.removeRoom("r").join().orElseThrow());
+            assertEquals(List.of("d"), store.removeRoom(key(store, "r")).join().orElseThrow());
             assertTrue(store.devices().join().isEmpty());
             assertTrue(store.tunnelByToken(token).join().isEmpty());
         }
@@ -90,8 +91,8 @@ class DatabaseTest {
             SettingsStore settings = settings(db);
             TelemetryLog log = new TelemetryLog(db, settings);
             DeviceStore store = new DeviceStore(db);
-            store.addRoom(new DeviceStore.Room("r", "Room", "h")).join();
-            store.enroll("d", "r", "Phone", "t").join();
+            store.addRoom("r", "Room", "h").join();
+            store.enroll("d", key(store, "r"), "Phone", "t").join();
             long now = System.currentTimeMillis();
             long day = TimeUnit.DAYS.toMillis(1);
             for (long at : new long[]{now - 20 * day, now - 10 * day, now - 2, now - 1}) {
@@ -170,5 +171,50 @@ class DatabaseTest {
 
     private static SettingsStore settings(Database db) {
         return new SettingsStore(db, db.currentWorkspace().join());
+    }
+
+    @Test
+    void aRemovedTurnPasswordIsInNoFile(@TempDir Path dir) throws Exception {
+        try (Database db = new Database()) {
+            db.open(dir);
+            SettingsStore settings = settings(db);
+            settings.addTurnServer("a", "turn:a", "joe", "relay-password-1", 5).join();
+            assertTrue(anyFileContains(dir, "relay-password-1"));
+            settings.removeTurnServer(settings.turnServers().join().getFirst().id()).join();
+            assertFalse(anyFileContains(dir, "relay-password-1"));
+        }
+    }
+
+    private static boolean anyFileContains(Path dir, String text) throws Exception {
+        for (String file : List.of("ussoi.db", "ussoi.db-wal")) {
+            if (new String(Files.readAllBytes(dir.resolve(file)), StandardCharsets.ISO_8859_1).contains(text)) return true;
+        }
+        return false;
+    }
+
+    private static String key(DeviceStore store, String roomId) {
+        return store.room(roomId).join().orElseThrow().roomKey();
+    }
+
+    @Test
+    void roomsGetKeysAndKeepTheirPhones(@TempDir Path dir) throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("ussoi.db")); Statement st = c.createStatement()) {
+            for (String sql : String.join("", Database.MIGRATIONS.subList(0, 3)).split(";")) if (!sql.isBlank()) st.execute(sql);
+            st.execute("INSERT INTO rooms VALUES('a','Field','h'),('b','field','h'),('c','field (b)','h')");
+            st.execute("INSERT INTO devices(device_id,room_id,name,token_hash,last_seen_at) VALUES('d','b','Phone','t',1)");
+            st.execute("INSERT INTO telemetry VALUES('d',5,x'')");
+            st.execute("INSERT INTO users VALUES('u','User','h','viewer',0)");
+            st.execute("PRAGMA user_version=3");
+        }
+        try (Database db = new Database()) {
+            db.open(dir);
+            DeviceStore store = new DeviceStore(db);
+            List<DeviceStore.Room> rooms = store.rooms().join();
+            assertEquals(3, rooms.stream().map(r -> r.name().toLowerCase()).distinct().count());
+            assertTrue(rooms.stream().allMatch(r -> r.roomKey().length() == 32));
+            assertEquals(key(store, "b"), store.deviceOf("u", "d").join().orElseThrow().roomKey(), "old users keep all rooms");
+            assertEquals(1, new TelemetryLog(db, settings(db)).read("d", 0, 9, 9).join().size(), "nothing was deleted");
+            assertTrue(db.call(c -> Sql.list(c, rs -> 1, "PRAGMA foreign_key_check")).join().isEmpty());
+        }
     }
 }

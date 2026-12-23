@@ -167,6 +167,9 @@ describe('messages', () => {
     expect(why(true, ['host'], ['host'])).toMatch(/probably blocks UDP/)
     expect(why(true, ['srflx'], [])).toMatch(/phone offered no/)
     expect(why(true, ['srflx'], ['srflx'])).toMatch(/TURN/)
+    const turn = (...local) => explainNoUdpPath({ turnServer: '7', hasIceServers: true, hasTurn: true, localTypes: new Set(local), remoteTypes: new Set(['host']) }).message
+    expect(turn('host', 'srflx')).toMatch(/did not answer or refused/)
+    expect(turn('srflx', 'relay')).toMatch(/through it/)
     expect(explainNoUdpPath({ turnServer: 'none', hasIceServers: false, localTypes: new Set(), remoteTypes: new Set() }).message).toMatch(/You chose no TURN server/)
   })
   it('explains why H264_UDP is not possible here', () => {

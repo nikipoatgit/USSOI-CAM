@@ -87,6 +87,25 @@ public final class Database implements AutoCloseable {
               UNIQUE (workspace_id, name));
             INSERT INTO turn_servers SELECT id, 1, 'TURN ' || id, url, username, password FROM old_turn_servers;
             DROP TABLE old_turn_servers;
+            """, """
+            ALTER TABLE rooms RENAME COLUMN room_id TO room_key;
+            ALTER TABLE devices RENAME COLUMN room_id TO room_key;
+            PRAGMA defer_foreign_keys=ON;
+            ALTER TABLE rooms ADD COLUMN room_id TEXT NOT NULL DEFAULT '';
+            UPDATE rooms SET room_id=room_key;
+            UPDATE rooms SET room_key=lower(hex(randomblob(16)));
+            UPDATE devices SET room_key=(SELECT r.room_key FROM rooms r WHERE r.room_id=devices.room_key);
+            CREATE UNIQUE INDEX rooms_id ON rooms (room_id);
+            UPDATE rooms SET name=name || ' (' || room_id || ')' WHERE EXISTS
+              (SELECT 1 FROM rooms o WHERE o.name=rooms.name COLLATE NOCASE AND o.rowid<rooms.rowid);
+            UPDATE rooms SET name=name || ' ' || room_key WHERE EXISTS
+              (SELECT 1 FROM rooms o WHERE o.name=rooms.name COLLATE NOCASE AND o.rowid<rooms.rowid);
+            CREATE UNIQUE INDEX rooms_name ON rooms (name COLLATE NOCASE);
+            ALTER TABLE users ADD COLUMN all_rooms INTEGER NOT NULL DEFAULT 1;
+            CREATE TABLE user_rooms (
+              user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+              room_key TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+              PRIMARY KEY (user_id, room_key));
             """);
 
     @FunctionalInterface
@@ -110,6 +129,14 @@ public final class Database implements AutoCloseable {
             st.execute("PRAGMA secure_delete=ON");  // a removed TURN password must not stay in the file
         }
         migrate();
+        forgetDeleted(connection);
+    }
+
+    /** Old pages with a removed password would otherwise stay in the write-ahead log and the file for a while. */
+    static void forgetDeleted(Connection c) throws SQLException {
+        try (Statement st = c.createStatement()) {
+            st.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
     }
 
     /** The one this server works for. There is only one so far. */
@@ -129,6 +156,23 @@ public final class Database implements AutoCloseable {
         } catch (RejectedExecutionException e) {
             return CompletableFuture.failedFuture(e);
         }
+    }
+
+    /** All of the work or nothing. */
+    public <T> CompletableFuture<T> callAtomic(Work<T> work) {
+        return call(c -> {
+            c.setAutoCommit(false);
+            try {
+                T result = work.run(c);
+                c.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                c.rollback();
+                throw e;
+            } finally {
+                c.setAutoCommit(true);
+            }
+        });
     }
 
     @Override

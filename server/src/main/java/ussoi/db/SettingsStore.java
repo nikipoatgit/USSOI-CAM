@@ -85,7 +85,11 @@ public final class SettingsStore {
 
     /** The name of the removed one, empty if there is none with this id. */
     public CompletableFuture<Optional<String>> removeTurnServer(long id) {
-        return db.call(c -> Sql.one(c, rs -> rs.getString(1),
-                "DELETE FROM turn_servers WHERE id=? AND workspace_id=? RETURNING name", id, workspace));
+        return db.call(c -> {
+            Optional<String> name = Sql.one(c, rs -> rs.getString(1),
+                    "DELETE FROM turn_servers WHERE id=? AND workspace_id=? RETURNING name", id, workspace);
+            Database.forgetDeleted(c);
+            return name;
+        });
     }
 }

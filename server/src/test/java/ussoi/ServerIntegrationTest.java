@@ -105,12 +105,12 @@ class ServerIntegrationTest {
     }
 
     /** What browsers and phones send for a call with a password. */
-    private Http postSealed(String path, String cookie, Map<String, String> fields) throws Exception {
+    private Http postSealed(String path, String cookie, Map<String, ?> fields) throws Exception {
         return post(path, cookie, seal(key(), path, fields));
     }
 
-    private static Map<String, Object> seal(JsonNode key, String path, Map<String, String> fields) throws Exception {
-        Map<String, String> message = new HashMap<>(fields);
+    private static Map<String, Object> seal(JsonNode key, String path, Map<String, ?> fields) throws Exception {
+        Map<String, Object> message = new HashMap<>(fields);
         message.put("challenge", key.get("challenge").asText());
         return Map.of("sealed", TestSealer.seal(key.get("publicKey").asText(), path, JSON.writeValueAsBytes(message)));
     }
@@ -125,7 +125,7 @@ class ServerIntegrationTest {
 
     private String addUser(String id, String role) throws Exception {
         assertEquals(200, postSealed("/api/admin/users/add", admin,
-                Map.of("userId", id, "name", id, "password", "password-" + id, "role", role)).status);
+                Map.of("userId", id, "name", id, "password", "password-" + id, "role", role, "allRooms", true)).status);
         return login(id, "password-" + id);
     }
 
@@ -725,5 +725,58 @@ class ServerIntegrationTest {
             assertTrue(row.next());
             assertTrue(DeviceHello.parseFrom(row.getBytes(1)).getIceKey().isEmpty());
         }
+    }
+
+    @Test
+    void usersReachOnlyTheirRooms() throws Exception {
+        String add = "/api/user/rooms/add";
+        assertEquals(409, postSealed(add, admin, Map.of("roomId", "r1", "roomName", "New", "password", "room-password")).status);
+        assertEquals(409, postSealed(add, admin, Map.of("roomId", "r2", "roomName", "FIELD", "password", "room-password")).status);
+        assertEquals(200, postSealed(add, admin, Map.of("roomId", "r2", "roomName", "Second", "password", "room-password")).status);
+        JsonNode rooms = post("/api/user/devices", admin, Map.of()).body;
+        String field = rooms.get(0).get("roomKey").asText();
+        String second = rooms.get(1).get("roomKey").asText();
+        TestSocket phone = phone(phoneToken());
+
+        String users = "/api/admin/users/add";
+        Map<String, Object> joe = new HashMap<>(Map.of("userId", "joe", "name", "Joe", "password", "password-joe", "role", "operator"));
+        assertEquals(400, postSealed(users, admin, joe).status, "the rooms must be said");
+        joe.putAll(Map.of("allRooms", false, "roomKeys", List.of(second, "unknown")));
+        assertEquals(200, postSealed(users, admin, joe).status);
+        String cookie = login("joe", "password-joe");
+        JsonNode seen = post("/api/user/devices", cookie, Map.of()).body;
+        assertEquals(1, seen.size());
+        assertEquals("Second", seen.get(0).get("roomName").asText());
+        assertEquals(4404, browser(cookie).closeCode());
+        assertEquals(404, post("/api/device/tunnels", cookie, Map.of("deviceId", DEVICE)).status);
+        assertEquals(403, post("/api/user/rooms/remove", cookie, Map.of("roomKey", second)).status, "only admins, also in the own room");
+        assertEquals(403, postSealed(add, cookie, Map.of("roomId", "r3", "roomName", "Own", "password", "room-password")).status);
+        String change = "/api/admin/users/rooms";
+        assertEquals(403, post(change, cookie, Map.of("userId", "joe", "allRooms", true)).status);
+
+        // Given at once, and taken away at once, with the open page and the serial address.
+        assertEquals(200, post(change, admin, Map.of("userId", "joe", "allRooms", false, "roomKeys", List.of(field))).status);
+        TestSocket page = browser(cookie);
+        page.await(Envelope.BodyCase.SERVER_HELLO);
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().addTunnels(TunnelState.newBuilder().setTunnelId("usb-0").setName("USB"))));
+        page.await(Envelope.BodyCase.DEVICE_STATE);
+        JsonNode tunnels = post("/api/device/tunnels", cookie, Map.of("deviceId", DEVICE)).body;
+        for (int i = 0; i < 20 && tunnels.isEmpty(); i++) {
+            Thread.sleep(50);
+            tunnels = post("/api/device/tunnels", cookie, Map.of("deviceId", DEVICE)).body;
+        }
+        String serial = "/ws/data?mode=listen&token=" + tunnels.get(0).get("token").asText();
+        TestSocket tool = socket(serial);
+        Thread.sleep(200);
+        assertEquals(200, post(change, admin, Map.of("userId", "joe", "allRooms", false, "roomKeys", List.of())).status);
+        assertEquals(1012, page.closeCode());
+        assertEquals(4404, tool.closeCode());
+        assertEquals(4404, browser(cookie).closeCode());
+        assertEquals(4404, socket(serial).closeCode());
+        assertEquals(0, post("/api/user/devices", cookie, Map.of()).body.size());
+
+        JsonNode list = post("/api/admin/users", admin, Map.of()).body;
+        assertTrue(list.get(0).get("allRooms").asBoolean());
+        assertFalse(list.get(1).get("allRooms").asBoolean());
     }
 }

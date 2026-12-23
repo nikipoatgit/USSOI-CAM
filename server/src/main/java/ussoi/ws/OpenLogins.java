@@ -27,6 +27,13 @@ public final class OpenLogins {
         closeIf(s -> s.userId().equals(userId) && !s.tokenHash().equals(keepTokenHash), "please log in again");
     }
 
+    /** The user's pages connect again and are checked again. */
+    public void recheckUser(String userId) {
+        sockets.forEach((peer, session) -> {
+            if (session.userId().equals(userId)) peer.close(CloseCode.CHECK_AGAIN, "your rooms changed");
+        });
+    }
+
     public void closeExpired() {
         long now = System.currentTimeMillis();
         closeIf(s -> s.expiresAt() <= now, "login expired");

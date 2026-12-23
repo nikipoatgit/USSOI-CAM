@@ -21,6 +21,7 @@ export class MediaConnection {
     this.mode = mode
     this.audio = audio
     this.hasIceServers = iceServers.length > 0
+    this.hasTurn = iceServers.some(({ urls }) => [urls].flat().some((url) => /^turns?:/.test(url)))
     this.turnServer = turnServer // the operator's choice
     this.createPlayer = createPlayer
     this.onState = onState

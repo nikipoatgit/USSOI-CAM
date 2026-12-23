@@ -15,7 +15,7 @@ export default function Connections() {
             <span className={ui.rowMain}>
               <strong>{phoneName(device)}</strong>
               <small>
-                Room {device.roomId}, {device.deviceId}
+                Room {device.roomName}, {device.deviceId}
               </small>
               {device.browsers.length === 0 && <small>No browsers</small>}
               {device.browsers.map((browser) => (

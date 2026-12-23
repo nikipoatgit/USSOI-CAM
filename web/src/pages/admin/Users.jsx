@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { api } from '../../api.js'
+import { ALL_ROOMS, choiceOf, describeRooms, roomFields, roomProblem, withRoom } from '../../core/roomAccess.js'
 import { useApi, useRemove, useUser } from '../../hooks.js'
 import ApiForm from '../../ui/ApiForm.jsx'
-import { Button, ErrorText, Field } from '../../ui/ui.jsx'
+import { Button, Check, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 
 const ROLES = { viewer: 'Viewer', operator: 'Operator', admin: 'Admin' }
@@ -9,13 +11,14 @@ const ROLES = { viewer: 'Viewer', operator: 'Operator', admin: 'Admin' }
 export default function Users() {
   const me = useUser().user
   const { data: users, error, reload } = useApi('/api/admin/users')
+  const { data: rooms, error: roomsError } = useApi('/api/user/devices', { everyMs: 5000 })
   const { remove, removeError } = useRemove('/api/admin/users/remove', reload)
-  const [open, setOpen] = useState(null) // the one open form: 'add', or the user whose password changes
-  const close = () => setOpen(null)
+  const [open, setOpen] = useState({}) // the one open form: 'add', or 'password' or 'rooms' of a user
+  const close = () => setOpen({})
 
   return (
     <>
-      <ErrorText>{removeError ?? error}</ErrorText>
+      <ErrorText>{removeError ?? error ?? roomsError}</ErrorText>
       <ul className={ui.list}>
         {users?.map((user) => (
           <li key={user.userId}>
@@ -26,21 +29,34 @@ export default function Users() {
                   {ROLES[user.role.toLowerCase()]}, ID {user.userId}
                   {user.createdAt && `, added ${new Date(user.createdAt).toLocaleDateString()}`}
                 </small>
+                <small>{describeRooms(user, rooms)}</small>
               </span>
-              <Button kind="plain" aria-label={`Change password of ${user.userId}`} onClick={() => setOpen(user.userId)}>
-                Password
-              </Button>
-              {user.userId !== me.userId && (
+              <span className={ui.rowActions}>
+                {user.role.toLowerCase() !== 'admin' && (
+                  <Button kind="plain" aria-label={`Rooms of ${user.userId}`} onClick={() => setOpen({ form: 'rooms', userId: user.userId })}>
+                    Rooms
+                  </Button>
+                )}
                 <Button
                   kind="plain"
-                  aria-label={`Remove ${user.userId}`}
-                  onClick={() => remove(`Remove user "${user.userId}"?`, { userId: user.userId })}
+                  aria-label={`Change password of ${user.userId}`}
+                  onClick={() => setOpen({ form: 'password', userId: user.userId })}
                 >
-                  Remove
+                  Password
                 </Button>
-              )}
+                {user.userId !== me.userId && (
+                  <Button
+                    kind="plain"
+                    aria-label={`Remove ${user.userId}`}
+                    onClick={() => remove(`Remove user "${user.userId}"?`, { userId: user.userId })}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </span>
             </div>
-            {open === user.userId && (
+            {open.form === 'rooms' && open.userId === user.userId && <UserRooms user={user} rooms={rooms} onDone={reload} onClose={close} />}
+            {open.form === 'password' && open.userId === user.userId && (
               <ApiForm label="Set password" path="/api/admin/users/password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
                 <Field label={`New password for ${user.userId}`}>
                   <input name="password" type="password" autoComplete="new-password" required autoFocus />
@@ -50,30 +66,89 @@ export default function Users() {
           </li>
         ))}
       </ul>
-      {open !== 'add' && (
+      {open.form === 'add' ? (
+        <AddUser rooms={rooms} onDone={reload} onClose={close} />
+      ) : (
         <div>
-          <Button onClick={() => setOpen('add')}>Add user</Button>
+          <Button onClick={() => setOpen({ form: 'add' })}>Add user</Button>
         </div>
       )}
-      {open === 'add' && (
-        <ApiForm label="Add user" path="/api/admin/users/add" onDone={reload} onClose={close}>
-          <Field label="Name">
-            <input name="name" required autoFocus />
-          </Field>
-          <Field label="User ID">
-            <input name="userId" autoCapitalize="none" required />
-          </Field>
-          <Field label="Password">
-            <input name="password" type="password" autoComplete="new-password" required />
-          </Field>
-          <Field label="Role">
-            <select name="role" defaultValue="viewer">
-              <option value="viewer">Viewer: watch data only</option>
-              <option value="operator">Operator: control phones</option>
-              <option value="admin">Admin: everything</option>
-            </select>
-          </Field>
-        </ApiForm>
+    </>
+  )
+}
+
+function AddUser({ rooms, onDone, onClose }) {
+  const [role, setRole] = useState('viewer')
+  const [choice, setChoice] = useState(ALL_ROOMS)
+  return (
+    <ApiForm
+      label="Add user"
+      path="/api/admin/users/add"
+      fixed={roomFields(role, choice, rooms)}
+      validate={() => roomProblem(role, choice, rooms)}
+      onDone={onDone}
+      onClose={onClose}
+    >
+      <Field label="Name">
+        <input name="name" required autoFocus />
+      </Field>
+      <Field label="User ID">
+        <input name="userId" autoCapitalize="none" required />
+      </Field>
+      <Field label="Password">
+        <input name="password" type="password" autoComplete="new-password" required />
+      </Field>
+      <Field label="Role">
+        <select name="role" value={role} onChange={(event) => setRole(event.target.value)}>
+          <option value="viewer">Viewer: watch data only</option>
+          <option value="operator">Operator: control phones</option>
+          <option value="admin">Admin: everything</option>
+        </select>
+      </Field>
+      {role !== 'admin' && <RoomChoice rooms={rooms} choice={choice} onChange={setChoice} />}
+    </ApiForm>
+  )
+}
+
+function UserRooms({ user, rooms, onDone, onClose }) {
+  const [choice, setChoice] = useState(() => choiceOf(user))
+  const role = user.role.toLowerCase()
+  return (
+    <ApiForm
+      label="Save rooms"
+      path="/api/admin/users/rooms"
+      send={api}
+      fixed={{ userId: user.userId, ...roomFields(role, choice, rooms) }}
+      validate={() => (rooms || choice.all ? null : 'The rooms are still loading.')}
+      onDone={onDone}
+      onClose={onClose}
+    >
+      <RoomChoice rooms={rooms} choice={choice} onChange={setChoice} />
+    </ApiForm>
+  )
+}
+
+/** Its inputs have no names, so that the form does not post them; the choice goes in `fixed`. */
+function RoomChoice({ rooms, choice, onChange }) {
+  return (
+    <>
+      <Field label="Rooms">
+        <select value={choice.all ? 'all' : 'selected'} onChange={(event) => onChange({ ...choice, all: event.target.value === 'all' })}>
+          <option value="all">All rooms</option>
+          <option value="selected">Selected rooms</option>
+        </select>
+      </Field>
+      {!choice.all && rooms?.length > 0 && (
+        <div role="group" aria-label="Selected rooms">
+          {rooms.map((room) => (
+            <Check
+              key={room.roomKey}
+              label={`${room.roomName}, ID ${room.roomId}`}
+              checked={choice.keys.includes(room.roomKey)}
+              onChange={(on) => onChange(withRoom(choice, room.roomKey, on))}
+            />
+          ))}
+        </div>
       )}
     </>
   )

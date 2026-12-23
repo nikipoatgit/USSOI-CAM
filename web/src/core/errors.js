@@ -32,7 +32,7 @@ export function fromProtoError(error, requestId = '') {
 }
 
 /** Says why ICE found no path, as far as this browser can tell. */
-export function explainNoUdpPath({ turnServer, hasIceServers, localTypes, remoteTypes }) {
+export function explainNoUdpPath({ turnServer, hasIceServers, hasTurn, localTypes, remoteTypes }) {
   let why
   if (turnServer === 'none') {
     why = 'You chose no TURN server, so video needs a direct path. Set "TURN server" to Automatic in the video settings.'
@@ -42,6 +42,10 @@ export function explainNoUdpPath({ turnServer, hasIceServers, localTypes, remote
     why = 'The phone offered no network address. Its network may be down.'
   } else if (!localTypes.has('srflx') && !localTypes.has('relay')) {
     why = 'This browser could not reach the STUN or TURN server. Its network probably blocks UDP.'
+  } else if (hasTurn && !localTypes.has('relay')) {
+    why = 'The TURN server did not answer or refused the login. Choose another one in the video settings, or ask an admin to check it.'
+  } else if (hasTurn) {
+    why = 'The TURN server answered, but the phone could not be reached through it. Choose another one, or ask an admin to check it.'
   } else {
     why = 'One of the two networks blocks direct UDP. Use another network, or let an admin add a TURN server in the settings.'
   }

@@ -218,7 +218,8 @@ public final class Server implements AutoCloseable {
         if (!users.isEmpty().join()) return;
         String password = Tokens.random(12);
         String hash = passwords.hash(password).join();
-        users.add(new UserStore.User("admin", "Administrator", Role.ADMIN, System.currentTimeMillis(), hash)).join();
+        users.add(new UserStore.User("admin", "Administrator", Role.ADMIN, System.currentTimeMillis(), hash),
+                UserStore.Rooms.ALL).join();
         // Printed, not logged, so it does not end up in a log file.
         System.out.println("\n  First start. Log in with user \"admin\" and password \"" + password
                 + "\"\n  It is shown only once. Change it on the admin page.\n");
