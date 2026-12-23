@@ -1,6 +1,6 @@
 # USSOI
 
-Turns an Android phone into a UAV camera and telemetry node, with a ground station to watch and control it from a browser.
+Turns an Android phone into a UAV camera and telemetry node, with a ground station to watch and control it from a browser. Video goes straight from the phone to the browser over UDP; telemetry, controls and the serial data of a flight controller go through the ground station.
 
 | Folder | Contents |
 |---|---|
@@ -9,6 +9,8 @@ Turns an Android phone into a UAV camera and telemetry node, with a ground stati
 | [`web/`](web/) | Browser interface, React |
 | [`proto/`](proto/) | Messages the three parts exchange |
 
-App releases are on the [Releases page](https://github.com/nikipoatgit/USSOI-CAM/releases).
+To start, set up the [ground station](server/README.md), then the [phone app](android/README.md). Both must have the same version.
+
+Releases are on the [Releases page](https://github.com/nikipoatgit/USSOI-CAM/releases). Those of the ground station are tagged `server-x.y.z`; the others are the app.
 
 Licensed under the terms in [LICENSE](LICENSE).

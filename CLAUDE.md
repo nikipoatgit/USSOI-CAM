@@ -1,6 +1,6 @@
 # USSOI
 
-A phone (UAV camera and telemetry node) streams video, telemetry and USB/Bluetooth serial data to a ground station, which relays it to browsers. This is the only active repo; the old `GS_For_USSOI` was imported here at commit d0f302b and is being retired.
+A phone (UAV camera and telemetry node) sends telemetry and USB/Bluetooth serial data to a ground station, which relays them to browsers and serial tools. Video goes straight from the phone to the browser. This is the only active repo; the old `GS_For_USSOI` was imported here at commit d0f302b and is being retired.
 
 ## Layout
 
@@ -29,7 +29,8 @@ A phone (UAV camera and telemetry node) streams video, telemetry and USB/Bluetoo
 
 Decided:
 - **3.0.0 is the next version** and the first real release; everything before it (1.x, 2.x) was a prototype. Work happens on the `v3` branch and `main` stays stable until 3.0.0 is ready.
-- One version number for all parts. Change it together in `android/app/build.gradle.kts` (`versionName`, and `versionCode` = major*10000 + minor*100 + patch), `SaveInputFields.USSOI_version`, `server/build.gradle` and `web/package.json` (with its lock file).
+- One version number for all parts. Change it together in `android/app/build.gradle.kts` (`versionName`, and `versionCode` = major*10000 + minor*100 + patch), `server/build.gradle` and `web/package.json` (with its lock file). The app and the server read their own version from the build; it is written nowhere else.
+- App and server releases share this repository. Server releases are tagged `server-x.y.z`, so that the app's update check skips them; app releases are tagged `x.y.z`.
 - **Two video modes, both over UDP and never through the server:** `WEBRTC` (adaptive, with audio) and `H264_UDP` (MediaCodec H.264 over an unreliable WebRTC data channel, for high frame rates). If there is no UDP path the stream fails; there is no fallback. Video over WebSocket and the JPEG mode are removed.
 - **State machines** drive the connection, stream, recording and tunnels; state is pushed as snapshots, never guessed from replies.
 - Must work on a LAN, on a public VPS and behind a Cloudflare tunnel.
@@ -37,6 +38,5 @@ Decided:
 - One repo, with the four folders above.
 - The whole application will be redesigned, **Android first**; the server and web then follow the Android design.
 - Internal messages move to Protocol Buffers, with the schema in `proto/` as the single source for all sides.
-
 - Control messages, telemetry and signalling are protobuf over the WebSockets. Serial tunnel bytes stay raw; login, rooms and admin stay JSON. No compatibility with 1.x and 2.x apps.
 - One stream owner at a time per phone.
