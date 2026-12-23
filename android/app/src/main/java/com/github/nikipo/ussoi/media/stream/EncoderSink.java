@@ -50,10 +50,16 @@ final class EncoderSink implements VideoSink {
     void release() {
         if (egl == null) return;
         withOwnContext(() -> {
-            if (egl.hasSurface()) egl.makeCurrent();
-            drawer.release();
-            shader.release();
-            egl.release();
+            try {
+                if (egl.hasSurface()) egl.makeCurrent();
+                drawer.release();
+                shader.release();
+            } catch (RuntimeException e) {
+                // The encoder is released first, and some graphics drivers refuse a surface without its owner.
+                MediaLog.w("encoder", "", "Cannot free the drawing objects", e);
+            } finally {
+                egl.release();
+            }
         });
         egl = null;
     }
