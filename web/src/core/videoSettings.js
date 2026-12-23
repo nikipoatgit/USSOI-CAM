@@ -29,13 +29,22 @@ export function fitVideo(cameras, wanted, highSpeed) {
   return { cameraId: camera.cameraId, width: size.width, height: size.height, fps: rate, bitrateBps: wanted.bitrateBps ?? 0 }
 }
 
+/**
+ * What a recording uses: the size of the stream, unless the operator chose its own.
+ * The camera is always the stream's, because the phone opens only one.
+ */
+export function recordingVideo(cameras, choices, stream) {
+  if (!stream || !choices.recordOwn) return stream
+  return fitVideo(cameras, { ...choices.record, cameraId: stream.cameraId }, true)
+}
+
 /** High speed sizes exist for the MediaCodec path only. */
 export const allowsHighSpeed = (mode) => mode === StreamMode.H264_UDP
 
 const storageKey = (deviceId) => `ussoi.v3.video.${deviceId}`
 
 export function loadChoices(deviceId) {
-  const fallback = { mode: StreamMode.WEBRTC, audio: false, stream: {}, record: {}, recordAudio: false }
+  const fallback = { mode: StreamMode.WEBRTC, audio: false, stream: {}, recordOwn: false, record: {}, recordAudio: false }
   try {
     return { ...fallback, ...JSON.parse(localStorage.getItem(storageKey(deviceId))) }
   } catch {

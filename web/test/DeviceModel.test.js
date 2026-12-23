@@ -19,4 +19,11 @@ describe('DeviceModel', () => {
     expect(model.session.iceServers[0].username).toBe('new')
     model.stop()
   })
+  it('marks a failed command as retried once it is sent again', async () => {
+    const model = new DeviceModel({ url: 'ws://x', createSocket: () => ({ send() {}, close() {} }) })
+    await model.command('Reading', 'getInfo')
+    await model.command('Pausing', 'getInfo')
+    await model.command('Reading', 'getInfo')
+    expect(model.getView().events.map((event) => [event.command, Boolean(event.retried)])).toEqual([['Reading', true], ['Pausing', false], ['Reading', false]])
+  })
 })

@@ -1,6 +1,0 @@
-.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 7px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
-.item { display: flex; flex-direction: column; line-height: 1.35; }
-.item small { color: var(--text-muted); font-size: 11px; }
-.value { color: var(--text-strong); }
-.alert { color: var(--red); }
-.stale .item { opacity: 0.5; }

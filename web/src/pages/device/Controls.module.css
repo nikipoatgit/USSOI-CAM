@@ -1,0 +1,9 @@
+.controls { grid-area: controls; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px 4px; border-top: 1px solid var(--line); }
+.camera { width: auto; max-width: 160px; }
+.live { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: 16px; }
+
+@media (max-width: 900px) {
+  .controls { padding: 8px 12px 2px; }
+  .live { margin-left: 0; gap: 6px; }
+  .live button { padding: 0 10px; }
+}

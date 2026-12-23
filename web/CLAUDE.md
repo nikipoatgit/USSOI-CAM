@@ -21,10 +21,14 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/core/H264Player.js` | WebCodecs decoder and canvas; asks for keyframes |
 | `src/core/DeviceModel.js` | Joins the above into one immutable snapshot for `useSyncExternalStore` |
 | `src/core/gating.js` | Why each control is disabled, as operator text |
+| `src/core/notice.js` | Which event shows by itself above the controls |
+| `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
-| `src/ui/` | Shared Button, Card, Field, Badge, TopBar |
+| `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Details, Tunnels, Log, Map |
+| `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
+| `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu |
 | `src/hooks.js`, `src/RequireUser.jsx` | API polling, signed-in user, role guard |
 
 ## State machines
@@ -37,11 +41,22 @@ Both use `StateMachine.js`: a transition table, illegal events ignored and logge
   - If only the control link drops, the picture stays as long as the phone sends. When the link is back and the phone reports `OFF`, the same stream is started again.
   - Lost media goes to `RECOVERING` for 10 s, because the phone's reason or the news of a dropped control link may arrive after the media closed.
 
+## Look
+The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here:
+- **Device page:** the video is the page. Top line with the connection, then video, notices, controls and key values; all of it stays in view without scrolling. Everything else is in the side panel, closed by default, below the controls when narrow.
+- `global.css` has all colours. Only `State`, `.good`, `.warn`, `.bad` and `ErrorText` use green, amber and red, always with a word. The one main button of a page is `kind="primary"`; rarely used actions are `kind="plain"`.
+- No boxes: `.list` rows and `.group` parts are separated by a thin line. Add forms open on demand.
+- Text says why the main action is not possible (on the video, next to Start). Other disabled controls have a `reason` on hover, and controls that do not apply are left out.
+- Errors and warnings show above the controls until dismissed or tried again. State errors stay as long as the state.
+- Full screen covers the whole page, so that Stop, the recording and the connection stay in view.
+- Check a change at 390, 768 and 1400 px.
+
 ## Rules
+- The phone opens one camera for stream and recording, so both use the same choice; it cannot change while recording. A recording has the stream's size unless the operator sets its own.
 - Draw from `DeviceState`, never from what was clicked. Disabled buttons carry a `reason`.
 - Plain HTTP on a LAN is supported: do not use `crypto.randomUUID`, `navigator.clipboard` or other secure-context APIs. Only H264_UDP may need HTTPS, and it says so.
 - H264_UDP decoding runs on the main thread. A frame is lost when a packet more than 2 frames newer arrives; the decoder skips to a keyframe when it is more than 8 frames behind.
 - Styles are CSS modules. `global.css` holds only tokens and bare elements.
-- No third-party hosts except map tiles (Esri, OpenStreetMap), and the map loads only when the phone sends a location.
+- No third-party hosts except map tiles (Esri, OpenStreetMap), and the map loads only when its tab is opened and the phone sent a location.
 - Never log SDP, ICE credentials or tunnel tokens.
 - 64-bit proto fields are `bigint`; convert before arithmetic.

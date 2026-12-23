@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
-import { Card, ErrorText, Field } from '../ui/ui.jsx'
+import { Brand, Button, ErrorText, Field } from '../ui/ui.jsx'
 import ui from '../ui/ui.module.css'
-import css from './LoginPage.module.css'
 
 export default function LoginPage() {
   const navigate = useNavigate()
@@ -26,23 +25,20 @@ export default function LoginPage() {
 
   return (
     <main className={ui.centered}>
-      <div className={ui.brand}>
-        <img src="/ussoilogo.png" alt="" />
-        USSOI
-      </div>
-      <form className={css.form} onSubmit={signIn}>
-        <Card title="Sign in">
-          <Field label="User ID">
-            <input name="userId" autoComplete="username" autoCapitalize="none" required autoFocus />
-          </Field>
-          <Field label="Password">
-            <input name="password" type="password" autoComplete="current-password" required />
-          </Field>
-          <button type="submit" className={`${ui.button} ${ui.primary}`} disabled={busy}>
-            {busy ? 'Signing in…' : 'Sign in'}
-          </button>
-          <ErrorText>{error}</ErrorText>
-        </Card>
+      <h1>
+        <Brand />
+      </h1>
+      <form className={ui.form} onSubmit={signIn}>
+        <Field label="User ID">
+          <input name="userId" autoComplete="username" autoCapitalize="none" required autoFocus />
+        </Field>
+        <Field label="Password">
+          <input name="password" type="password" autoComplete="current-password" required />
+        </Field>
+        <ErrorText>{error}</ErrorText>
+        <button type="submit" className={`${ui.button} ${ui.primary}`} disabled={busy}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
       </form>
     </main>
   )

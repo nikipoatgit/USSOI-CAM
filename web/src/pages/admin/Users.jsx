@@ -1,113 +1,116 @@
 import { useState } from 'react'
 import { api } from '../../api.js'
 import { useApi, useUser } from '../../hooks.js'
-import { Badge, Button, Card, ErrorText, Field } from '../../ui/ui.jsx'
+import { Button, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
-import css from './AdminPage.module.css'
+
+const ROLES = { viewer: 'Viewer', operator: 'Operator', admin: 'Admin' }
 
 export default function Users() {
   const me = useUser().user
   const { data: users, error, reload } = useApi('/api/admin/users')
-  const [actionError, setActionError] = useState(null)
-  const [changing, setChanging] = useState(null)
+  const [removeError, setRemoveError] = useState(null)
+  const [open, setOpen] = useState(null) // the one open form: 'add', or the user whose password changes
+  const close = () => setOpen(null)
 
-  /** Runs one change and shows its outcome. Returns whether it worked. */
-  const change = async (path, body) => {
+  const remove = async (userId) => {
+    if (!window.confirm(`Remove user "${userId}"?`)) return
     try {
-      await api(path, body)
-      setActionError(null)
+      await api('/api/admin/users/remove', { userId })
+      setRemoveError(null)
       await reload()
-      return true
     } catch (failure) {
-      setActionError(failure.message)
-      return false
+      setRemoveError(failure.message)
     }
   }
-  const add = async (event) => {
-    event.preventDefault()
-    const form = event.target
-    if (await change('/api/admin/users/add', Object.fromEntries(new FormData(form)))) form.reset()
-  }
-  const setPassword = async (event) => {
-    event.preventDefault()
-    const password = new FormData(event.target).get('password')
-    if (await change('/api/admin/users/password', { userId: changing, password })) setChanging(null)
-  }
-  const remove = (userId) => window.confirm(`Remove user "${userId}"?`) && change('/api/admin/users/remove', { userId })
 
   return (
     <>
-      <ErrorText>{actionError ?? error}</ErrorText>
-      <Card title="Users">
-        <div className={ui.tableWrap}>
-          <table className={ui.table}>
-            <thead>
-              <tr>
-                <th>User ID</th>
-                <th>Name</th>
-                <th>Role</th>
-                <th>Created</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {users?.map((user) => (
-                <tr key={user.userId}>
-                  <td>{user.userId}</td>
-                  <td>{user.name}</td>
-                  <td>
-                    <Badge tone={user.role.toLowerCase() === 'admin' ? 'warn' : 'neutral'}>{user.role.toLowerCase()}</Badge>
-                  </td>
-                  <td>{user.createdAt ? new Date(user.createdAt).toLocaleDateString() : ''}</td>
-                  <td>
-                    <span className={css.actions}>
-                      <Button onClick={() => setChanging(user.userId)}>Password</Button>
-                      <Button kind="danger" reason={user.userId === me.userId && 'You cannot remove yourself.'} onClick={() => remove(user.userId)}>
-                        Remove
-                      </Button>
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <ErrorText>{removeError ?? error}</ErrorText>
+      <ul className={ui.list}>
+        {users?.map((user) => (
+          <li key={user.userId}>
+            <div className={ui.row}>
+              <span className={ui.rowMain}>
+                <strong>{user.name}</strong>
+                <small>
+                  {ROLES[user.role.toLowerCase()]}, ID {user.userId}
+                  {user.createdAt && `, added ${new Date(user.createdAt).toLocaleDateString()}`}
+                </small>
+              </span>
+              <Button kind="plain" aria-label={`Change password of ${user.userId}`} onClick={() => setOpen(user.userId)}>
+                Password
+              </Button>
+              {user.userId !== me.userId && (
+                <Button kind="plain" aria-label={`Remove ${user.userId}`} onClick={() => remove(user.userId)}>
+                  Remove
+                </Button>
+              )}
+            </div>
+            {open === user.userId && (
+              <UserForm label="Set password" path="/api/admin/users/password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
+                <Field label={`New password for ${user.userId}`}>
+                  <input name="password" type="password" autoComplete="new-password" required autoFocus />
+                </Field>
+              </UserForm>
+            )}
+          </li>
+        ))}
+      </ul>
+      {open !== 'add' && (
+        <div>
+          <Button onClick={() => setOpen('add')}>Add user</Button>
         </div>
-      </Card>
-      {changing && (
-        <Card title={`New password for ${changing}`} extra={<Button onClick={() => setChanging(null)}>Cancel</Button>}>
-          <form key={changing} className={ui.formRow} onSubmit={setPassword}>
-            <Field label="Password">
-              <input name="password" type="password" autoComplete="new-password" required autoFocus />
-            </Field>
-            <button type="submit" className={`${ui.button} ${ui.primary}`}>
-              Set password
-            </button>
-          </form>
-        </Card>
       )}
-      <Card title="Add a user">
-        <form className={ui.formRow} onSubmit={add} autoComplete="off">
-          <Field label="User ID">
-            <input name="userId" required />
-          </Field>
+      {open === 'add' && (
+        <UserForm label="Add user" path="/api/admin/users/add" onDone={reload} onClose={close}>
           <Field label="Name">
-            <input name="name" required />
+            <input name="name" required autoFocus />
+          </Field>
+          <Field label="User ID">
+            <input name="userId" autoCapitalize="none" required />
           </Field>
           <Field label="Password">
             <input name="password" type="password" autoComplete="new-password" required />
           </Field>
           <Field label="Role">
             <select name="role" defaultValue="viewer">
-              <option value="viewer">viewer: watch data only</option>
-              <option value="operator">operator: control phones</option>
-              <option value="admin">admin: everything</option>
+              <option value="viewer">Viewer: watch data only</option>
+              <option value="operator">Operator: control phones</option>
+              <option value="admin">Admin: everything</option>
             </select>
           </Field>
-          <button type="submit" className={`${ui.button} ${ui.primary}`}>
-            Add user
-          </button>
-        </form>
-      </Card>
+        </UserForm>
+      )}
     </>
+  )
+}
+
+/** Sends its fields together with `fixed`, and closes when that worked. */
+function UserForm({ label, path, fixed, onDone, onClose, children }) {
+  const [error, setError] = useState(null)
+  const submit = async (event) => {
+    event.preventDefault()
+    try {
+      await api(path, { ...fixed, ...Object.fromEntries(new FormData(event.target)) })
+      await onDone()
+      onClose()
+    } catch (failure) {
+      setError(failure.message)
+    }
+  }
+  return (
+    <form className={ui.form} onSubmit={submit} autoComplete="off" aria-label={label}>
+      {children}
+      <ErrorText>{error}</ErrorText>
+      <div className={ui.actions}>
+        <Button type="submit" kind="primary">
+          {label}
+        </Button>
+        <Button kind="plain" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   )
 }

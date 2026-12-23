@@ -1,5 +1,0 @@
-.tunnel { display: flex; flex-direction: column; gap: 6px; }
-.tunnel + .tunnel { padding-top: 10px; border-top: 1px solid var(--line); }
-.head { display: flex; align-items: center; gap: 8px; }
-.head > :first-child { flex: 1; min-width: 0; color: var(--text-strong); overflow-wrap: anywhere; }
-.url { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 6px; font-size: 12px; }

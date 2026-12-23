@@ -1,7 +1,10 @@
-.roomTools { display: flex; align-items: center; gap: 12px; }
-.devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-.devices:empty { display: none; }
-.device { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 11px 12px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); }
-.device:hover { border-color: var(--blue); }
-.device strong { color: var(--text-strong); font-weight: 600; overflow-wrap: anywhere; }
-.device > :last-child { grid-column: 1 / -1; font-size: 12px; }
+.room { display: flex; flex-direction: column; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--control-height); }
+.head h2 { min-width: 0; overflow-wrap: anywhere; }
+.head > :last-child:not(h2) { margin-right: -10px; }
+.head h2 span { font-weight: 400; }
+.phone { display: flex; align-items: center; gap: 16px; min-height: 60px; margin: 0 -12px; padding: 8px 12px; border-radius: var(--radius); }
+.phone:hover { background: var(--control); }
+.name { flex: 1; min-width: 0; color: var(--text-strong); font-size: 16px; overflow-wrap: anywhere; }
+.hint { padding: 12px 0; border-top: 1px solid var(--line); }
+.hint p { max-width: 60ch; }
