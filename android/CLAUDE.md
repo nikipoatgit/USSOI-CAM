@@ -23,7 +23,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 - `local.properties` with `sdk.dir` is required and gitignored. SDK platform 36 must be installed; platform 37 alone does not work.
 - **There are no tests and no CI.** `app/src` contains only `main`, so verify changes on a device.
 - Minify is off and `proguard-rules.pro` is the template. Turning on R8 will need keep rules.
-- `versionCode` / `versionName` are still `1` / `1.0`. The version the user sees is `SaveInputFields.USSOI_version`, which `VersionChecker` compares with the latest GitHub release of `USSOI-CAM`. The server now shares that repo, so a server release marked "latest" would look like an app update.
+- The version is in two places that must match: `versionName` in `app/build.gradle.kts` and `SaveInputFields.USSOI_version`, the one the user sees, which `VersionChecker` compares with the latest GitHub release of `USSOI-CAM`. The server now shares that repo, so a server release marked "latest" would look like an app update.
 
 Dependencies in use: okhttp 5.1.0, usb-serial-for-android 3.9.0, Android-Bluetooth-Library 1.0.4 (`com.psp`), stream-webrtc-android 1.3.9 (`org.webrtc`), security-crypto, material, lifecycle-service, media3-common (only for `@UnstableApi`).
 Declared but never imported: RootEncoder, CameraX, gson, Compose. Before removing `activity-compose`, note that `EdgeToEdge` and the activity-result APIs come from `androidx.activity`; keep an explicit dependency on it.

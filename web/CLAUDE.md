@@ -8,7 +8,7 @@ React 19 + Vite 7 + react-router-dom 7, plain JSX. Login, rooms, the device page
 ## Build
 Run from `web/`: `npm ci`, then `npm run build`. Lint with `npm run lint`. There are no tests.
 
-- **`dist/` is committed and is what the server serves**, from `../../web/dist` relative to `server/app`. No Gradle task builds it. After changing `src/`, rebuild and commit `dist/` too.
+- **`dist/` is committed and is what the server serves**, from `../web/dist` relative to `server/`. No Gradle task builds it. After changing `src/`, rebuild and commit `dist/` too.
 - `npm run dev` has no proxy in `vite.config.js`, so it cannot reach `/api` or `/ws` on the Java server.
 
 ## Directory map (`src/`)

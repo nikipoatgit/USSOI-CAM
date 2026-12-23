@@ -10,17 +10,17 @@ Run from `server/`, and open `server/` (not the repo root) in IntelliJ.
 
 | Task | Command |
 |---|---|
-| Build | `./gradlew :app:build` |
-| Run | `./gradlew :app:run` (main class `ussoi.Main`) |
+| Build | `./gradlew build` |
+| Run | `./gradlew run` (main class `ussoi.Main`) |
 
-- **No automated tests.** The Gradle `test` task is disabled. `app/src/test/java/ussoi/Main.java` is a stub.
-- **The working directory must be `server/app`.** The database is `data/users.db` (created at first start, gitignored, never commit it) and static files are `../../web/dist`, both relative. Gradle `run` sets this correctly.
+- **No automated tests.** The Gradle `test` task is disabled. `src/test/java/ussoi/Main.java` is a stub.
+- **The working directory must be `server/`.** The database is `data/users.db` (created at first start, gitignored, never commit it) and static files are `../web/dist`, both relative. Gradle `run` sets this correctly.
 - **All configuration is constants in `UssoiStrings.java`.** There are no arguments, env vars or config file. Ports are 80 and 443, which usually need elevated rights on Linux.
 - With `HTTPS_ENABLED = true`, `Main` loads the certificate files before binding port 80. A machine without them cannot start the server. Set it to `false` for local work.
-- Versions: Gradle 9.3.1, Netty 4.2.10, Jackson 2.17.1, sqlite-jdbc 3.45.1.0. `gradle/libs.versions.toml` is unused; dependencies are inline in `app/build.gradle`.
+- Versions: Gradle 9.3.1, Netty 4.2.10, Jackson 2.17.1, sqlite-jdbc 3.45.1.0. `gradle/libs.versions.toml` is unused; dependencies are inline in `build.gradle`.
 
 ## Directory map
-Java root: `app/src/main/java/ussoi/`
+Single Gradle project, no submodules. Java root: `src/main/java/ussoi/`
 
 | Path | Contents |
 |---|---|
@@ -185,7 +185,7 @@ sequenceDiagram
 - The session cookie is `HttpOnly; SameSite=Strict`, 7 days, without `Secure`. The server never expires sessions.
 
 ## Database
-SQLite at `app/data/users.db`. Tables are created in `Database.init()` with `CREATE TABLE IF NOT EXISTS`; there are no migrations.
+SQLite at `data/users.db`. Tables are created in `Database.init()` with `CREATE TABLE IF NOT EXISTS`; there are no migrations.
 
 | Table | Use |
 |---|---|

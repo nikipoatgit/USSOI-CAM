@@ -28,12 +28,16 @@ A phone (UAV camera and telemetry node) streams video, telemetry and USB/Bluetoo
 ## Direction
 
 Decided:
+- **3.0.0 is the next version** and the first real release; everything before it (1.x, 2.x) was a prototype. Work happens on the `v3` branch and `main` stays stable until 3.0.0 is ready.
+- One version number for all parts. Change it together in `android/app/build.gradle.kts` (`versionName`, and `versionCode` = major*10000 + minor*100 + patch), `SaveInputFields.USSOI_version`, `server/build.gradle` and `web/package.json` (with its lock file).
+- **WebRTC is the only video mode in 3.0.0.** Other ways of streaming come later, so keep the design open for them.
+- Proper debugging support and versioning on every side, including the messages. The web UI's look is discussed later.
 - One repo, with the four folders above.
 - The whole application will be redesigned, **Android first**; the server and web then follow the Android design.
 - Internal messages move to Protocol Buffers, with the schema in `proto/` as the single source for all sides.
 
 Not decided, ask the owner:
-- Which features, stream modes and tunnels stay in the redesign.
+- Which other features stay, and whether the H264 and HFH264 code is deleted or parked.
 - What moves to protobuf. Suggested: commands, telemetry and signalling over the existing WebSockets; video and tunnel bytes stay raw; login, rooms and admin stay JSON.
 - Whether old app versions must keep working.
 - Whether several people can watch over WebRTC at once.

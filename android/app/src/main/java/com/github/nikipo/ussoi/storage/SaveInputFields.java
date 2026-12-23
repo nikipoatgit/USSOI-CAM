@@ -21,7 +21,7 @@ public  class SaveInputFields {
     // --- General Preferences ---
     static final String PREFS_NAME    = "UsbAppPrefs";
     // todo UPDATE TO 2.1.0 LEGACY and chaneg pref name
-    public static final String USSOI_version  = "2.0.1";
+    public static final String USSOI_version  = "3.0.0";
     public static final String PREF_LOG_URI = "LOG_FOLDER_URI";
 
     // --- Network & Connectivity ---
