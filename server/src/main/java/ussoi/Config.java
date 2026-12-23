@@ -2,6 +2,9 @@ package ussoi;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -19,6 +22,7 @@ public record Config(
         boolean tlsEnabled, int tlsPort, Path tlsCert, Path tlsKey, boolean tlsRedirectHttp,
         Proxy proxy, Path webRoot, Path dataDir,
         List<String> stunUrls, List<String> turnUrls, String turnSecret,
+        boolean lanAnnounce, String lanName,
         String logLevel) {
 
     /** Whose word is taken for a visitor's address: nobody's, cloudflared's, or that of a proxy like nginx or Caddy. */
@@ -26,9 +30,13 @@ public record Config(
 
     private static final Set<String> KEYS = Set.of(
             "http.port", "http.bind", "tls.enabled", "tls.port", "tls.cert", "tls.key", "tls.redirectHttp",
-            "trustProxy", "web.root", "data.dir", "ice.stun", "ice.turn.urls", "ice.turn.secret", "log.level");
+            "trustProxy", "web.root", "data.dir", "ice.stun", "ice.turn.urls", "ice.turn.secret",
+            "lan.announce", "lan.name", "log.level");
     private static final Set<String> LOG_LEVELS = Set.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
     private static final String DEFAULT_STUN = "stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478";
+
+    /** mDNS allows 63 bytes, and " (2)" is added when two servers have the same name. */
+    private static final int MAX_LAN_NAME = 55;
 
     public static final class InvalidConfig extends Exception {
         InvalidConfig(List<String> problems) {
@@ -76,6 +84,7 @@ public record Config(
                 Path.of(p.required("web.root", "../web/dist")), Path.of(p.required("data.dir", "data")),
                 p.urls("ice.stun", DEFAULT_STUN, "stun:", "stuns:"), p.urls("ice.turn.urls", "", "turn:", "turns:"),
                 p.text("ice.turn.secret", ""),
+                p.bool("lan.announce", true), p.required("lan.name", computerName()),
                 p.text("log.level", "INFO").toUpperCase(Locale.ROOT));
 
         if (tls) {
@@ -92,11 +101,23 @@ public record Config(
         }
         if (contains(config.webRoot, config.dataDir)) p.problems.add(published("data.dir"));
         if (tls && contains(config.webRoot, config.tlsKey)) p.problems.add(published("tls.key"));
+        if (config.lanName.getBytes(StandardCharsets.UTF_8).length > MAX_LAN_NAME) {
+            p.problems.add("lan.name is too long, use at most " + MAX_LAN_NAME + " letters");
+        }
         if (!LOG_LEVELS.contains(config.logLevel)) {
             p.problems.add("log.level must be one of TRACE, DEBUG, INFO, WARN, ERROR");
         }
         if (!p.problems.isEmpty()) throw new InvalidConfig(p.problems);
         return config;
+    }
+
+    private static String computerName() {
+        try {
+            String name = Text.clean(InetAddress.getLocalHost().getHostName().split("\\.")[0], MAX_LAN_NAME);
+            return name.isEmpty() || name.equals("localhost") ? "USSOI" : name;
+        } catch (UnknownHostException e) {
+            return "USSOI";
+        }
     }
 
     private static String published(String what) {

@@ -34,17 +34,21 @@ import ussoi.device.IceServers;
 import ussoi.http.HttpHandler;
 import ussoi.http.Routes;
 import ussoi.http.SocketGate;
+import ussoi.lan.LanAddresses;
+import ussoi.lan.LanAnnouncer;
 import ussoi.tunnel.Tunnels;
 import ussoi.ws.CloseCode;
 import ussoi.ws.OpenLogins;
 import ussoi.ws.SocketHandler;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /** Builds the parts, connects them and opens the ports. */
 public final class Server implements AutoCloseable {
@@ -60,6 +64,8 @@ public final class Server implements AutoCloseable {
     private final EventLoopGroup acceptor = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
     private final EventLoopGroup loops = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
     private final ChannelGroup connections = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
+    /** Null when nothing is announced. */
+    private LanAnnouncer lan;
     private int httpPort;
     private boolean closed;
 
@@ -103,6 +109,20 @@ public final class Server implements AutoCloseable {
         }
         httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, site,
                 config.proxy(), config.tlsRedirectHttp() ? tlsPort : 0));
+        if (!config.tlsRedirectHttp()) openToLan();
+    }
+
+    /** Phones do not trust a self-signed certificate, so only plain HTTP is offered on the LAN. */
+    private void openToLan() throws IOException {
+        InetAddress bind = new InetSocketAddress(config.httpBind(), httpPort).getAddress();
+        if (bind.isLoopbackAddress()) return;
+        String urls = LanAddresses.find(bind).stream().map(a -> "http://" + a.getHostAddress() + ":" + httpPort)
+                .collect(Collectors.joining("  "));
+        if (!urls.isEmpty()) log.info("on this network: {}", urls);
+        if (config.lanAnnounce()) {
+            lan = new LanAnnouncer(bind, config.lanName(), httpPort);
+            lan.start();
+        }
     }
 
     /** The real port, also when the configuration says 0. */
@@ -116,6 +136,7 @@ public final class Server implements AutoCloseable {
         if (closed) return;
         closed = true;
         log.info("stopping");
+        if (lan != null) lan.stop();
         for (Channel channel : connections) {
             if (channel.pipeline().get(HttpServerCodec.class) == null && channel.parent() != null) {
                 SocketHandler.close(channel, CloseCode.GOING_AWAY, "server is stopping");
@@ -129,6 +150,7 @@ public final class Server implements AutoCloseable {
         fileReader.shutdown();
         passwords.close();
         db.close();
+        if (lan != null) lan.awaitStopped(3, TimeUnit.SECONDS);
     }
 
     private int listen(String scheme, int port, SslContext tls, HttpHandler.Shared shared) throws IOException {

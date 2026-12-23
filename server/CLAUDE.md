@@ -39,6 +39,7 @@ Java root: `src/main/java/ussoi/`
 | `device/DeviceSession` | One phone and its browsers: requests, pushes, signalling, stream owner |
 | `device/DeviceLink`, `PendingRequests`, `IceServers` | Online state machine, unanswered requests, STUN and TURN with 12 h credentials |
 | `tunnel/` | Raw serial relay with its state machine and backpressure |
+| `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
 | `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore`, `EventLog` |
 
 ## HTTP
@@ -81,6 +82,7 @@ Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}`
 - Each `DeviceSession` and each `Tunnel` belongs to one event loop. Their public methods only hand over to it with `loop.execute`, so their fields need no locks. Do not touch the fields from a callback of the database.
 - Peers live on other loops. `Peer.send`, `Peer.close` and `SocketHandler.close` may be called from any thread.
 - One thread `db` runs all SQL (`Database.call`). Two `crypto-` threads do PBKDF2 and RSA behind a queue of 64; when that is full the caller gets 503. Two `files-` threads read web files.
+- One thread `lan` does all mDNS work, because JmDNS blocks for seconds. The goodbye runs while the server stops and may delay the exit by 3 s at most.
 - Tunnel payloads are reference counted: `Tunnel.received` takes over one reference.
 - Stopping: sockets first, so the sessions can save their state, then the loops, the database last.
 
@@ -97,6 +99,13 @@ flowchart LR
 - `DeviceLink`: `OFFLINE -> GREETING -> READY`. Online means the socket is open. Anything the phone sends before `DeviceHello` is ignored.
 - `Tunnel`: `IDLE, PHONE_ONLY, CONTROLLER_ONLY, LINKED`. If one side is slow the other is not read, so no byte is lost between phone and controller. Bytes from a controller are thrown away while no phone is there: a flight controller must not get old commands later. A slow listener is disconnected.
 - Stream and recording states belong to the phone. The server stores and forwards them and never invents one.
+
+## LAN announcement
+- What is announced is in `../proto/README.md`. Each address has its own JmDNS, which announces only that address on its own interface, so a phone on the hotspot never gets the Ethernet address.
+- The network is read again every 10 s. An address that went away ends its announcement, a new or failed one is started, and a lasting problem is logged once.
+- Docker, virtual machine and VPN interfaces are left out by name in `LanAddresses`, because Java cannot tell them from a real network.
+- The mDNS host name is `ussoi-<address>-<port>`, not the computer's name, which Avahi or another server on the same computer may use.
+- A server whose name is taken appears as `name (2)`. JmDNS does this.
 
 ## Data
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
@@ -117,7 +126,8 @@ JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 
 | Test | Covers |
 |---|---|
-| `ServerIntegrationTest` | A real server on a free port with `TestSocket` clients: login rules, requests, signalling, restart, tunnels, ended logins, removed devices, foreign origins |
+| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, restart, tunnels, ended logins, removed devices, foreign origins |
+| `lan/LanTest` | Which addresses are announced, and when. It sends nothing |
 | `tunnel/TunnelTest` | Replacing, listeners, backpressure |
 | `device/DeviceLogicTest`, `http/HttpLogicTest`, `auth/AuthTest`, `db/DatabaseTest`, `ConfigTest` | One class at a time, without a server |
 

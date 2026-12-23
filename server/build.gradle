@@ -21,6 +21,7 @@ dependencies {
     implementation "com.google.protobuf:protobuf-java:$protobufVersion"
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.1'
     implementation 'org.xerial:sqlite-jdbc:3.45.1.0'
+    implementation 'org.jmdns:jmdns:3.6.5'
     implementation 'org.slf4j:slf4j-api:2.0.9'
     runtimeOnly 'ch.qos.logback:logback-classic:1.4.14'
 

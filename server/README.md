@@ -19,7 +19,7 @@ Open <http://localhost:8080>.
 Then:
 
 1. On the home page, **add a room** with an ID and a password of at least 8 characters.
-2. In the phone app, enter the address of this server, the room ID and the room password, and press **Start**. The phone appears in the room.
+2. In the phone app, pick this server from the list, or type its address if it is not there. Enter the room ID and the room password, and press **Start**. The phone appears in the room.
 3. Under **Admin > Users**, add accounts for other people:
 
 | Role | May |
@@ -44,6 +44,7 @@ Copy `server.properties.example` to `server.properties` in the folder you start 
 | `ice.stun` | Google and Cloudflare | STUN servers, comma separated. Empty for none |
 | `ice.turn.urls`, `ice.turn.secret` | | Your TURN server and its shared secret |
 | `web.root`, `data.dir` | `../web/dist`, `data` | Web interface, and the database. Everything in `web.root` is public, so the server refuses to start if `data.dir`, the TLS key or the config file is inside it |
+| `lan.announce`, `lan.name` | `true`, the computer's name | Let phones on the same network find this server, and the name they show |
 | `log.level` | `INFO` | `DEBUG` shows more. The log goes to the console |
 
 Relative paths start at the folder you run the server from.
@@ -58,7 +59,7 @@ Relative paths start at the folder you run the server from.
 
 ### LAN
 
-The defaults are enough. Give the phone `http://<server ip>:8080`, and allow TCP port 8080 in the firewall of the server. Plain HTTP is not encrypted, so use it only on a network you trust.
+The defaults are enough. The server announces itself, so phones on the same network, or on a hotspot of this computer, list it by name. At the start it also prints its addresses on the network, for browsers and for typing into a phone. Allow TCP port 8080 and UDP port 5353 (for the announcement) in the firewall of the server. Plain HTTP is not encrypted, so use it only on a network you trust.
 
 Browsers allow the *H.264 over UDP* mode only over HTTPS or on `localhost`. To use it from another computer, make a certificate:
 
@@ -167,6 +168,7 @@ Both are WebSocket addresses that carry the raw serial bytes, so the ground cont
 |---|---|
 | "cannot listen on ..." | Another program uses the port, or it is below 1024 |
 | "The web UI is not built" | Start the server from `server/`, or set `web.root` |
+| The phone does not list the server | Both must be on the same network, and UDP port 5353 must be open. Guest Wi-Fi often keeps devices apart. Typing the address works without the list. With `tls.redirectHttp=true`, `http.bind=127.0.0.1` or `lan.announce=false` nothing is announced |
 | Phone online, "No UDP path" | The message names the likely cause. A TURN server usually helps |
 | H.264 mode greyed out | Open the page over HTTPS, in a current Chrome or Edge |
 | "Too many attempts" | Wait 5 minutes |
