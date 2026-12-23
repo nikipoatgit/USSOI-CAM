@@ -11,7 +11,7 @@ import { readTotals, summarise } from '../src/core/streamStats.js'
 import { readings } from '../src/core/telemetry.js'
 import { Rates, fitMode, fitVideo, loadChoices, recordingVideo, saveChoices, sizesOf, withTurn } from '../src/core/videoSettings.js'
 import { DeviceEvent_Level as Level, RecordingState_Phase as RecPhase, Role, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
-import Settings from '../src/pages/device/Settings.jsx'
+import Network from '../src/pages/device/Network.jsx'
 
 const camera = {
   cameraId: '0',
@@ -60,27 +60,24 @@ describe('saved choices', () => {
   })
 })
 
-describe('TURN server field', () => {
+describe('Network tab', () => {
   const field = (turnServer, turnServers, viewer = false) => {
-    const stream = { cameraId: '0', width: 1280, height: 720, fps: 30, bitrateBps: 0 }
-    const choices = { cameras: [camera], modes: ['webrtc'], mode: 'webrtc', stream, record: stream, turnServer, turnServers }
-    const html = renderToStaticMarkup(createElement(Settings, { reasons: { viewer }, choices }))
-    const part = html.split('TURN servers')[1]?.split(/<label class="[^"]*">Resolution|<\/section>/)[0] ?? ''
-    const items = part.match(/<option.*?<\/option>|<label[^>]*><input[^>]*type="checkbox".*?<\/label>/g) ?? []
+    const html = renderToStaticMarkup(createElement(Network, { reasons: { viewer }, choices: { turnServer, turnServers } }))
+    const items = html.match(/<option.*?<\/option>|<label[^>]*><input[^>]*type="checkbox".*?<\/label>/g) ?? []
     return items.map((item) => item.replace(/<.*?>/g, '') + (/ (selected|checked)=/.test(item) ? ' *' : ''))
   }
   const office = { id: '7', name: 'Office' }
   const home = { id: '9', name: 'Home' }
   it('offers all, some or none', () => {
-    expect(field('auto', [office]).slice(0, 3)).toEqual(['All servers *', 'Selected servers', 'None (direct only)'])
-    expect(field('9', [office, home]).slice(0, 5)).toEqual(['All servers', 'Selected servers *', 'None (direct only)', 'Office', 'Home *'])
+    expect(field('auto', [office])).toEqual(['All servers *', 'Selected servers', 'None (direct only)'])
+    expect(field('9', [office, home])).toEqual(['All servers', 'Selected servers *', 'None (direct only)', 'Office', 'Home *'])
   })
   it('keeps a removed server ticked', () => {
-    expect(field('7,8', [office]).slice(3, 5)).toEqual(['Office *', 'Removed server *'])
+    expect(field('7,8', [office])).toEqual(['All servers', 'Selected servers *', 'None (direct only)', 'Office *', 'Removed server *'])
   })
-  it('is left out without a choice, and for viewers', () => {
+  it('offers nothing without servers, and to viewers', () => {
     expect(field('auto', [])).toEqual([])
-    expect(field('none', []).slice(0, 2)).toEqual(['All servers', 'None (direct only) *'])
+    expect(field('none', [])).toEqual(['All servers', 'None (direct only) *'])
     expect(field('7', [office], true)).toEqual([])
   })
   it('ticks and unticks', () => {

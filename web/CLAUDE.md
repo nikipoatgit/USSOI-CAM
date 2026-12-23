@@ -32,7 +32,7 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
 | `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone and draws with `Graph.jsx` |
-| `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Details, Tunnels, Log, Map |
+| `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Network (TURN servers of the stream), Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
 | `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
 | `src/hooks.js`, `src/RequireUser.jsx` | API polling, removing after a question, signed-in user, role guard |

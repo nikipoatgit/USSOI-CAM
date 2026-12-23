@@ -344,10 +344,10 @@ public final class DeviceSession {
             throw new Refusal(ErrorCode.ERROR_CODE_DEVICE_OFFLINE, "The phone is still connecting. Try again.");
         }
         if (!IceServers.isChoice(start.getTurnServer())) {
-            throw new Refusal(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "Choose a TURN server in the video settings.");
+            throw new Refusal(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "Choose a TURN server under Network.");
         }
         return ice.choose(start.getTurnServer(), browser.peerId()).orElseThrow(() -> new Refusal(ErrorCode.ERROR_CODE_NOT_FOUND,
-                "A TURN server you chose was removed. Choose again in the video settings."));
+                "A TURN server you chose was removed. Choose again under Network."));
     }
 
     /** The start_stream as the phone gets it. What the browser wrote in the fields of the server does not count. */

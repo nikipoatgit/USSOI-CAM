@@ -4,12 +4,13 @@ import ui from '../../ui/ui.module.css'
 import Details from './Details.jsx'
 import EventLog from './EventLog.jsx'
 import css from './Panel.module.css'
+import Network from './Network.jsx'
 import Settings from './Settings.jsx'
 import Tunnels from './Tunnels.jsx'
 
 const MapView = lazy(() => import('./MapView.jsx'))
 
-const TABS = { Settings, Details, Tunnels, Log: EventLog, Map: Location }
+const TABS = { Settings, Network, Details, Tunnels, Log: EventLog, Map: Location }
 
 /** Opens one tab of the panel; pressing it again closes the panel. */
 export function PanelTabs({ open, onOpen, tunnels }) {

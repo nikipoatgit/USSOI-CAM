@@ -61,7 +61,7 @@
 .rowActions { display: flex; margin: 0 -10px; }
 .row + .form { padding: 4px 0 20px; }
 
-.tabs { display: flex; margin: 0 -10px; }
+.tabs { display: flex; flex-wrap: wrap; margin: 0 -10px; }
 .tab { min-height: var(--control-height); padding: 0 10px; background: none; border: 0; border-radius: var(--radius); color: var(--text-muted); cursor: pointer; white-space: nowrap; }
 .tab:hover { color: var(--text-strong); }
 .tab[aria-expanded='true'], .tab[aria-pressed='true'] { background: var(--control); color: var(--text-strong); }
