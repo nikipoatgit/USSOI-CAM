@@ -1,0 +1,171 @@
+package com.github.nikipo.ussoi.tunnel;
+
+import android.content.Context;
+import android.hardware.usb.UsbManager;
+
+import com.github.nikipo.ussoi.control.Protocol;
+import com.github.nikipo.ussoi.control.RequestRouter;
+import com.github.nikipo.ussoi.control.Scheduler;
+import com.github.nikipo.ussoi.network.ServerAddress;
+import com.github.nikipo.ussoi.network.ServerSocket;
+import com.github.nikipo.ussoi.storage.Settings;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import okhttp3.OkHttpClient;
+import ussoi.v1.DeviceEvent;
+import ussoi.v1.Error;
+import ussoi.v1.ErrorCode;
+import ussoi.v1.Response;
+import ussoi.v1.TunnelState;
+
+/** The tunnels of one session, by id. Control thread only. */
+public final class TunnelManager implements RequestRouter.Tunnels {
+
+    public interface Listener {
+        void onTunnelsChanged();
+
+        void onEvent(DeviceEvent event);
+    }
+
+    private static final long RELEASE_LIMIT_MS = 7_000;
+
+    private final Context context;
+    private final Scheduler scheduler;
+    private final OkHttpClient client;
+    private final ServerAddress server;
+    private final Supplier<String> token;
+    private final Settings settings;
+    private final Listener listener;
+    private final UsbPermission usbPermission;
+    private final Map<String, Tunnel> tunnels = new LinkedHashMap<>();
+    private final Map<String, String> reportedProblems = new HashMap<>();
+
+    public TunnelManager(Context context, Scheduler scheduler, OkHttpClient client, ServerAddress server,
+                         Supplier<String> token, List<TunnelConfig> configs, Settings settings, Listener listener) {
+        this.context = context;
+        this.scheduler = scheduler;
+        this.client = client;
+        this.server = server;
+        this.token = token;
+        this.settings = settings;
+        this.listener = listener;
+        this.usbPermission = new UsbPermission(context);
+        for (TunnelConfig config : configs) {
+            tunnels.put(config.id, new Tunnel(config, scheduler,
+                    (previous, events) -> new TunnelAttempt(config.id, link(config), on -> connect(config, on),
+                            previous, events), this::changed));
+        }
+    }
+
+    public List<TunnelState> states() {
+        List<TunnelState> states = new ArrayList<>();
+        for (Tunnel tunnel : tunnels.values()) states.add(tunnel.state());
+        return states;
+    }
+
+    @Override
+    public void start(String requestId, String tunnelId, Consumer<Response> reply) {
+        Tunnel tunnel = find(tunnelId, reply);
+        if (tunnel == null) return;
+        remember(tunnelId, true);
+        usbPermission.allowNewRequest();
+        tunnel.start(requestId, reply);
+    }
+
+    @Override
+    public void stop(String requestId, String tunnelId, Consumer<Response> reply) {
+        Tunnel tunnel = find(tunnelId, reply);
+        if (tunnel == null) return;
+        remember(tunnelId, false);
+        tunnel.stop(requestId);
+        List<Tunnel> one = new ArrayList<>();
+        one.add(tunnel);
+        whenReleased(one, () -> reply.accept(Protocol.ok()));
+    }
+
+    /** Opens what the operator had open before Android ended the process. */
+    public void reopen() {
+        for (String id : settings.openTunnels()) {
+            Tunnel tunnel = tunnels.get(id);
+            if (tunnel != null) tunnel.start("", response -> { });
+        }
+    }
+
+    public void serverReachable() {
+        for (Tunnel tunnel : tunnels.values()) tunnel.retryNow();
+    }
+
+    public void shutdown(Runnable done) {
+        for (Tunnel tunnel : tunnels.values()) tunnel.stop("");
+        whenReleased(new ArrayList<>(tunnels.values()), done);
+    }
+
+    private Tunnel find(String id, Consumer<Response> reply) {
+        Tunnel tunnel = tunnels.get(id);
+        if (tunnel == null) {
+            reply.accept(Protocol.error(ErrorCode.ERROR_CODE_NOT_FOUND, "The phone has no such tunnel selected."));
+        }
+        return tunnel;
+    }
+
+    private void remember(String id, boolean open) {
+        Set<String> ids = settings.openTunnels();
+        if (open ? ids.add(id) : ids.remove(id)) settings.setOpenTunnels(ids);
+    }
+
+    private void whenReleased(List<Tunnel> stopped, Runnable done) {
+        List<TunnelAttempt> attempts = new ArrayList<>();
+        for (Tunnel tunnel : stopped) if (tunnel.lastAttempt() != null) attempts.add(tunnel.lastAttempt());
+        new Thread(() -> {
+            long end = System.nanoTime() + RELEASE_LIMIT_MS * 1_000_000;
+            try {
+                for (TunnelAttempt attempt : attempts) {
+                    attempt.awaitRelease(Math.max(0, (end - System.nanoTime()) / 1_000_000));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            scheduler.post(done);
+        }, "tunnel-release").start();
+    }
+
+    private void changed(Tunnel tunnel, Error error) {
+        listener.onTunnelsChanged();
+        TunnelState.Phase phase = tunnel.state().getPhase();
+        if (phase == TunnelState.Phase.PHASE_OPEN || phase == TunnelState.Phase.PHASE_CLOSED) {
+            reportedProblems.remove(tunnel.config.id);
+        }
+        // Retries that fail in the same way are one problem, not one event each.
+        if (error == null || error.getMessage().equals(reportedProblems.put(tunnel.config.id, error.getMessage()))) {
+            return;
+        }
+        listener.onEvent(DeviceEvent.newBuilder()
+                .setAtMs(System.currentTimeMillis())
+                .setLevel(DeviceEvent.Level.LEVEL_WARN)
+                .setComponent("tunnel")
+                .setMessage(tunnel.config.name + ": " + error.getMessage())
+                .setRequestId(tunnel.requestId())
+                .build());
+    }
+
+    private SerialLink link(TunnelConfig config) {
+        if (config.kind == TunnelState.Kind.KIND_BLUETOOTH) return new BluetoothLink(context, config.address);
+        UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+        return new UsbLink(usb, usbPermission, config);
+    }
+
+    /** Runs on the tunnel's own thread. */
+    private ServerSocket connect(TunnelConfig config, ServerSocket.Listener listener) {
+        String current = token.get();
+        // Without a login the server refuses the socket, which leads to a retry like any other loss.
+        return new ServerSocket(client, server.tunnel(config.id), current == null ? "" : current, listener);
+    }
+}

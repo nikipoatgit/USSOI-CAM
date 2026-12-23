@@ -1,0 +1,39 @@
+package com.github.nikipo.ussoi.tunnel;
+
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
+import android.os.Build;
+
+/** Shows Android's USB question. The answer is not awaited: the next attempt sees whether access was given. */
+public final class UsbPermission {
+
+    private final Context context;
+    private final UsbManager manager;
+    private String asked = "";
+
+    public UsbPermission(Context context) {
+        this.context = context;
+        this.manager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+    }
+
+    /** Asks once per plug-in, so that retries do not put up question after question. */
+    synchronized void requestOnce(UsbDevice device) {
+        if (asked.equals(device.getDeviceName())) return;
+        asked = device.getDeviceName();
+        request(device);
+    }
+
+    public void request(UsbDevice device) {
+        int mutable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
+        Intent answer = new Intent(context.getPackageName() + ".USB_PERMISSION").setPackage(context.getPackageName());
+        manager.requestPermission(device, PendingIntent.getBroadcast(context, 0, answer, mutable));
+    }
+
+    /** The operator starts the tunnel again, so a refusal may be reconsidered. */
+    synchronized void allowNewRequest() {
+        asked = "";
+    }
+}
