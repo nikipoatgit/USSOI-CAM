@@ -6,14 +6,16 @@ export default function useStats(model, running) {
   const [stats, setStats] = useState(null)
   useEffect(() => {
     if (!running) return undefined
+    let stopped = false
     let previous = null
     const timer = setInterval(async () => {
       const totals = await model.session.readTotals(performance.now())
-      if (!totals) return
+      if (stopped || !totals) return // the answer may come after the stream ended
       setStats(summarise(previous, totals))
       previous = totals
     }, 1000)
     return () => {
+      stopped = true
       clearInterval(timer)
       setStats(null)
     }
