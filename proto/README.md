@@ -1,110 +1,75 @@
-# Wire contract
+# Wire contract, version 3
 
-The one description of what the phone, server and browser send each other. **Change this file in the same commit as the code.** `.proto` files will live in this folder too; none exist yet, and everything below is today's JSON and hand-packed binary.
+`ussoi/v1/ussoi.proto` defines every control message. This file covers what a schema cannot: sockets, login, packet layout and rules. **Change both in the same commit as the code.** `PROTOCOL_VERSION = 3`. There is no compatibility with 1.x and 2.x.
 
-| Side | Where the strings and layouts live |
-|---|---|
-| Phone | `android/.../ui/UssoiStrings`, `storage/SaveInputFields` (paths), `system/telemetry/TelemetryPacketBuilder` |
-| Server | `server/.../ussoi/UssoiStrings`, `WebApp/DevicePage/UserCommandRouter` (roles) |
-| Browser | `web/src/pages/Device/DevicePage.jsx`, `useWebSocket.js`, `parseTelemetry.js` |
+Generated code: `android/` and `server/` generate at build time. `web/` commits its output in `src/gen`; run `npm run proto` after a change.
 
-**Adding a command:** phone `UssoiStrings`, `Router.route`, and `StreamRoute.route` for media; server `UssoiStrings` and a role list in `UserCommandRouter`; browser `handleMessage` in `DevicePage.jsx`; then the table below.
+## Sockets
 
-## Phone login
-`POST /api/device/authenticate`, two steps:
-1. `{type:"getKey"}` returns `{publicKey, deviceId, challenge, expiresAt}`.
-2. `{type:"login", deviceName, deviceId, data}` returns `{deviceToken, deviceId}`.
-
-- Login `data` is base64 RSA-OAEP (SHA-256, MGF1 with SHA-256) of `{roomId,roomPwd,challenge,timestamp}`. The timestamp may differ from server time by 30 s at most. The RSA key pair is new for each server process. `expiresAt` is not enforced.
-- Every login gets a new `deviceId`. Browser and admin HTTP routes are in `server/CLAUDE.md`.
-
-## WebSocket paths
 | Path | Peer | Auth | Payload |
 |---|---|---|---|
-| `/ws/device/control` | phone | `Authorization: Bearer` | JSON text |
-| `/ws/device/stream` | phone | Bearer | binary video, phone to server |
-| `/ws/device/data?tunnelname=` | phone | Bearer, and the tunnel must be known | raw serial, both ways |
-| `/ws/user?deviceId=` | browser | session cookie | JSON text |
-| `/ws/user/stream?deviceId=` | browser | session cookie | binary video, server to browser |
-| `/ws/data?tunneltoken=&tunnelname=&deviceid=&mode=` | serial tool | tunnel token only | raw serial; `mode=control` can write, any other value only listens, a missing `mode` is refused |
+| `/ws/device/control` | phone | `Authorization: Bearer <deviceToken>` | binary frames, one `Envelope` each |
+| `/ws/user?deviceId=` | browser | session cookie | binary frames, one `Envelope` each |
+| `/ws/device/data?tunnelId=` | phone | Bearer | raw serial bytes |
+| `/ws/data?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads |
 
-- The first query parameter shown must come first; routes use `startsWith`. Note `deviceId` on user routes and `deviceid` on `/ws/data`.
-- Binary frames on the two control sockets are ignored at both ends. Tunnel payloads have no framing.
+No video passes through the server. Query parameters may come in any order.
 
-## Control messages
-```
-browser to device   {cmd, cmdId, param?}         WebRTC messages also carry type:"request"
-device success      {type:"response", cmd, cmdId, status:"ok", data?}
-device/server error {type:"error", cmd, cmdId, error}
-telemetry           {type:"telem", cmd:"telem", hex}
-WebRTC from device  {type:"response", cmd, cmdId:0, data}
-```
+Close codes: `4401` token not valid, log in again. `4404` unknown device or tunnel. `4408` heartbeat lost. `4409` replaced by a newer connection. `4426` wrong protocol version. After `4401` a phone logs in again; after `4409` and `4426` nobody reconnects by themselves.
 
-- **Every device message and server error goes to all browsers on that device.** The UI does not match replies by `cmdId`.
-- `cmdId` is not reliable from the app: `get_params`, `get_res` and `get_tunnels` replies contain the literal text `cmdId`, and successful tunnel replies have `cmd` and `cmdId` swapped.
+Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone socket silent for 25 s. Online means the control socket is open; it does not depend on telemetry. Telemetry is sent every 2 s.
 
-## Commands
-| Command | `param` | Reply `data` | Role |
-|---|---|---|---|
-| `get_params` | | `{HFSupport,Stream_mode,params_set}`; `Stream_mode` is `WebRtc`/`H264`/`HFH264`/`None`, so compare case-insensitively | any |
-| `get_res` | | `{cameras:[{cameraId,normal:[{width,height,fpsRanges:[{min,max}]}],high_speed:[...]}]}` | any |
-| `get_tunnels` | | server and UI expect `{name: running}`; the app sends `{tunnels:[names]}` | any |
-| `get_identity` | | `{Device,CPU,Sim}` | admin, operator |
-| `get_info` | | keys `"1"` GB array `[ramTotal, ramFree, internalTotal, internalFree, then total/free per SD card]`, `"2"` serving cells, `"3"` neighbour cells; -1 = unavailable | admin, operator |
-| `set_params` | `{Stream_mode:"WEBRTC"/"H264"/"HFH264"/"NONE"}` | none, followed by an extra `get_params` reply | admin, operator |
-| `start_stream`, `stop_stream`, `start_recording`, `stop_recording` | | | admin, operator |
-| `start_tunnel`, `stop_tunnel` | `{name}`; the app reads top-level `tunnel_name` | | admin, operator |
-| `set_stream_res`, `set_record_res` | `{res:{width,height,fps}}` or `{bitrate}` in bits/s; send separately, `res` wins | | admin, operator |
-| `switch` | `{camId}` number | | admin, operator |
-| `play`, `pause`, `flip`, `rotate` | | | any |
-| `mute` | `{state}`, true = muted; WebRTC only | | any |
-| `webrtc_sdp` | `{sdp:{type,sdp}}` | same shape | any |
-| `webrtc_ice` | `{candidate:{candidate,sdpMid,sdpMLineIndex}}` | same shape | any |
+## Phone login (HTTP, JSON)
 
-- The phone answers "Params not set" to stream, recording, camera and WebRTC commands until a `set_params` succeeds. `stop_stream` and `stop_recording` are exempt.
-- The browser always makes the WebRTC offer. The phone has one peer connection. A WebRTC offer sent while no stream is running is dropped without a reply.
+`POST /api/device/authenticate`
+1. `{type:"getKey"}` returns `{publicKey, challenge}`.
+2. `{type:"login", deviceId, deviceName, appVersion, protocolVersion, data}` returns `{deviceToken, deviceId}`. `data` is base64 RSA-OAEP (SHA-256, MGF1 SHA-256) of `{roomId, roomPwd, challenge}`.
 
-## Telemetry layout
-`hex` is 93 characters: 46 **little-endian** bytes as hex, plus one status character. Decoder: `parseTelemetry.js`.
+`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. Errors: `401 {error}` wrong room, password or challenge (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff).
 
-| Offset | Type | Field |
+## Request rules
+
+- Every `Request` gets exactly one `Response` with the same `request_id`, sent only to the browser that asked. The server answers itself with `UNAUTHORIZED`, `DEVICE_OFFLINE`, or `TIMEOUT` after 10 s.
+- `Ok` means the work is done, not only accepted. For `start_stream` it means the phone is in `WAITING_PEER`.
+- State is never inferred from a response. Browsers draw `DeviceState`, which the phone sends as a full snapshot on every change. The server keeps the last `DeviceHello` and `DeviceState` and gives them to each new browser in `ServerHello`.
+- Viewers may send only `get_info`. All other requests and all `Signal` messages need operator or admin.
+- `request_id` appears in the logs of all three sides.
+
+## Streaming, both modes
+
+1. Browser sends `start_stream`. Phone goes `OFF -> STARTING -> WAITING_PEER` and answers `Ok`.
+2. Browser sends `offer_sdp`; phone sends `answer_sdp`; both trickle ICE. Phone goes `LIVE` when connected.
+3. The browser that started it owns the stream (`owner_peer_id`). Another operator gets `BUSY` until it stops; an admin may set `take_over`; the server clears that field for anyone else.
+4. No connection within 15 s, or ICE `failed`, ends in `FAILED` with `NO_UDP_PATH`. There is **no fallback** through the server. `disconnected` gets 10 s to recover.
+5. `PeerGone` from the owner stops the stream. Recording is never affected by stream or network events.
+
+ICE servers come from the server's config in `ServerHello`, to both ends.
+
+### `WEBRTC`
+Offer has receive-only video and, if wanted, audio.
+
+### `H264_UDP`
+The browser creates one data channel, label `video`, `ordered:false, maxRetransmits:0`. The phone sends Annex-B access units split into packets of at most 1200 bytes. All fields are **big-endian**:
+
+| Offset | Size | Field |
 |---|---|---|
-| 0 | i16 | battery current, mA, negative = discharging |
-| 2 | u8 | battery level, % |
-| 3 | f32 | battery temperature, C (the UI labels it "Thermal") |
-| 7 | u8 | thermal status 0-6, 0xFF unsupported (not decoded by the UI) |
-| 8 | i16 | cellular signal, dBm, -127 unknown |
-| 10 | i16 | Wi-Fi signal, dBm, -127 unknown (decoded, not shown) |
-| 12 | u8 | Android `TelephonyManager.getNetworkType()`, 0xFF unknown |
-| 13 | u8 | Android data network type, 0xFF unknown |
-| 14, 18 | i32 | upload, download of the app only, KB/s x 100 |
-| 22 | i32 | session data, MB x 100 |
-| 26, 30 | f32 | latitude, longitude; 0,0 means no fix |
-| 34, 38, 42 | f32 | accuracy m, speed m/s, altitude m |
-| char 92 | hex digit | bit 0 tunnel, bit 1 streaming, bit 2 recording |
+| 0 | 1 | packet version, 1 |
+| 1 | 1 | flags: bit 0 keyframe |
+| 2 | 2 | packet index in frame, from 0 |
+| 4 | 2 | packet count in frame |
+| 6 | 4 | frame number, +1 per sent frame, wraps |
+| 10 | 6 | capture time, epoch ms |
+| 16 | rest | payload |
 
-## Video frame layout
-Same bytes on `/ws/device/stream` and `/ws/user/stream`.
+- Keyframes start with SPS and PPS. No B-frames.
+- A frame missing any packet is dropped. After a loss the browser drops deltas until the next keyframe and sends the single byte `0x01` on the same channel to ask for one, repeating every 300 ms until it arrives. The phone honours at most one request per 250 ms.
+- When `bufferedAmount` passes about 150 ms of the current bitrate, the phone skips frames up to the next keyframe and requests one from its encoder. It never queues old video.
+- Works only where the data channel finds a UDP path: LAN, public addresses, most NATs through STUN, or a TURN relay. Needs `VideoDecoder`, so HTTPS or localhost.
 
-| Bytes | Meaning |
-|---|---|
-| 0 | 1 = keyframe, 0 = delta; always 1 for JPEG |
-| 1-8 | phone clock, epoch **milliseconds**, u64 **big-endian** |
-| 9.. | mode H264: Annex-B H.264, SPS/PPS in front of keyframes. Mode HFH264: one JPEG |
+## Setups
 
-- The header has no codec field. The browser picks its decoder from the last known stream mode.
-- Displayed latency is browser clock minus phone clock, so it includes any clock difference. In H264 mode the phone stamps the packet after encoding.
-- A failed telemetry build sends all zeros, which looks like valid data. There is no version, timestamp or checksum.
-- **Byte order differs:** telemetry is little-endian, the video timestamp is big-endian.
-- What `res`, `bitrate` and `camId` mean depends on the stream mode; see the mode table in `android/CLAUDE.md`.
-
-## Known disagreements (not yet fixed)
-| Topic | Phone | Server and browser |
+| Setup | Control | Video |
 |---|---|---|
-| `get_tunnels` reply | `{tunnels:[name]}` | `{name: running}` |
-| `start_tunnel` / `stop_tunnel` name | top-level `tunnel_name` | `param.name` |
-| Tunnel socket | no query | needs `?tunnelname=` |
-| Successful tunnel reply | `cmd` and `cmdId` swapped | |
-| Online status | telemetry every 5 s | offline after 3.5 s |
-| Network type byte | `TelephonyManager` value | browser decodes it as a transport type |
-| Missing GPS fix | sends 0,0 | shown as a real position |
+| LAN | `http://ip` or HTTPS | direct |
+| VPS | HTTPS on the server or a proxy in front | direct through STUN, or TURN on the VPS |
+| Cloudflare tunnel | tunnel to the server's HTTP port | direct through STUN only; fails if UDP is blocked |

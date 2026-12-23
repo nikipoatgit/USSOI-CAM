@@ -1,0 +1,313 @@
+syntax = "proto3";
+
+// The only definition of what phone, server and browser say on the control sockets.
+// Rules: never reuse or renumber a field, mark removed ones reserved, enums start at UNSPECIFIED.
+package ussoi.v1;
+
+option java_package = "ussoi.v1";
+option java_multiple_files = true;
+
+message Envelope {
+  uint32 protocol_version = 1;  // PROTOCOL_VERSION in proto/README.md
+  string request_id = 2;        // set on Request, echoed on its Response, empty on pushes
+  string peer_id = 3;           // one browser connection. Stamped by the server, never trusted from a browser
+  oneof body {
+    DeviceHello device_hello = 10;    // phone -> server, first message on the socket
+    ServerHello server_hello = 11;    // server -> phone and browser, first message
+    Request request = 12;             // browser -> server -> phone
+    Response response = 13;           // phone or server -> the asking browser only
+    DeviceState device_state = 14;    // phone -> all browsers, full snapshot on every change
+    Telemetry telemetry = 15;         // phone -> all browsers, periodic
+    Signal signal = 16;               // browser <-> phone, routed by peer_id
+    DeviceEvent device_event = 17;    // phone -> all browsers, for the operator's log
+    DeviceOnline device_online = 18;  // server -> browsers
+    PeerGone peer_gone = 19;          // server -> phone, that browser disconnected
+  }
+}
+
+// ---- Greetings ----
+
+message DeviceHello {
+  string app_version = 1;
+  DeviceIdentity identity = 2;
+  repeated Camera cameras = 3;
+}
+
+message ServerHello {
+  string server_version = 1;
+  repeated IceServer ice_servers = 2;
+  // Browser only:
+  string peer_id = 3;
+  Role role = 4;
+  bool device_online = 5;
+  DeviceHello device = 6;        // last known, absent if never connected
+  DeviceState device_state = 7;  // last known, absent if never connected
+}
+
+message IceServer {
+  repeated string urls = 1;
+  string username = 2;
+  string credential = 3;
+}
+
+message DeviceOnline { bool online = 1; }
+message PeerGone {}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_VIEWER = 1;
+  ROLE_OPERATOR = 2;
+  ROLE_ADMIN = 3;
+}
+
+// ---- Requests ----
+
+message Request {
+  oneof cmd {
+    StartStream start_stream = 1;
+    StopStream stop_stream = 2;
+    UpdateStream update_stream = 3;
+    StartRecording start_recording = 4;
+    StopRecording stop_recording = 5;
+    StartTunnel start_tunnel = 6;
+    StopTunnel stop_tunnel = 7;
+    GetInfo get_info = 8;
+  }
+}
+
+enum StreamMode {
+  STREAM_MODE_UNSPECIFIED = 0;
+  STREAM_MODE_WEBRTC = 1;    // WebRTC media tracks: adaptive, with audio
+  STREAM_MODE_H264_UDP = 2;  // MediaCodec H.264 over an unreliable WebRTC data channel, for high frame rates
+}
+
+message VideoConfig {
+  string camera_id = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  uint32 fps = 4;
+  uint32 bitrate_bps = 5;  // 0 = phone picks a default
+}
+
+message StartStream {
+  StreamMode mode = 1;
+  VideoConfig video = 2;
+  bool audio = 3;  // WEBRTC only
+  bool take_over = 4;  // stop another owner's stream first. The server clears it unless the sender is admin
+}
+message StopStream {}
+
+// Change a running stream without a new negotiation. Absent fields stay as they are.
+message UpdateStream {
+  optional uint32 bitrate_bps = 1;
+  optional bool audio_muted = 2;
+  optional bool paused = 3;
+  optional string camera_id = 4;          // WEBRTC only
+  optional uint32 rotation_degrees = 5;   // WEBRTC only: 0, 90, 180, 270
+}
+
+message StartRecording {
+  VideoConfig video = 1;
+  bool audio = 2;
+}
+message StopRecording {}
+
+message StartTunnel { string tunnel_id = 1; }
+message StopTunnel { string tunnel_id = 1; }
+message GetInfo {}
+
+// ---- Responses ----
+
+message Response {
+  oneof result {
+    Ok ok = 1;
+    Error error = 2;
+    DeviceInfo info = 3;
+  }
+}
+message Ok {}
+
+message Error {
+  ErrorCode code = 1;
+  string message = 2;  // plain language, shown to the operator
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_INVALID_ARGUMENT = 1;
+  ERROR_CODE_UNAUTHORIZED = 2;
+  ERROR_CODE_DEVICE_OFFLINE = 3;
+  ERROR_CODE_TIMEOUT = 4;
+  ERROR_CODE_BUSY = 5;           // another browser holds the stream, or a transition is running
+  ERROR_CODE_INVALID_STATE = 6;
+  ERROR_CODE_UNSUPPORTED = 7;
+  ERROR_CODE_NOT_FOUND = 8;
+  ERROR_CODE_PERMISSION = 9;     // missing Android permission
+  ERROR_CODE_CAMERA = 10;
+  ERROR_CODE_ENCODER = 11;
+  ERROR_CODE_STORAGE = 12;
+  ERROR_CODE_NO_UDP_PATH = 13;   // ICE failed: no direct or relayed UDP path
+  ERROR_CODE_INTERNAL = 14;
+}
+
+// ---- Phone state ----
+
+message DeviceState {
+  StreamState stream = 1;
+  RecordingState recording = 2;
+  repeated TunnelState tunnels = 3;
+}
+
+message StreamState {
+  enum Phase {
+    PHASE_UNSPECIFIED = 0;
+    PHASE_OFF = 1;
+    PHASE_STARTING = 2;      // opening camera and encoder
+    PHASE_WAITING_PEER = 3;  // ready for the browser's offer
+    PHASE_LIVE = 4;
+    PHASE_STOPPING = 5;
+    PHASE_FAILED = 6;        // error is set; start_stream is allowed again
+  }
+  Phase phase = 1;
+  StreamMode mode = 2;
+  VideoConfig video = 3;
+  string owner_peer_id = 4;
+  bool audio_muted = 5;
+  bool paused = 6;
+  uint32 rotation_degrees = 7;
+  Error error = 8;
+}
+
+message RecordingState {
+  enum Phase {
+    PHASE_UNSPECIFIED = 0;
+    PHASE_OFF = 1;
+    PHASE_STARTING = 2;
+    PHASE_ON = 3;
+    PHASE_STOPPING = 4;
+    PHASE_FAILED = 5;
+  }
+  Phase phase = 1;
+  VideoConfig video = 2;
+  int64 started_at_ms = 3;
+  Error error = 4;
+}
+
+message TunnelState {
+  enum Phase {
+    PHASE_UNSPECIFIED = 0;
+    PHASE_CLOSED = 1;
+    PHASE_OPENING = 2;
+    PHASE_OPEN = 3;
+    PHASE_RETRYING = 4;
+    PHASE_FAILED = 5;
+  }
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_USB = 1;
+    KIND_BLUETOOTH = 2;
+  }
+  string tunnel_id = 1;  // stable, [A-Za-z0-9_-] only: "usb-0", "bt-<mac without colons>"
+  string name = 2;       // for people
+  Kind kind = 3;
+  Phase phase = 4;
+  Error error = 5;
+}
+
+message DeviceEvent {
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_INFO = 1;
+    LEVEL_WARN = 2;
+    LEVEL_ERROR = 3;
+  }
+  int64 at_ms = 1;
+  Level level = 2;
+  string component = 3;
+  string message = 4;
+  string request_id = 5;  // the request that caused it, if any
+}
+
+// ---- Telemetry. An absent optional field means unknown. ----
+
+message Telemetry {
+  int64 sent_at_ms = 1;
+  optional sint32 battery_current_ma = 2;  // negative = discharging
+  optional uint32 battery_percent = 3;
+  optional float battery_temp_c = 4;
+  optional uint32 thermal_status = 5;      // Android 0-6
+  optional sint32 cell_dbm = 6;
+  optional sint32 wifi_dbm = 7;
+  string network_label = 8;                // "Wi-Fi", "LTE", "NR", "" if unknown
+  uint32 upload_bytes_per_s = 9;           // this app only
+  uint32 download_bytes_per_s = 10;
+  uint64 session_bytes = 11;
+  Location location = 12;                  // absent = no fix
+}
+
+message Location {
+  double latitude = 1;
+  double longitude = 2;
+  optional float accuracy_m = 3;
+  optional float speed_mps = 4;
+  optional double altitude_m = 5;
+  int64 fix_at_ms = 6;
+}
+
+// ---- WebRTC signalling, used by both stream modes ----
+
+message Signal {
+  oneof kind {
+    string offer_sdp = 1;   // browser -> phone
+    string answer_sdp = 2;  // phone -> browser
+    IceCandidate ice = 3;   // both ways
+  }
+}
+message IceCandidate {
+  string candidate = 1;
+  string sdp_mid = 2;
+  uint32 sdp_mline_index = 3;
+}
+
+// ---- Device details ----
+
+message Camera {
+  string camera_id = 1;
+  string label = 2;                    // "Back", "Front", "Back wide"
+  repeated VideoSize sizes = 3;
+  repeated VideoSize high_speed_sizes = 4;
+}
+message VideoSize {
+  uint32 width = 1;
+  uint32 height = 2;
+  repeated uint32 fps = 3;
+}
+
+message DeviceIdentity {
+  string manufacturer = 1;
+  string model = 2;
+  string android_version = 3;
+  uint32 sdk = 4;
+  string processor = 5;
+  repeated string abis = 6;
+  uint32 cores = 7;
+  string sim_operator = 8;
+  string sim_state = 9;
+}
+
+message DeviceInfo {
+  uint64 ram_total_bytes = 1;
+  uint64 ram_free_bytes = 2;
+  repeated StorageVolume storage = 3;
+  repeated CellInfo cells = 4;
+}
+message StorageVolume {
+  string label = 1;
+  uint64 total_bytes = 2;
+  uint64 free_bytes = 3;
+}
+message CellInfo {
+  bool serving = 1;
+  string technology = 2;                // "NR", "LTE", "WCDMA", "GSM"
+  map<string, sint64> metrics = 3;      // rsrp, rsrq, snr, pci, tac... unknown ones are left out
+}

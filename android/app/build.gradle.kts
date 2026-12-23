@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    id("com.google.protobuf") version "0.10.1"
 }
 
 android {
@@ -36,10 +37,26 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+    sourceSets.getByName("main") {
+        (this as ExtensionAware).extensions.configure<SourceDirectorySet>("proto") {
+            srcDir("../../proto")
+        }
+    }
+}
+
+protobuf {
+    protoc { artifact = "com.google.protobuf:protoc:4.37.1" }
+    generateProtoTasks {
+        all().forEach { task ->
+            task.builtins { create("java") { option("lite") } }
+        }
     }
 }
 
 dependencies {
+    implementation("com.google.protobuf:protobuf-javalite:4.37.1")
     implementation("com.github.pedroSG94.RootEncoder:library:2.6.6")
     implementation("com.github.pedroSG94.RootEncoder:extra-sources:2.6.6")
     implementation("com.google.android.material:material:1.11.0")

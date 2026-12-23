@@ -30,17 +30,13 @@ A phone (UAV camera and telemetry node) streams video, telemetry and USB/Bluetoo
 Decided:
 - **3.0.0 is the next version** and the first real release; everything before it (1.x, 2.x) was a prototype. Work happens on the `v3` branch and `main` stays stable until 3.0.0 is ready.
 - One version number for all parts. Change it together in `android/app/build.gradle.kts` (`versionName`, and `versionCode` = major*10000 + minor*100 + patch), `SaveInputFields.USSOI_version`, `server/build.gradle` and `web/package.json` (with its lock file).
-- **WebRTC is the only video mode in 3.0.0.** Other ways of streaming come later, so keep the design open for them.
+- **Two video modes, both over UDP and never through the server:** `WEBRTC` (adaptive, with audio) and `H264_UDP` (MediaCodec H.264 over an unreliable WebRTC data channel, for high frame rates). If there is no UDP path the stream fails; there is no fallback. Video over WebSocket and the JPEG mode are removed.
+- **State machines** drive the connection, stream, recording and tunnels; state is pushed as snapshots, never guessed from replies.
+- Must work on a LAN, on a public VPS and behind a Cloudflare tunnel.
 - Proper debugging support and versioning on every side, including the messages. The web UI's look is discussed later.
 - One repo, with the four folders above.
 - The whole application will be redesigned, **Android first**; the server and web then follow the Android design.
 - Internal messages move to Protocol Buffers, with the schema in `proto/` as the single source for all sides.
 
-Not decided, ask the owner:
-- Which other features stay, and whether the H264 and HFH264 code is deleted or parked.
-- What moves to protobuf. Suggested: commands, telemetry and signalling over the existing WebSockets; video and tunnel bytes stay raw; login, rooms and admin stay JSON.
-- Whether old app versions must keep working.
-- Whether several people can watch over WebRTC at once.
-- Whether to merge `origin/tunnel-fix` or replace it in the redesign.
-
-Nothing of the redesign or protobuf is implemented yet.
+- Control messages, telemetry and signalling are protobuf over the WebSockets. Serial tunnel bytes stay raw; login, rooms and admin stay JSON. No compatibility with 1.x and 2.x apps.
+- One stream owner at a time per phone.
