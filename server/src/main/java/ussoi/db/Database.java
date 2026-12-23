@@ -1,0 +1,155 @@
+package ussoi.db;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+
+/** SQLite with one connection, used only by one thread. Callers never block. */
+public final class Database implements AutoCloseable {
+    private static final Logger log = LoggerFactory.getLogger(Database.class);
+
+    /** Entry n upgrades version n to n+1. Never change an entry that has been released. */
+    private static final List<String> MIGRATIONS = List.of("""
+            CREATE TABLE users (
+              user_id TEXT PRIMARY KEY, name TEXT NOT NULL, password_hash TEXT NOT NULL,
+              role TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE TABLE sessions (
+              token_hash TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+              expires_at INTEGER NOT NULL);
+            CREATE TABLE rooms (
+              room_id TEXT PRIMARY KEY, name TEXT NOT NULL, password_hash TEXT NOT NULL);
+            CREATE TABLE devices (
+              device_id TEXT PRIMARY KEY,
+              room_id TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+              name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, last_seen_at INTEGER NOT NULL,
+              last_hello BLOB, last_state BLOB);
+            CREATE TABLE tunnels (
+              device_id TEXT NOT NULL REFERENCES devices ON DELETE CASCADE,
+              tunnel_id TEXT NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
+              PRIMARY KEY (device_id, tunnel_id));
+            CREATE TABLE events (
+              id INTEGER PRIMARY KEY, at INTEGER NOT NULL, level TEXT NOT NULL, component TEXT NOT NULL,
+              message TEXT NOT NULL, device_id TEXT, user_id TEXT, request_id TEXT);
+            CREATE INDEX events_at ON events (at);
+            """);
+
+    @FunctionalInterface
+    public interface Work<T> {
+        T run(Connection connection) throws SQLException;
+    }
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().name("db").factory());
+    private Connection connection;
+
+    /** Opens the file and brings its schema up to date. Called once, before the server accepts anyone. */
+    public void open(Path dataDir) throws IOException, SQLException {
+        createPrivateDirectory(dataDir);
+        setAsideVersion2(dataDir);
+        connection = DriverManager.getConnection("jdbc:sqlite:" + dataDir.resolve("ussoi.db"));
+        try (Statement st = connection.createStatement()) {
+            st.execute("PRAGMA journal_mode=WAL");
+            st.execute("PRAGMA synchronous=NORMAL");
+            st.execute("PRAGMA foreign_keys=ON");
+        }
+        migrate();
+    }
+
+    public <T> CompletableFuture<T> call(Work<T> work) {
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return work.run(connection);
+                } catch (SQLException e) {
+                    throw new DatabaseException(e);
+                }
+            }, executor);
+        } catch (RejectedExecutionException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    @Override
+    public void close() {
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) log.warn("database work still running at shutdown");
+            if (connection != null) connection.close();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (SQLException e) {
+            log.warn("cannot close the database: {}", e.getMessage());
+        }
+    }
+
+    private void migrate() throws SQLException {
+        int version;
+        try (Statement st = connection.createStatement(); ResultSet rs = st.executeQuery("PRAGMA user_version")) {
+            version = rs.getInt(1);
+        }
+        if (version > MIGRATIONS.size()) {
+            throw new SQLException("The database was written by a newer server (schema " + version
+                    + "). Update the server or use another data.dir.");
+        }
+        for (; version < MIGRATIONS.size(); version++) {
+            connection.setAutoCommit(false);
+            try (Statement st = connection.createStatement()) {
+                for (String sql : MIGRATIONS.get(version).split(";")) {
+                    if (!sql.isBlank()) st.execute(sql);
+                }
+                st.execute("PRAGMA user_version=" + (version + 1));
+                connection.commit();
+            } catch (SQLException e) {
+                connection.rollback();
+                throw e;
+            } finally {
+                connection.setAutoCommit(true);
+            }
+            log.info("database schema is now version {}", version + 1);
+        }
+    }
+
+    private static void createPrivateDirectory(Path dir) throws IOException {
+        if (Files.isDirectory(dir)) return;
+        Files.createDirectories(dir);
+        if (dir.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    /** Versions 1 and 2 used users.db. Version 3 starts fresh in ussoi.db. */
+    private static void setAsideVersion2(Path dir) throws IOException {
+        Path old = dir.resolve("users.db");
+        if (!Files.exists(old)) return;
+        Path backup = dir.resolve("users.db.v2-backup");
+        if (Files.exists(backup)) backup = dir.resolve("users.db.v2-backup-" + System.currentTimeMillis());
+        for (String suffix : List.of("-wal", "-shm")) {
+            Path side = dir.resolve("users.db" + suffix);
+            if (Files.exists(side)) Files.move(side, dir.resolve(backup.getFileName() + suffix));
+        }
+        Files.move(old, backup);
+        log.warn("found a version 2 database, renamed to {}. Version 3 starts with empty data.", backup.getFileName());
+    }
+
+    public static final class DatabaseException extends RuntimeException {
+        DatabaseException(SQLException cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
+}

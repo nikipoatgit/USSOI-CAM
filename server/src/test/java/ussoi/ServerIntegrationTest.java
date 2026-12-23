@@ -1,0 +1,373 @@
+package ussoi;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.UnknownFieldSet;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import ussoi.v1.*;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.MGF1ParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Random;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** A real server on a random port with a fake phone and fake browsers. */
+class ServerIntegrationTest {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String DEVICE = UUID.randomUUID().toString();
+
+    private record Http(int status, JsonNode body, String cookie) {}
+
+    @TempDir
+    Path dir;
+    private final HttpClient client = HttpClient.newHttpClient();
+    private Server server;
+    private String adminPassword;
+    private String admin;
+
+    @BeforeEach
+    void start() throws Exception {
+        startServer();
+        admin = login("admin", adminPassword);
+        assertEquals(200, post("/api/user/rooms/add", admin, Map.of("roomId", "r1", "roomName", "Field", "password", "room-password")).status);
+    }
+
+    @AfterEach
+    void stop() {
+        server.close();
+        client.close();
+    }
+
+    private void startServer() throws Exception {
+        Properties p = new Properties();
+        p.setProperty("http.port", "0");
+        p.setProperty("http.bind", "127.0.0.1");
+        p.setProperty("data.dir", dir.resolve("data").toString());
+        p.setProperty("web.root", dir.toString());
+        PrintStream console = System.out;
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
+        try {
+            server = new Server(Config.parse(p, Map.of()));
+            server.start();
+        } finally {
+            System.setOut(console);
+        }
+        Matcher m = Pattern.compile("password \"(.+?)\"").matcher(printed.toString(StandardCharsets.UTF_8));
+        if (m.find()) adminPassword = m.group(1);
+    }
+
+    private Http post(String path, String cookie, Object body, String... headers) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.httpPort() + path))
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        if (cookie != null) b.header("Cookie", cookie);
+        for (int i = 0; i < headers.length; i += 2) b.header(headers[i], headers[i + 1]);
+        HttpResponse<String> r = client.send(b.build(), HttpResponse.BodyHandlers.ofString());
+        return new Http(r.statusCode(), JSON.readTree(r.body()), r.headers().firstValue("Set-Cookie").orElse(null));
+    }
+
+    private String login(String user, String password) throws Exception {
+        Http r = post("/api/user/login", null, Map.of("userId", user, "password", password));
+        assertEquals(200, r.status);
+        assertTrue(r.cookie.contains("HTTPOnly") && r.cookie.contains("SameSite=Strict"));
+        assertFalse(r.cookie.contains("Secure"));
+        return r.cookie.split(";")[0];
+    }
+
+    private String addUser(String id, String role) throws Exception {
+        assertEquals(200, post("/api/admin/users/add", admin,
+                Map.of("userId", id, "name", id, "password", "password-" + id, "role", role)).status);
+        return login(id, "password-" + id);
+    }
+
+    private Http phoneLogin(String roomPassword, int version) throws Exception {
+        JsonNode key = post("/api/device/authenticate", null, Map.of("type", "getKey")).body;
+        return phoneLogin(key, roomPassword, version);
+    }
+
+    private Http phoneLogin(JsonNode key, String roomPassword, int version) throws Exception {
+        PublicKey rsa = KeyFactory.getInstance("RSA").generatePublic(
+                new X509EncodedKeySpec(Base64.getDecoder().decode(key.get("publicKey").asText())));
+        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, rsa, new OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT));
+        String data = Base64.getEncoder().encodeToString(cipher.doFinal(JSON.writeValueAsBytes(
+                Map.of("roomId", "r1", "roomPwd", roomPassword, "challenge", key.get("challenge").asText()))));
+        return post("/api/device/authenticate", null, Map.of("type", "login", "deviceId", DEVICE, "deviceName", "Drone",
+                "appVersion", "3.0.0", "protocolVersion", version, "data", data));
+    }
+
+    private String phoneToken() throws Exception {
+        return phoneLogin("room-password", 3).body.get("deviceToken").asText();
+    }
+
+    private TestSocket socket(String path, String... headers) {
+        return TestSocket.open(client, "ws://127.0.0.1:" + server.httpPort() + path, headers);
+    }
+
+    private TestSocket phone(String token) throws Exception {
+        TestSocket phone = socket("/ws/device/control", "Authorization", "Bearer " + token);
+        assertTrue(phone.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getIceServersCount() > 0);
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setAppVersion("3.0.0")));
+        return phone;
+    }
+
+    private TestSocket browser(String cookie) {
+        return socket("/ws/user?x=1&deviceId=" + DEVICE, "Cookie", cookie);
+    }
+
+    private static Envelope.Builder request(String id, Request.Builder request) {
+        return Envelope.newBuilder().setRequestId(id).setRequest(request);
+    }
+
+    private static Request.Builder info() {
+        return Request.newBuilder().setGetInfo(GetInfo.getDefaultInstance());
+    }
+
+    private static Request.Builder takeOver() {
+        return Request.newBuilder().setStartStream(StartStream.newBuilder().setTakeOver(true));
+    }
+
+    @Test
+    void phoneLoginRules() throws Exception {
+        assertEquals(426, phoneLogin("room-password", 2).status);
+        assertEquals(401, phoneLogin("wrong-password", 3).status);
+        JsonNode key = post("/api/device/authenticate", null, Map.of("type", "getKey")).body;
+        assertEquals(200, phoneLogin(key, "room-password", 3).status);
+        assertEquals(401, phoneLogin(key, "room-password", 3).status, "a challenge works once");
+        assertEquals(4401, socket("/ws/device/control", "Authorization", "Bearer nonsense").closeCode());
+        assertEquals(4401, socket("/ws/device/control").closeCode());
+    }
+
+    @Test
+    void requestsAndResponses() throws Exception {
+        String operator = addUser("op", "operator");
+        String viewer = addUser("view", "viewer");
+        TestSocket phone = phone(phoneToken());
+        TestSocket a = browser(operator);
+        TestSocket b = browser(viewer);
+        ServerHello helloA = a.await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
+        assertEquals(Role.ROLE_OPERATOR, helloA.getRole());
+        assertTrue(helloA.getDeviceOnline());
+        assertEquals("3.0.0", helloA.getDevice().getAppVersion());
+        String peerB = b.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getPeerId();
+
+        // Same id from both. The answers must not mix, a forged peer_id must not count, and unknown fields must survive.
+        UnknownFieldSet future = UnknownFieldSet.newBuilder()
+                .addField(500, UnknownFieldSet.Field.newBuilder().addVarint(7).build()).build();
+        a.send(request("1", takeOver()).setPeerId(peerB).setUnknownFields(future));
+        Envelope fromA = phone.await(Envelope.BodyCase.REQUEST);
+        assertEquals(helloA.getPeerId(), fromA.getPeerId());
+        assertFalse(fromA.getRequest().getStartStream().getTakeOver(), "only an admin may take over");
+        assertTrue(fromA.getUnknownFields().hasField(500));
+        b.send(request("1", info()));
+        Envelope fromB = phone.await(Envelope.BodyCase.REQUEST);
+        assertNotEquals(fromA.getRequestId(), fromB.getRequestId());
+
+        phone.send(Envelope.newBuilder().setRequestId(fromB.getRequestId())
+                .setResponse(Response.newBuilder().setInfo(DeviceInfo.newBuilder().setRamFreeBytes(5))));
+        Envelope answerB = b.await(Envelope.BodyCase.RESPONSE);
+        assertEquals("1", answerB.getRequestId());
+        assertEquals(5, answerB.getResponse().getInfo().getRamFreeBytes());
+        phone.send(Envelope.newBuilder().setRequestId(fromA.getRequestId())
+                .setResponse(Response.newBuilder().setOk(Ok.getDefaultInstance())));
+        assertTrue(a.await(Envelope.BodyCase.RESPONSE).getResponse().hasOk());
+        assertTrue(b.silentFor(200));
+
+        // Role refusal: the phone never hears of it.
+        b.send(request("2", Request.newBuilder().setStopStream(StopStream.getDefaultInstance())));
+        assertEquals(ErrorCode.ERROR_CODE_UNAUTHORIZED, b.await(Envelope.BodyCase.RESPONSE).getResponse().getError().getCode());
+        b.send(Envelope.newBuilder().setSignal(Signal.newBuilder().setOfferSdp("x")));
+        assertTrue(phone.silentFor(200));
+
+        TestSocket boss = browser(admin);
+        boss.send(request("3", takeOver()));
+        assertTrue(phone.await(Envelope.BodyCase.REQUEST).getRequest().getStartStream().getTakeOver());
+
+        // Nobody answers this one.
+        a.send(request("4", info()));
+        phone.await(Envelope.BodyCase.REQUEST);
+        Envelope late = a.await(e -> e.hasResponse(), 13);
+        assertEquals("4", late.getRequestId());
+        assertEquals(ErrorCode.ERROR_CODE_TIMEOUT, late.getResponse().getError().getCode());
+
+        // The phone leaves with a request open, then a request while it is offline.
+        a.send(request("5", info()));
+        phone.await(Envelope.BodyCase.REQUEST);
+        phone.close();
+        assertEquals(ErrorCode.ERROR_CODE_DEVICE_OFFLINE, a.await(Envelope.BodyCase.RESPONSE).getResponse().getError().getCode());
+        assertFalse(b.await(Envelope.BodyCase.DEVICE_ONLINE).getDeviceOnline().getOnline());
+        a.send(request("6", info()));
+        assertEquals(ErrorCode.ERROR_CODE_DEVICE_OFFLINE, a.await(Envelope.BodyCase.RESPONSE).getResponse().getError().getCode());
+    }
+
+    @Test
+    void signalsPushesAndPeerGone() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        TestSocket a = browser(admin);
+        TestSocket b = browser(admin);
+        String peerA = a.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getPeerId();
+        b.await(Envelope.BodyCase.SERVER_HELLO);
+
+        a.send(Envelope.newBuilder().setPeerId("forged").setSignal(Signal.newBuilder().setOfferSdp("offer")));
+        assertEquals(peerA, phone.await(Envelope.BodyCase.SIGNAL).getPeerId());
+        phone.send(Envelope.newBuilder().setPeerId(peerA).setSignal(Signal.newBuilder().setAnswerSdp("answer")));
+        assertEquals("answer", a.await(Envelope.BodyCase.SIGNAL).getSignal().getAnswerSdp());
+        assertTrue(b.silentFor(200));
+
+        phone.send(Envelope.newBuilder().setTelemetry(Telemetry.newBuilder().setSentAtMs(9)));
+        assertEquals(9, a.await(Envelope.BodyCase.TELEMETRY).getTelemetry().getSentAtMs());
+        assertEquals(9, b.await(Envelope.BodyCase.TELEMETRY).getTelemetry().getSentAtMs());
+
+        a.close();
+        assertEquals(peerA, phone.await(Envelope.BodyCase.PEER_GONE).getPeerId());
+
+        // The phone still names an owner that is not connected, for example after a reconnect.
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().setStream(StreamState.newBuilder()
+                .setPhase(StreamState.Phase.PHASE_LIVE).setOwnerPeerId("p-old"))));
+        assertEquals("p-old", phone.await(Envelope.BodyCase.PEER_GONE).getPeerId());
+
+        TestSocket late = browser(admin);
+        assertEquals(StreamState.Phase.PHASE_LIVE,
+                late.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getDeviceState().getStream().getPhase());
+    }
+
+    @Test
+    void replacedPhoneAndServerRestart() throws Exception {
+        String token = phoneToken();
+        TestSocket first = phone(token);
+        TestSocket second = phone(token);
+        assertEquals(4409, first.closeCode());
+        TestSocket wrongVersion = browser(admin);
+        wrongVersion.sendBytes(Envelope.newBuilder().setProtocolVersion(2).build().toByteArray());
+        assertEquals(4426, wrongVersion.closeCode());
+
+        TestSocket browser = browser(admin);
+        browser.await(Envelope.BodyCase.SERVER_HELLO);
+        server.close();
+        assertEquals(1001, second.closeCode());
+        startServer();
+
+        browser = browser(admin);
+        ServerHello offline = browser.await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
+        assertFalse(offline.getDeviceOnline());
+        assertEquals("3.0.0", offline.getDevice().getAppVersion(), "the last hello is remembered");
+        phone(token);
+        assertTrue(browser.await(Envelope.BodyCase.DEVICE_ONLINE).getDeviceOnline().getOnline());
+        JsonNode rooms = post("/api/user/devices", admin, Map.of()).body;
+        assertEquals("r1", rooms.get(0).get("roomId").asText());
+        assertTrue(rooms.get(0).get("devices").get(0).get("online").asBoolean());
+    }
+
+    @Test
+    void rawTunnel() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().addTunnels(
+                TunnelState.newBuilder().setTunnelId("usb-0").setName("Pixhawk"))));
+        TestSocket serial = socket("/ws/device/data?tunnelId=usb-0", "Authorization", "Bearer " + token);
+        JsonNode tunnel = null;
+        for (int i = 0; i < 50 && (tunnel == null || !tunnel.path("phoneConnected").asBoolean()); i++) {
+            Thread.sleep(20);
+            tunnel = post("/api/device/tunnels", admin, Map.of("deviceId", DEVICE)).body.get(0);
+        }
+        assertEquals("Pixhawk", tunnel.get("name").asText());
+        assertTrue(tunnel.get("phoneConnected").asBoolean());
+
+        String base = "/ws/data?token=" + tunnel.get("token").asText();
+        TestSocket controller = socket(base + "&mode=control");
+        TestSocket listener = socket("/ws/data?mode=listen&token=" + tunnel.get("token").asText());
+        for (int i = 0; i < 50; i++) {
+            tunnel = post("/api/device/tunnels", admin, Map.of("deviceId", DEVICE)).body.get(0);
+            if (tunnel.get("controllers").asInt() + tunnel.get("listeners").asInt() == 2) break;
+            Thread.sleep(20);
+        }
+
+        byte[] sent = new byte[8 * 1024 * 1024];
+        new Random(1).nextBytes(sent);
+        Thread writer = Thread.ofVirtual().start(() -> {
+            for (int at = 0; at < sent.length; at += 32 * 1024) serial.sendBytes(Arrays.copyOfRange(sent, at, at + 32 * 1024));
+        });
+        ByteArrayOutputStream got = new ByteArrayOutputStream();
+        while (got.size() < sent.length) got.writeBytes(controller.nextBytes());
+        writer.join();
+        assertArrayEquals(sent, got.toByteArray());
+        assertTrue(listener.nextBytes().length > 0);
+
+        controller.sendBytes(new byte[]{4, 5});
+        assertArrayEquals(new byte[]{4, 5}, serial.nextBytes());
+
+        assertEquals(4404, socket("/ws/data?token=wrong&mode=control").closeCode());
+        assertEquals(4404, socket("/ws/device/data?tunnelId=a.b", "Authorization", "Bearer " + token).closeCode());
+    }
+
+    @Test
+    void endingALoginClosesItsSockets() throws Exception {
+        String operator = addUser("op", "operator");
+        phone(phoneToken());
+        TestSocket mine = browser(admin);
+        TestSocket theirs = browser(operator);
+        mine.await(Envelope.BodyCase.SERVER_HELLO);
+        theirs.await(Envelope.BodyCase.SERVER_HELLO);
+
+        assertEquals(403, post("/api/admin/users", operator, Map.of()).status);
+        JsonNode connections = post("/api/admin/connections", admin, Map.of()).body;
+        assertEquals(2, connections.get(0).get("browsers").size());
+
+        assertEquals(200, post("/api/admin/users/remove", admin, Map.of("userId", "op")).status);
+        assertEquals(4401, theirs.closeCode());
+        assertEquals(401, post("/api/user/me", operator, Map.of()).status);
+        assertEquals(409, post("/api/admin/users/remove", admin, Map.of("userId", "admin")).status);
+
+        assertEquals("admin", post("/api/user/me", admin, Map.of()).body.get("role").asText());
+        assertEquals(200, post("/api/user/logout", admin, Map.of()).status);
+        assertEquals(4401, mine.closeCode());
+        assertEquals(4401, browser(admin).closeCode());
+    }
+
+    @Test
+    void removedDeviceIsToldToLogIn() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        TestSocket browser = browser(admin);
+        browser.await(Envelope.BodyCase.SERVER_HELLO);
+        assertEquals(200, post("/api/admin/devices/remove", admin, Map.of("deviceId", DEVICE)).status);
+        assertEquals(4401, phone.closeCode());
+        assertEquals(4404, browser.closeCode());
+        assertEquals(4404, browser(admin).closeCode());
+    }
+
+    @Test
+    void refusesOtherSitesAndGuessing() throws Exception {
+        assertEquals(403, post("/api/user/me", admin, Map.of(), "Origin", "https://evil.example").status);
+        assertThrows(Exception.class, () -> socket("/ws/user?deviceId=" + DEVICE, "Cookie", admin, "Origin", "https://evil.example"));
+        int status = 0;
+        for (int i = 0; i < 11; i++) {
+            status = post("/api/user/login", null, Map.of("userId", "admin", "password", "guess")).status;
+        }
+        assertEquals(429, status);
+        assertEquals(404, post("/api/nothing", admin, Map.of()).status);
+    }
+}

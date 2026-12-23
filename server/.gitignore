@@ -7,13 +7,12 @@
 hs_err_pid*.log
 replay_pid*.log
 
-# Optional local data
-# data/*.db
+# Local configuration and data
+/server.properties
+/data/
 
 # Build output and IDE
 build/
 /bin/
-/data/
 .idea/
 *.iml
-__pycache__/

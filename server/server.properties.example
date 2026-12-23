@@ -1,0 +1,37 @@
+# Copy to server.properties and change what you need. Every key is optional.
+# An environment variable overrides a key: http.port -> USSOI_HTTP_PORT, tls.redirectHttp -> USSOI_TLS_REDIRECTHTTP
+
+# ---- LAN (these are the defaults) ----
+http.port=8080
+#http.bind=0.0.0.0
+#web.root=../web/dist
+#data.dir=data
+# TRACE, DEBUG, INFO, WARN or ERROR
+#log.level=INFO
+
+# Browsers allow the H.264 mode only on HTTPS or localhost, so give the LAN server a certificate to use it:
+#tls.enabled=true
+#tls.port=8443
+#tls.cert=cert.pem
+#tls.key=key.pem
+#tls.redirectHttp=true
+
+# ---- VPS with a public address, TLS in this server ----
+#http.port=80
+#tls.enabled=true
+#tls.port=443
+#tls.cert=/etc/letsencrypt/live/gs.example.com/fullchain.pem
+#tls.key=/etc/letsencrypt/live/gs.example.com/privkey.pem
+#tls.redirectHttp=true
+# coturn on the same VPS, for networks where a direct path fails. Same value as coturn's static-auth-secret.
+#ice.turn.urls=turn:gs.example.com:3478?transport=udp
+#ice.turn.secret=
+
+# ---- Cloudflare tunnel, or another proxy on this machine ----
+# Bind to loopback so nobody can go around the proxy.
+#http.bind=127.0.0.1
+#http.port=8080
+#trustProxy=true
+
+# STUN servers, comma separated. Leave the value empty to use none.
+#ice.stun=stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478

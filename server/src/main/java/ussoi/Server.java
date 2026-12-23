@@ -1,0 +1,176 @@
+package ussoi;
+
+import io.netty.bootstrap.ServerBootstrap;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelInitializer;
+import io.netty.channel.ChannelOption;
+import io.netty.channel.ChannelPipeline;
+import io.netty.channel.EventLoopGroup;
+import io.netty.channel.MultiThreadIoEventLoopGroup;
+import io.netty.channel.group.ChannelGroup;
+import io.netty.channel.group.DefaultChannelGroup;
+import io.netty.channel.nio.NioIoHandler;
+import io.netty.channel.socket.nio.NioServerSocketChannel;
+import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.handler.codec.http.HttpServerCodec;
+import io.netty.handler.ssl.SslContext;
+import io.netty.handler.ssl.SslContextBuilder;
+import io.netty.handler.timeout.IdleStateHandler;
+import io.netty.util.concurrent.GlobalEventExecutor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ussoi.api.AdminApi;
+import ussoi.api.DeviceLoginApi;
+import ussoi.api.UserApi;
+import ussoi.auth.Passwords;
+import ussoi.auth.Role;
+import ussoi.auth.Tokens;
+import ussoi.db.Database;
+import ussoi.db.DeviceStore;
+import ussoi.db.EventLog;
+import ussoi.db.UserStore;
+import ussoi.device.Devices;
+import ussoi.device.IceServers;
+import ussoi.http.HttpHandler;
+import ussoi.http.Routes;
+import ussoi.http.SocketGate;
+import ussoi.tunnel.Tunnels;
+import ussoi.ws.CloseCode;
+import ussoi.ws.OpenLogins;
+import ussoi.ws.SocketHandler;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+/** Builds the parts, connects them and opens the ports. */
+public final class Server implements AutoCloseable {
+    private static final int MAX_HTTP_BODY = 64 * 1024;
+    private static final int HTTP_IDLE_S = 60;
+    private static final Logger log = LoggerFactory.getLogger(Server.class);
+
+    private final Config config;
+    private final Database db = new Database();
+    private final Passwords passwords = new Passwords();
+    private final ExecutorService fileReader = Executors.newFixedThreadPool(2,
+            Thread.ofPlatform().name("files-", 0).daemon().factory());
+    private final EventLoopGroup acceptor = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
+    private final EventLoopGroup loops = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
+    private final ChannelGroup connections = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
+    private int httpPort;
+    private boolean closed;
+
+    public Server(Config config) {
+        this.config = config;
+    }
+
+    public void start() throws Exception {
+        log.info("USSOI ground station {} starting", Version.SERVER);
+        SslContext tls = config.tlsEnabled() ? loadCertificate() : null;
+        db.open(config.dataDir());
+        UserStore users = new UserStore(db);
+        DeviceStore store = new DeviceStore(db);
+        EventLog events = new EventLog(db);
+        createFirstAdmin(users);
+
+        Tunnels tunnels = new Tunnels(loops, store);
+        IceServers ice = new IceServers(config.stunUrls(), config.turnUrls(), config.turnSecret(), System::currentTimeMillis);
+        Devices devices = new Devices(loops, store, tunnels, ice, events);
+        OpenLogins logins = new OpenLogins();
+        Routes routes = new Routes(users);
+        new UserApi(users, store, devices, tunnels, logins, passwords, events).register(routes);
+        new AdminApi(users, store, devices, logins, passwords, events).register(routes);
+        new DeviceLoginApi(store, passwords, events).register(routes);
+
+        loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.DAYS);
+        loops.scheduleWithFixedDelay(logins::closeExpired, 1, 1, TimeUnit.MINUTES);
+
+        if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
+            log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
+        }
+        SocketGate sockets = new SocketGate(users, store, devices, tunnels, logins);
+        HttpHandler.StaticSite site = new HttpHandler.StaticSite(config.webRoot(), fileReader);
+        int tlsPort = 0;
+        if (tls != null) {
+            tlsPort = listen("https", config.tlsPort(), tls,
+                    new HttpHandler.Shared(routes, sockets, site, config.trustProxy(), 0));
+        }
+        httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, site,
+                config.trustProxy(), config.tlsRedirectHttp() ? tlsPort : 0));
+    }
+
+    /** The real port, also when the configuration says 0. */
+    public int httpPort() {
+        return httpPort;
+    }
+
+    /** Stops in an order that lets the sessions save their state before the database closes. */
+    @Override
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        log.info("stopping");
+        for (Channel channel : connections) {
+            if (channel.pipeline().get(HttpServerCodec.class) == null && channel.parent() != null) {
+                SocketHandler.close(channel, CloseCode.GOING_AWAY, "server is stopping");
+            } else {
+                channel.close();
+            }
+        }
+        connections.newCloseFuture().awaitUninterruptibly(4, TimeUnit.SECONDS);
+        acceptor.shutdownGracefully(0, 2, TimeUnit.SECONDS).awaitUninterruptibly();
+        loops.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
+        fileReader.shutdown();
+        passwords.close();
+        db.close();
+    }
+
+    private int listen(String scheme, int port, SslContext tls, HttpHandler.Shared shared) throws IOException {
+        InetSocketAddress address = new InetSocketAddress(config.httpBind(), port);
+        if (address.isUnresolved()) throw new IOException("http.bind is not a known address: " + config.httpBind());
+        ServerBootstrap bootstrap = new ServerBootstrap()
+                .group(acceptor, loops)
+                .channel(NioServerSocketChannel.class)
+                .childOption(ChannelOption.TCP_NODELAY, true)
+                .childHandler(new ChannelInitializer<>() {
+                    @Override
+                    protected void initChannel(Channel channel) {
+                        connections.add(channel);
+                        ChannelPipeline p = channel.pipeline();
+                        p.addLast(HttpHandler.IDLE, new IdleStateHandler(0, 0, HTTP_IDLE_S));
+                        if (tls != null) p.addLast(tls.newHandler(channel.alloc()));
+                        p.addLast(new HttpServerCodec(), new HttpObjectAggregator(MAX_HTTP_BODY), new HttpHandler(shared));
+                    }
+                });
+        var bound = bootstrap.bind(address).awaitUninterruptibly();
+        if (!bound.isSuccess()) {
+            throw new IOException("cannot listen on " + config.httpBind() + ":" + port + " (" + bound.cause().getMessage()
+                    + "). Is the port in use, or below 1024 without the right to use it?");
+        }
+        connections.add(bound.channel());
+        int actual = ((InetSocketAddress) bound.channel().localAddress()).getPort();
+        log.info("listening on {}://{}:{}", scheme, config.httpBind(), actual);
+        return actual;
+    }
+
+    private SslContext loadCertificate() throws IOException {
+        try {
+            return SslContextBuilder.forServer(config.tlsCert().toFile(), config.tlsKey().toFile()).build();
+        } catch (IllegalArgumentException | IOException e) {
+            throw new IOException("tls.cert or tls.key is not a valid PEM file: " + e.getMessage(), e);
+        }
+    }
+
+    private void createFirstAdmin(UserStore users) {
+        if (!users.isEmpty().join()) return;
+        String password = Tokens.random(12);
+        String hash = passwords.hash(password).join();
+        users.add(new UserStore.User("admin", "Administrator", Role.ADMIN, System.currentTimeMillis(), hash)).join();
+        // Printed, not logged, so it does not end up in a log file.
+        System.out.println("\n  First start. Log in with user \"admin\" and password \"" + password
+                + "\"\n  It is shown only once. Change it on the admin page.\n");
+    }
+}

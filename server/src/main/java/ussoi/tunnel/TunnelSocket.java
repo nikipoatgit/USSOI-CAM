@@ -1,0 +1,44 @@
+package ussoi.tunnel;
+
+import io.netty.buffer.ByteBuf;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
+import ussoi.ws.SocketHandler;
+
+/** One socket on a tunnel. */
+public final class TunnelSocket extends SocketHandler {
+    public enum Mode { PHONE, CONTROL, LISTEN }
+
+    private final Tunnel tunnel;
+    private final Mode mode;
+
+    public TunnelSocket(Tunnel tunnel, Mode mode) {
+        this.tunnel = tunnel;
+        this.mode = mode;
+    }
+
+    @Override
+    protected void opened(Channel channel) {
+        switch (mode) {
+            case PHONE -> tunnel.attachPhone(channel);
+            case CONTROL -> tunnel.attachController(channel);
+            case LISTEN -> tunnel.attachListener(channel);
+        }
+    }
+
+    @Override
+    protected void received(Channel channel, ByteBuf payload) {
+        if (mode != Mode.LISTEN) tunnel.received(channel, payload.retain());
+    }
+
+    @Override
+    public void channelWritabilityChanged(ChannelHandlerContext ctx) {
+        tunnel.writabilityChanged();
+        ctx.fireChannelWritabilityChanged();
+    }
+
+    @Override
+    protected void closed(Channel channel) {
+        tunnel.detach(channel);
+    }
+}

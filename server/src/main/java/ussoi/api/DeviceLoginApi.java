@@ -1,0 +1,127 @@
+package ussoi.api;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ussoi.Text;
+import ussoi.Version;
+import ussoi.auth.Challenges;
+import ussoi.auth.LoginKey;
+import ussoi.auth.Passwords;
+import ussoi.auth.RateLimiter;
+import ussoi.auth.Tokens;
+import ussoi.db.DeviceStore;
+import ussoi.db.EventLog;
+import ussoi.http.ApiException;
+import ussoi.http.Call;
+import ussoi.http.Reply;
+import ussoi.http.Routes;
+
+import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+
+/** Phone login, see proto/README.md. */
+public final class DeviceLoginApi {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Logger log = LoggerFactory.getLogger("DeviceLogin");
+
+    private record Secret(String roomId, String password, String challenge) {}
+
+    private final DeviceStore store;
+    private final Passwords passwords;
+    private final EventLog events;
+    private final LoginKey key = new LoginKey();
+    private final Challenges challenges = new Challenges(System::currentTimeMillis);
+    private final RateLimiter keyLimit = new RateLimiter(60, 60_000, System::currentTimeMillis);
+    private final RateLimiter loginLimit = new RateLimiter(10, 5 * 60_000, System::currentTimeMillis);
+
+    public DeviceLoginApi(DeviceStore store, Passwords passwords, EventLog events) {
+        this.store = store;
+        this.passwords = passwords;
+        this.events = events;
+    }
+
+    public void register(Routes routes) {
+        routes.open("/api/device/authenticate", call -> switch (call.text("type", 16)) {
+            case "getKey" -> getKey(call);
+            case "login" -> login(call);
+            default -> throw new ApiException(400, "\"type\" must be getKey or login.");
+        });
+    }
+
+    private CompletableFuture<Reply> getKey(Call call) {
+        if (!keyLimit.tryAcquire(call.client().address())) throw tooMany(call);
+        return CompletableFuture.completedFuture(Reply.of(Reply.object()
+                .put("publicKey", key.publicKey()).put("challenge", challenges.issue())));
+    }
+
+    private CompletableFuture<Reply> login(Call call) {
+        if (call.body().path("protocolVersion").asInt() != Version.PROTOCOL) {
+            throw new ApiException(426, "This server needs a USSOI app of version " + Version.SERVER
+                    + ". Update the app or the server so both match.");
+        }
+        String deviceId = deviceId(call);
+        String name = Text.clean(call.text("deviceName", 256), 64);
+        String appVersion = call.text("appVersion", 32);
+        String data = call.raw("data", 4096);
+        String address = call.client().address();
+        if (!loginLimit.tryAcquire(address)) throw tooMany(call);
+
+        return passwords.run(() -> decrypt(data)).thenCompose(secret -> {
+            // The phone may not retry a 401, but a restart must not stop it, so this is a 5xx.
+            if (secret == null) throw new ApiException(503, "The server restarted during the login. Try again.");
+            if (!challenges.redeem(secret.challenge)) {
+                throw refused(deviceId, address, "The login expired or is not valid. Try again.");
+            }
+            return store.room(secret.roomId).thenCompose(room -> passwords
+                    .verify(secret.password, room.map(DeviceStore.Room::passwordHash).orElse(null))
+                    .thenCompose(correct -> {
+                        if (!correct) throw refused(deviceId, address, "Wrong room or room password.");
+                        loginLimit.release(address);
+                        String token = Tokens.random(32);
+                        return store.enroll(deviceId, secret.roomId, name, Tokens.hash(token)).thenApply(stored -> {
+                            if (!stored) throw refused(deviceId, address, "Wrong room or room password.");
+                            log.info("{}: phone \"{}\" logged in to room {} from {}, app {}",
+                                    deviceId, name, secret.roomId, address, appVersion);
+                            events.add(EventLog.Level.INFO, "device", "logged in to room " + secret.roomId + " from "
+                                    + address, deviceId, null, null);
+                            return Reply.of(Reply.object().put("deviceToken", token).put("deviceId", deviceId));
+                        });
+                    }));
+        });
+    }
+
+    private static String deviceId(Call call) {
+        String text = call.text("deviceId", 36);
+        try {
+            if (UUID.fromString(text).toString().equalsIgnoreCase(text)) return text;
+        } catch (IllegalArgumentException ignored) {
+            // reported below
+        }
+        throw new ApiException(400, "\"deviceId\" must be a UUID.");
+    }
+
+    /** Null if the data was not made with this key, for example because the server restarted in between. */
+    private Secret decrypt(String data) {
+        try {
+            JsonNode json = JSON.readTree(key.decrypt(data));
+            return new Secret(json.path("roomId").asText(), json.path("roomPwd").asText(), json.path("challenge").asText());
+        } catch (GeneralSecurityException | IOException e) {
+            return null;
+        }
+    }
+
+    private ApiException refused(String deviceId, String address, String message) {
+        log.warn("{}: login refused from {}: {}", deviceId, address, message);
+        events.add(EventLog.Level.WARN, "device", "login refused from " + address + ": " + message, deviceId, null, null);
+        return new ApiException(401, message);
+    }
+
+    private ApiException tooMany(Call call) {
+        log.warn("too many phone logins from {}", call.client().address());
+        return new ApiException(429, "Too many attempts. The phone tries again later.");
+    }
+}

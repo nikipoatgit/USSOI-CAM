@@ -1,0 +1,71 @@
+package ussoi.http;
+
+import io.netty.handler.codec.http.FullHttpResponse;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.Map;
+
+/** The built web UI. Reads files, so call it off the event loops. */
+final class StaticFiles {
+    private static final Map<String, String> TYPES = Map.ofEntries(
+            Map.entry("html", "text/html; charset=utf-8"), Map.entry("js", "text/javascript; charset=utf-8"),
+            Map.entry("mjs", "text/javascript; charset=utf-8"), Map.entry("css", "text/css; charset=utf-8"),
+            Map.entry("json", "application/json"), Map.entry("map", "application/json"),
+            Map.entry("webmanifest", "application/manifest+json"), Map.entry("svg", "image/svg+xml"),
+            Map.entry("png", "image/png"), Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"),
+            Map.entry("webp", "image/webp"), Map.entry("ico", "image/x-icon"), Map.entry("woff", "font/woff"),
+            Map.entry("woff2", "font/woff2"), Map.entry("wasm", "application/wasm"),
+            Map.entry("txt", "text/plain; charset=utf-8"));
+    private static final Logger log = LoggerFactory.getLogger(StaticFiles.class);
+
+    private final Path root;
+
+    StaticFiles(Path root) {
+        this.root = root;
+    }
+
+    /** path is already decoded and has no query. */
+    FullHttpResponse get(String path) {
+        try {
+            Path file = resolve(path);
+            if (file == null && !lastSegment(path).contains(".")) file = resolve("/index.html");  // a page of the UI
+            if (file == null) {
+                return Http.text(404, resolve("/index.html") == null
+                        ? "The web UI is not built. Run \"npm install\" and \"npm run build\" in web/." : "Not found");
+            }
+            String name = file.getFileName().toString();
+            String type = TYPES.getOrDefault(name.substring(name.lastIndexOf('.') + 1), "application/octet-stream");
+            FullHttpResponse response = Http.response(200, type, Files.readAllBytes(file));
+            // Vite puts a content hash in every name under assets/.
+            boolean hashed = path.startsWith("/assets/") && !name.equals("index.html");
+            response.headers().set(HttpHeaderNames.CACHE_CONTROL,
+                    hashed ? "public, max-age=31536000, immutable" : "no-cache");
+            return response;
+        } catch (IOException e) {
+            log.warn("cannot read a web file: {}", e.toString());
+            return Http.text(500, "Cannot read the file");
+        }
+    }
+
+    /** The file inside the root, or null. Links that lead outside do not count. */
+    private Path resolve(String path) throws IOException {
+        try {
+            Path file = root.resolve(path.equals("/") ? "index.html" : path.replaceFirst("^/+", ""));
+            if (!Files.isRegularFile(file)) return null;
+            Path real = file.toRealPath();
+            return real.startsWith(root.toRealPath()) ? real : null;
+        } catch (InvalidPathException e) {
+            return null;
+        }
+    }
+
+    private static String lastSegment(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+}

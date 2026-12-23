@@ -1,0 +1,234 @@
+package ussoi.http;
+
+import io.netty.buffer.ByteBuf;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.handler.codec.http.FullHttpRequest;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpRequest;
+import io.netty.handler.codec.http.QueryStringDecoder;
+import io.netty.handler.codec.http.websocketx.WebSocketFrameAggregator;
+import io.netty.handler.codec.http.websocketx.WebSocketServerHandshaker;
+import io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory;
+import io.netty.handler.timeout.IdleStateHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ussoi.auth.Tokens;
+import ussoi.db.DeviceStore;
+import ussoi.db.UserStore;
+import ussoi.device.Browser;
+import ussoi.device.DeviceSession;
+import ussoi.device.Devices;
+import ussoi.device.Peer;
+import ussoi.tunnel.TunnelSocket;
+import ussoi.tunnel.Tunnels;
+import ussoi.v1.Envelope;
+import ussoi.ws.CloseCode;
+import ussoi.ws.ControlSocket;
+import ussoi.ws.OpenLogins;
+import ussoi.ws.SocketHandler;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+
+/**
+ * Decides who may open a WebSocket. The check is finished before the handshake is answered. A refused client
+ * still gets the handshake, followed at once by the close code, because a browser cannot read an HTTP status.
+ */
+public final class SocketGate {
+    private static final int MAX_FRAME = 1024 * 1024;
+    private static final Logger log = LoggerFactory.getLogger(SocketGate.class);
+
+    /** stillValid is asked again after opening: the login may have ended while the socket was being set up. */
+    private record Verdict(SocketHandler handler, boolean wholeMessages, Supplier<CompletableFuture<Boolean>> stillValid) {}
+
+    private final UserStore users;
+    private final DeviceStore store;
+    private final Devices devices;
+    private final Tunnels tunnels;
+    private final OpenLogins logins;
+
+    public SocketGate(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, OpenLogins logins) {
+        this.users = users;
+        this.store = store;
+        this.devices = devices;
+        this.tunnels = tunnels;
+        this.logins = logins;
+    }
+
+    /** Owns the request from here on. */
+    void upgrade(ChannelHandlerContext ctx, FullHttpRequest request) {
+        QueryStringDecoder uri = new QueryStringDecoder(request.uri());
+        CompletableFuture<Verdict> check = switch (uri.path()) {
+            case "/ws/device/control" -> phoneControl(request);
+            case "/ws/device/data" -> phoneData(request, parameter(uri, "tunnelId"));
+            case "/ws/user" -> browser(request, parameter(uri, "deviceId"));
+            case "/ws/data" -> serialTool(parameter(uri, "token"), parameter(uri, "mode"));
+            default -> null;
+        };
+        if (check == null) {
+            Http.send(ctx.channel(), request, Http.text(404, "There is no such socket."));
+            request.release();
+            return;
+        }
+        check.whenCompleteAsync((verdict, error) -> {
+            try {
+                if (error != null) {
+                    log.error("{} check failed", uri.path(), error);
+                    Http.send(ctx.channel(), request, Http.text(503, "The server had an internal error."));
+                } else {
+                    accept(ctx, request, uri.path(), verdict);
+                }
+            } finally {
+                request.release();
+            }
+        }, ctx.executor());
+    }
+
+    private static void accept(ChannelHandlerContext ctx, FullHttpRequest request, String path, Verdict verdict) {
+        Channel channel = ctx.channel();
+        if (!channel.isActive()) return;
+        WebSocketServerHandshaker handshaker = new WebSocketServerHandshakerFactory(
+                "ws://" + request.headers().get(HttpHeaderNames.HOST, "localhost") + path, null, false, MAX_FRAME)
+                .newHandshaker(request);
+        if (handshaker == null) {
+            WebSocketServerHandshakerFactory.sendUnsupportedVersionResponse(channel);
+            return;
+        }
+        ctx.pipeline().replace(HttpHandler.IDLE, HttpHandler.IDLE, new IdleStateHandler(SocketHandler.SILENCE_LIMIT_S, 0, 0));
+        ctx.pipeline().addLast(verdict.handler);
+        if (verdict.wholeMessages) {
+            ctx.pipeline().addBefore(ctx.name(), "messages", new WebSocketFrameAggregator(MAX_FRAME));
+        }
+        ChannelHandlerContext socketContext = ctx.pipeline().context(verdict.handler);
+        ctx.pipeline().remove(ctx.name());
+        handshaker.handshake(channel, request).addListener(done -> {
+            if (!done.isSuccess()) {
+                channel.close();
+                return;
+            }
+            verdict.handler.start(socketContext);
+            verdict.stillValid.get().whenComplete((valid, error) -> {
+                if (error == null && !valid) SocketHandler.close(channel, CloseCode.LOGIN_AGAIN, "login is no longer valid");
+            });
+        });
+    }
+
+    private CompletableFuture<Verdict> phoneControl(HttpRequest request) {
+        String token = bearer(request);
+        return store.deviceByToken(token).thenApply(found -> {
+            if (found.isEmpty()) return refuse(CloseCode.LOGIN_AGAIN, "device token is not valid");
+            DeviceSession session = devices.session(found.get());
+            return new Verdict(new ControlSocket(new ControlSocket.Endpoint() {
+                @Override
+                public void opened(Peer peer) {
+                    session.phoneConnected(peer);
+                }
+
+                @Override
+                public void received(Peer peer, Envelope envelope) {
+                    session.fromPhone(peer, envelope);
+                }
+
+                @Override
+                public void closed(Peer peer) {
+                    session.phoneDisconnected(peer);
+                }
+            }), true, () -> store.deviceByToken(token).thenApply(Optional::isPresent));
+        });
+    }
+
+    private CompletableFuture<Verdict> phoneData(HttpRequest request, String tunnelId) {
+        String token = bearer(request);
+        return store.deviceByToken(token).thenCompose(device -> {
+            if (device.isEmpty()) {
+                return CompletableFuture.completedFuture(refuse(CloseCode.LOGIN_AGAIN, "device token is not valid"));
+            }
+            return tunnels.ensure(device.get().deviceId(), tunnelId).thenApply(row -> row.isEmpty()
+                    ? refuse(CloseCode.UNKNOWN_TARGET, "tunnelId is not valid")
+                    : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE), false,
+                            () -> store.deviceByToken(token).thenApply(Optional::isPresent)));
+        });
+    }
+
+    private CompletableFuture<Verdict> browser(HttpRequest request, String deviceId) {
+        String tokenHash = Tokens.hash(SessionCookie.read(request));
+        return users.findSession(tokenHash).thenCompose(session -> {
+            if (session.isEmpty()) {
+                return CompletableFuture.completedFuture(refuse(CloseCode.LOGIN_AGAIN, "please log in"));
+            }
+            return store.device(deviceId).thenApply(device -> device.isEmpty()
+                    ? refuse(CloseCode.UNKNOWN_TARGET, "there is no such device")
+                    : new Verdict(browserSocket(session.get(), devices.session(device.get())), true,
+                            () -> users.findSession(tokenHash).thenApply(Optional::isPresent)));
+        });
+    }
+
+    private SocketHandler browserSocket(UserStore.Session login, DeviceSession device) {
+        return new ControlSocket(new ControlSocket.Endpoint() {
+            private Browser browser;
+
+            @Override
+            public void opened(Peer peer) {
+                browser = new Browser("p-" + Tokens.random(9), login.userId(), login.role(), peer);
+                logins.add(peer, login);
+                device.browserConnected(browser);
+            }
+
+            @Override
+            public void received(Peer peer, Envelope envelope) {
+                device.fromBrowser(browser, envelope);
+            }
+
+            @Override
+            public void closed(Peer peer) {
+                logins.remove(peer);
+                device.browserDisconnected(browser);
+            }
+        });
+    }
+
+    private CompletableFuture<Verdict> serialTool(String token, String mode) {
+        TunnelSocket.Mode access = switch (mode) {
+            case "control" -> TunnelSocket.Mode.CONTROL;
+            case "listen" -> TunnelSocket.Mode.LISTEN;
+            default -> null;
+        };
+        if (access == null) {
+            return CompletableFuture.completedFuture(
+                    refuse(CloseCode.UNKNOWN_TARGET, "mode must be control or listen"));
+        }
+        return store.tunnelByToken(token).thenApply(row -> row.isEmpty()
+                ? refuse(CloseCode.UNKNOWN_TARGET, "there is no such tunnel")
+                : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), access), false,
+                        () -> store.tunnelByToken(token).thenApply(Optional::isPresent)));
+    }
+
+    private static Verdict refuse(int code, String reason) {
+        return new Verdict(new SocketHandler() {
+            @Override
+            protected void opened(Channel channel) {
+                log.info("socket refused: {}", reason);
+                close(channel, code, reason);
+            }
+
+            @Override
+            protected void received(Channel channel, ByteBuf payload) {}
+
+            @Override
+            protected void closed(Channel channel) {}
+        }, false, () -> CompletableFuture.completedFuture(true));
+    }
+
+    /** Hash of the Bearer token. A missing one hashes to something no device has. */
+    private static String bearer(HttpRequest request) {
+        String header = request.headers().get(HttpHeaderNames.AUTHORIZATION, "");
+        return Tokens.hash(header.startsWith("Bearer ") ? header.substring(7) : "");
+    }
+
+    private static String parameter(QueryStringDecoder uri, String name) {
+        return uri.parameters().getOrDefault(name, List.of("")).getFirst();
+    }
+}
