@@ -1,8 +1,9 @@
 import { RecordingState_Phase as RecPhase } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { duration } from '../../core/format.js'
-import { cameraName } from '../../core/videoSettings.js'
+import { Session } from '../../core/StreamSession.js'
+import { cameraName, isOneAtATime } from '../../core/videoSettings.js'
 import { useNow } from '../../hooks.js'
-import { Button, State } from '../../ui/ui.jsx'
+import { Button, Hint, State } from '../../ui/ui.jsx'
 import css from './Controls.module.css'
 
 /** Start, Stop and recording, then what can be changed while live. A viewer only sees whether the phone records. */
@@ -10,7 +11,11 @@ export default function Controls({ model, view, reasons, choices, listening, set
   const stream = view.state?.stream
   const { mine, sound, cameras } = choices
   const update = (label, change) => model.command(label, 'updateStream', change)
-  const begin = (takeOver) => model.session.start({ mode: choices.streamMode, video: choices.stream, audio: choices.audio, takeOver })
+  const oneAtATime = isOneAtATime(choices.mode)
+  const begin = async (takeOver) => {
+    if (oneAtATime && reasons.recording && (await model.command('Stopping the recording', 'stopRecording')) === undefined) return
+    model.session.start({ mode: choices.streamMode, video: choices.stream, audio: choices.audio, takeOver })
+  }
 
   return (
     <section className={css.controls} aria-label="Controls">
@@ -32,7 +37,10 @@ export default function Controls({ model, view, reasons, choices, listening, set
           )}
         </>
       )}
-      <Recording model={model} view={view} reasons={reasons} choices={choices} />
+      <Recording model={model} view={view} reasons={reasons} choices={choices} stopsStream={oneAtATime && mine} />
+      {oneAtATime && !reasons.viewer && (
+        <Hint label="About recording">At a high frame rate the phone can stream or record, not both. Starting one stops the other.</Hint>
+      )}
       {mine && reasons.updateStream === null && (
         <div className={css.live}>
           <Button onClick={() => update(stream.paused ? 'Resuming' : 'Pausing', { paused: !stream.paused })}>{stream.paused ? 'Resume' : 'Pause'}</Button>
@@ -64,9 +72,16 @@ export default function Controls({ model, view, reasons, choices, listening, set
 }
 
 /** Recording runs on the phone and is independent of the stream and of this browser. */
-function Recording({ model, view, reasons, choices }) {
+function Recording({ model, view, reasons, choices, stopsStream }) {
   const recording = view.state?.recording
-  const start = () => model.command('Starting the recording', 'startRecording', { video: choices.record, audio: choices.recordAudio })
+  const start = async () => {
+    const request = { video: choices.record, audio: choices.recordAudio }
+    if (stopsStream) {
+      await model.session.stop()
+      if (model.session.snapshot().state !== Session.IDLE) return // it says why
+    }
+    await model.command('Starting the recording', 'startRecording', request)
+  }
   if (recording?.phase === RecPhase.STARTING) return <State tone="warn">Recording starts…</State>
   if (recording?.phase === RecPhase.STOPPING) return <State tone="warn">Saving the recording…</State>
   if (recording?.phase === RecPhase.ON) {

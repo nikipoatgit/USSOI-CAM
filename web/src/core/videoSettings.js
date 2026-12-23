@@ -10,6 +10,9 @@ export const VideoMode = {
   h264High: { label: 'H.264, high frame rate', stream: StreamMode.H264_UDP, rates: Rates.HIGH },
 }
 
+/** A high speed camera has one full speed output, so then the phone either streams or records. */
+export const isOneAtATime = (mode) => mode === 'h264High'
+
 const DEFAULTS = { width: 1280, height: 720, fps: 30 }
 
 export const sizeKey = ({ width, height }) => `${width}x${height}`

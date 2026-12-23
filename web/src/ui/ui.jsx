@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { useUser } from '../hooks.js'
@@ -30,6 +30,21 @@ export function Button({ kind, reason, onClick, disabled, children, ...rest }) {
       >
         {children}
       </button>
+    </span>
+  )
+}
+
+/** A small "i" that explains something on hover, focus or tap, so that it never gets in the way. */
+export function Hint({ label, children }) {
+  const id = useId()
+  return (
+    <span className={css.hint}>
+      <button type="button" aria-label={label} aria-describedby={id}>
+        i
+      </button>
+      <span id={id} role="tooltip">
+        {children}
+      </span>
     </span>
   )
 }

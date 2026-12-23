@@ -37,7 +37,7 @@ final class AvcEncoder {
 
     private final Output output;
     private final HandlerThread thread = new HandlerThread("ussoi-encoder");
-    private MediaCodec codec;
+    private volatile MediaCodec codec;
     private Surface inputSurface;
     private volatile boolean released;
     private byte[] parameterSets = new byte[0]; // encoder thread only
@@ -91,14 +91,16 @@ final class AvcEncoder {
         codec.start();
     }
 
-    private void releaseCodec() {
+    private synchronized void releaseCodec() {
         if (codec != null) codec.release();
         codec = null;
         if (inputSurface != null) inputSurface.release();
         inputSurface = null;
     }
 
-    private void setParameter(String key, int value) {
+    /** The codec may be released on another thread meanwhile. */
+    private synchronized void setParameter(String key, int value) {
+        if (codec == null) return;
         Bundle parameters = new Bundle();
         parameters.putInt(key, value);
         try {

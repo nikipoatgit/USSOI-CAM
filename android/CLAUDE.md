@@ -151,6 +151,7 @@ Rules:
 - `Settings.wasRunning` is true from Start until Stop or a refusal by the server. With *Stay connected* on, the sticky restart, `StayConnected` (boot, app update, an alarm every 10 minutes) and opening the app all go on from there.
 - From Android 11 a service restarted in the background gets no camera, sound or location. `WakeActivity`, an empty screen, opens for a moment to regain them. That needs *Display over other apps*; Android 7 to 10 need neither.
 - After Android ends the process, the restart opens the tunnels that were open. Stream and recording are not resumed.
+- An encoder never gets both camera and drawn frames: MediaTek ones keep the first pixel format and then show lines. `H264UdpPath` makes a new encoder when a recording joins.
 - `Settings` resets itself if the keystore key no longer matches. The phone then has a new `deviceId` and empty fields.
 - Backup is off, so that a second phone cannot get the same `deviceId`.
 - Clear text traffic is allowed for `http://` servers on a LAN; the UI warns when the address is not a private one.

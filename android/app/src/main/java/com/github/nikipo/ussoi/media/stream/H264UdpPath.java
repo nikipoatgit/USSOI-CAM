@@ -32,13 +32,14 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     private final CameraCatalog catalog;
     private final Handler media;
     private final Consumer<Error> onError;
-    private final AvcEncoder encoder;
+    /** Replaced once at most, on the camera thread. */
+    private volatile AvcEncoder encoder;
     private final int maxFramesInFlight;
     private final AtomicInteger framesInFlight = new AtomicInteger();
     private final VideoConfig video;
 
-    /** Encoder thread only: a frame was dropped since the last one that was queued. */
-    private boolean frameLost;
+    /** Written on the encoder's thread only: a frame was dropped since the last one that was queued. */
+    private volatile boolean frameLost;
 
     // Created on the camera thread, released on the media thread after the camera is detached.
     private volatile FrameRelay relay;
@@ -46,7 +47,7 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
 
     private DataChannel channel;
     private FrameSender sender;
-    private int bitrateBps;
+    private volatile int bitrateBps;
     private boolean paused;
     private boolean released;
 
@@ -75,6 +76,11 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
 
     private Surface relayFor(CameraPlan plan) throws MediaException {
         if (relay == null) {
+            // Some encoders keep the pixel format of their first frame, so one that the camera has written to shows
+            // drawn frames as lines. The old one goes first, because a phone may have few of them.
+            encoder.release();
+            encoder = new AvcEncoder(video.toBuilder().setBitrateBps(bitrateBps).build(), this);
+            media.post(() -> encoder.setBitrate(bitrateBps)); // it may have changed meanwhile
             sink = new EncoderSink(rtc.egl(), encoder.inputSurface(),
                     () -> onEncoderError("The video could not be passed to the encoder."));
             relay = new FrameRelay(catalog, rtc.egl(), video, sink);
@@ -90,7 +96,7 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
             return;
         }
         channel = opened;
-        sender = new FrameSender(new RtcChannel(opened), encoder::requestKeyframe,
+        sender = new FrameSender(new RtcChannel(opened), () -> encoder.requestKeyframe(),
                 SystemClock::elapsedRealtime, bitrateBps);
         sender.setPaused(paused);
         FrameSender target = sender;

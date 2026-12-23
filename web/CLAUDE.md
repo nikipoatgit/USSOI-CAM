@@ -54,6 +54,7 @@ The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here
 
 ## Rules
 - The phone opens one camera for stream and recording, so both use the same choice; it cannot change while recording. A recording has the stream's size unless the operator sets its own.
+- At a high frame rate the phone streams or records, not both: `Controls` stops one before it starts the other, and a `Hint` says so on hover.
 - Draw from `DeviceState`, never from what was clicked. Disabled buttons carry a `reason`.
 - Plain HTTP on a LAN is supported: do not use `crypto.randomUUID`, `navigator.clipboard` or other secure-context APIs. Only H264_UDP may need HTTPS, and it says so.
 - H264_UDP decoding runs on the main thread. A frame is lost when a packet more than 2 frames newer arrives; the decoder skips to a keyframe when it is more than 8 frames behind.
