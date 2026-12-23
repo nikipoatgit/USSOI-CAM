@@ -3,7 +3,6 @@ import {
   Role,
   StreamMode,
   StreamState_Phase as Phase,
-  TunnelState_Phase as TunnelPhase,
 } from '../gen/ussoi/v1/ussoi_pb.js'
 import { Link } from './ControlClient.js'
 import { Session } from './StreamSession.js'
@@ -56,8 +55,4 @@ export function controlReasons({ link, online, role, peerId, state, session }) {
     stopRecording: general || recBusy || (recPhase !== RecPhase.ON && 'Not recording.') || null,
     foreign,
   }
-}
-
-export function tunnelReason(general, tunnel) {
-  return general || (tunnel.phase === TunnelPhase.OPENING && 'The tunnel is opening.') || null
 }

@@ -32,6 +32,7 @@ const FINAL_CLOSE = {
 const COMPONENT = 'control'
 const REQUEST_TIMEOUT_MS = 12_000
 const HELLO_TIMEOUT_MS = 10_000
+const SILENCE_LIMIT_MS = 15_000
 const RETRY_MIN_MS = 500
 const RETRY_MAX_MS = 10_000
 
@@ -120,7 +121,17 @@ export class ControlClient {
     }
   }
 
+  /**
+   * A dead path gives no close event as long as nothing is sent, and pages cannot see WebSocket pings.
+   * So a silent link is tested with a request that everyone may send and that is always answered.
+   */
+  #expectTraffic() {
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.request('getInfo').catch(() => {}), SILENCE_LIMIT_MS)
+  }
+
   #receive(data) {
+    if (this.state === Link.READY) this.#expectTraffic()
     let envelope
     try {
       envelope = fromBinary(EnvelopeSchema, new Uint8Array(data))
@@ -138,11 +149,11 @@ export class ControlClient {
       return
     }
     if (body.case === 'serverHello' && this.state === Link.CONNECTING) {
-      clearTimeout(this.timer)
       this.attempts = 0
       // Deliver the greeting first, so READY listeners already see its contents.
       this.onMessage(body)
       this.#fire('HELLO')
+      this.#expectTraffic()
       return
     }
     if (body.case) this.onMessage(body)

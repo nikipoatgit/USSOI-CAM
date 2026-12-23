@@ -67,6 +67,24 @@ describe('ControlClient', () => {
     expect(sockets[0].closed).toBe(true)
   })
 
+  it('tests a silent link and reconnects when nothing answers', () => {
+    sockets[0].hello()
+    vi.advanceTimersByTime(14_000)
+    sockets[0].receive({ body: { case: 'telemetry', value: {} } })
+    vi.advanceTimersByTime(14_999)
+    expect(sockets[0].sent).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(sockets[0].sent[0].body.value.cmd.case).toBe('getInfo')
+    respond(sockets[0].sent[0].requestId, { case: 'error', value: { code: ErrorCode.DEVICE_OFFLINE, message: 'offline' } })
+    vi.advanceTimersByTime(15_000)
+    expect(client.state).toBe(Link.READY)
+    expect(sockets[0].sent.length).toBe(2)
+    vi.advanceTimersByTime(12_000)
+    expect(client.state).toBe(Link.WAITING_RETRY)
+    vi.advanceTimersByTime(1000)
+    expect(sockets.length).toBe(2)
+  })
+
   it('rejects open requests on a drop and reconnects with growing, capped delays', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(1)
     sockets[0].hello()

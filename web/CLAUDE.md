@@ -30,7 +30,7 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 ## State machines
 Both use `StateMachine.js`: a transition table, illegal events ignored and logged, each change logged as `component: OLD -> NEW (reason) rid=...`.
 
-- **Link** `STOPPED, CONNECTING, READY, WAITING_RETRY, ENDED`. READY means `ServerHello` arrived. A request without an answer for 12 s means the link is dead (the server always answers within 10 s), so it reconnects. `ENDED` follows 4401, 4404, 4409 and 4426: no automatic reconnect.
+- **Link** `STOPPED, CONNECTING, READY, WAITING_RETRY, ENDED`. READY means `ServerHello` arrived; a later one brings new TURN credentials. A request without an answer for 12 s means the link is dead (the server always answers within 10 s), so it reconnects. After 15 s without any message it sends `get_info` as a test, because the browser reports no error for a path that died silently. `ENDED` follows 4401, 4404, 4409 and 4426: no automatic reconnect.
 - **Session** `IDLE, REQUESTING, NEGOTIATING, LIVE, RECOVERING, STOPPING, FAILED`.
   - All resources of one try live in an `attempt`, closed by `#release()`. Callbacks of old attempts must check `#current(attempt)`.
   - Stop waits for a pending `start_stream` before sending `stop_stream`.

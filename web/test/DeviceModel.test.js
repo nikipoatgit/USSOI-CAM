@@ -1,0 +1,22 @@
+import { create, toBinary } from '@bufbuild/protobuf'
+import { describe, expect, it } from 'vitest'
+import { DeviceModel } from '../src/core/DeviceModel.js'
+import { EnvelopeSchema } from '../src/gen/ussoi/v1/ussoi_pb.js'
+
+describe('DeviceModel', () => {
+  it('uses the ICE servers of a repeated greeting', () => {
+    const socket = { send() {}, close() {} }
+    const model = new DeviceModel({ url: 'ws://x', createSocket: () => socket })
+    const hello = (username) => {
+      const value = { peerId: 'me', iceServers: [{ urls: ['turn:t'], username, credential: 'c' }] }
+      const envelope = create(EnvelopeSchema, { protocolVersion: 3, body: { case: 'serverHello', value } })
+      socket.onmessage({ data: toBinary(EnvelopeSchema, envelope) })
+    }
+    model.start()
+    hello('old')
+    expect(model.session.iceServers[0].username).toBe('old')
+    hello('new')
+    expect(model.session.iceServers[0].username).toBe('new')
+    model.stop()
+  })
+})

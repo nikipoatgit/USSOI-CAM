@@ -75,6 +75,8 @@ export class DeviceModel {
         })
         this.session.deviceState(value.deviceState?.stream)
         this.greeting = value
+        // Repeated on a long connection, to replace TURN credentials before they expire.
+        if (this.view.link === Link.READY) this.session.linkReady(value)
         break
       case 'deviceHello':
         this.#set({ device: value })

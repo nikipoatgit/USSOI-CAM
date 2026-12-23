@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { TunnelState_Kind as Kind, TunnelState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { fromProtoError } from '../../core/errors.js'
-import { tunnelReason } from '../../core/gating.js'
 import { useApi, useUser } from '../../hooks.js'
 import { Badge, Button, Card, ErrorText } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
@@ -62,7 +61,7 @@ function Tunnel({ tunnel, model, general, route }) {
           {tunnel.name || tunnel.tunnelId} <span className={ui.muted}>{KINDS[tunnel.kind]}</span>
         </span>
         <Badge tone={tone}>{text}</Badge>
-        <Button reason={tunnelReason(general, tunnel)} onClick={() => model.command(`${label} tunnel`, command, { tunnelId: tunnel.tunnelId })}>
+        <Button reason={general} onClick={() => model.command(`${label} tunnel`, command, { tunnelId: tunnel.tunnelId })}>
           {label}
         </Button>
       </div>
