@@ -6,6 +6,8 @@ import ussoi.auth.Role;
 import ussoi.db.Database;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
+import ussoi.db.SettingsStore;
+import ussoi.db.TelemetryLog;
 import ussoi.device.DeviceLink.Event;
 import ussoi.device.DeviceLink.State;
 import ussoi.device.PendingRequests.Pending;
@@ -111,8 +113,10 @@ class DeviceLogicTest {
         AtomicLong now = new AtomicLong();
         IceServers ice = new IceServers(List.of(), List.of("turn:t"), "secret", now::get);
         Database db = new Database();
+        SettingsStore settings = new SettingsStore(db);
         DeviceSession session = new DeviceSession(new DeviceStore.Device("d", "r", "Phone", 0, null, null),
-                ImmediateEventExecutor.INSTANCE, new DeviceStore(db), null, ice, new EventLog(db));
+                ImmediateEventExecutor.INSTANCE, new DeviceStore(db), null, ice, new EventLog(db, settings),
+                new TelemetryLog(db, settings));
         FakePeer phone = new FakePeer();
         FakePeer page = new FakePeer();
         session.phoneConnected(phone);

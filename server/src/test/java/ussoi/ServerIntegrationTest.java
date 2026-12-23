@@ -477,4 +477,91 @@ class ServerIntegrationTest {
         }
         assertEquals("admin", post("/api/user/me", admin, Map.of()).body.get("role").asText());
     }
+
+    @Test
+    void telemetryAndCommandsAreLoggedForAdmins() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        TestSocket page = browser(admin);
+        page.send(request("1", Request.newBuilder().setStartStream(StartStream.newBuilder()
+                .setMode(StreamMode.STREAM_MODE_WEBRTC).setVideo(VideoConfig.newBuilder().setCameraId("0").setWidth(1280).setHeight(720).setFps(30)))));
+        page.send(request("2", Request.newBuilder().setStopStream(StopStream.getDefaultInstance())));
+        page.send(request("3", info()));
+        for (int i = 0; i < 3; i++) {
+            Envelope asked = phone.await(Envelope.BodyCase.REQUEST);
+            Response.Builder answer = asked.getRequest().hasStartStream()
+                    ? Response.newBuilder().setError(ussoi.v1.Error.newBuilder().setMessage("The camera is in use."))
+                    : asked.getRequest().hasGetInfo() ? Response.newBuilder().setInfo(DeviceInfo.getDefaultInstance())
+                    : Response.newBuilder().setOk(Ok.getDefaultInstance());
+            phone.send(Envelope.newBuilder().setRequestId(asked.getRequestId()).setResponse(answer));
+            page.await(Envelope.BodyCase.RESPONSE);
+        }
+        for (int i = 0; i < 5; i++) {
+            phone.send(Envelope.newBuilder().setTelemetry(Telemetry.newBuilder().setBatteryPercent(80 + i)
+                    .setLocation(Location.newBuilder().setLatitude(1.5).setLongitude(2.5))));
+            page.await(Envelope.BodyCase.TELEMETRY);
+        }
+
+        Map<String, Object> all = Map.of("deviceId", DEVICE, "from", 0, "to", Long.MAX_VALUE);
+        JsonNode commands = post("/api/admin/logs/commands", admin, all).body;
+        assertEquals(2, commands.size());
+        assertEquals("stop_stream", commands.get(0).get("command").asText());
+        assertEquals("ok", commands.get(0).get("result").asText());
+        assertEquals("WebRTC, camera 0, 1280x720, 30 fps", commands.get(1).get("detail").asText());
+        assertEquals("The camera is in use.", commands.get(1).get("result").asText());
+        assertEquals("admin", commands.get(1).get("userId").asText());
+        JsonNode readings = post("/api/admin/logs/telemetry", admin, all).body;
+        assertEquals(1, readings.size(), "at most one a second");
+        assertEquals(80, readings.get(0).get("batteryPercent").asInt());
+        assertEquals(2.5, readings.get(0).get("longitude").asDouble());
+        assertFalse(readings.get(0).has("wifiDbm"));
+
+        assertEquals(403, post("/api/admin/logs/telemetry", addUser("op", "operator"), all).status);
+        assertEquals(400, post("/api/admin/logs/telemetry", admin, Map.of("deviceId", DEVICE, "from", 5, "to", 5)).status);
+        assertEquals(400, post("/api/admin/settings/logs", admin, Map.of("logTelemetry", true, "keepDays", 0)).status);
+        assertEquals(200, post("/api/admin/settings/logs", admin, Map.of("logTelemetry", false, "keepDays", 30)).status);
+        Thread.sleep(1100);
+        phone.send(Envelope.newBuilder().setTelemetry(Telemetry.getDefaultInstance()));
+        page.await(Envelope.BodyCase.TELEMETRY);
+        assertEquals(1, post("/api/admin/logs/telemetry", admin, all).body.size());
+    }
+
+    @Test
+    void turnServersReachConnectedPhonesAndOperatorsAtOnce() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        TestSocket page = browser(admin);
+        TestSocket viewer = browser(addUser("view", "viewer"));
+        page.await(Envelope.BodyCase.SERVER_HELLO);
+        assertEquals(0, viewer.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getIceServersCount());
+
+        String add = "/api/admin/settings/turn/add";
+        Map<String, String> turn = Map.of("url", "turn.example.com:3478", "username", "joe", "password", "relay-password");
+        assertEquals(400, post(add, admin, turn).status, "only encrypted");
+        assertEquals(400, postSealed(add, admin, Map.of("url", "turn:a b", "username", "", "password", "x")).status);
+        assertEquals(400, postSealed(add, admin, Map.of("url", "turn:host:99999", "username", "", "password", "x")).status);
+        assertEquals(200, postSealed(add, admin, turn).status);
+        for (TestSocket peer : new TestSocket[]{phone, page}) {
+            ServerHello hello = peer.await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
+            IceServer last = hello.getIceServers(hello.getIceServersCount() - 1);
+            assertEquals("turn:turn.example.com:3478", last.getUrls(0));
+            assertEquals("joe", last.getUsername());
+            assertEquals("relay-password", last.getCredential());
+        }
+        assertEquals(200, postSealed(add, admin, Map.of("url", "turns:[::1]:5349", "username", "", "password", "secret")).status);
+        ServerHello hello = phone.await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
+        assertTrue(hello.getIceServers(hello.getIceServersCount() - 1).getUsername().endsWith(":" + DEVICE));
+
+        JsonNode settings = post("/api/admin/settings", admin, Map.of()).body;
+        assertFalse(settings.toString().contains("relay-password") || settings.toString().contains("secret"));
+        assertEquals(2, settings.get("turnServers").size());
+        assertTrue(settings.get("logTelemetry").asBoolean());
+
+        server.close();
+        startServer();
+        TestSocket again = socket("/ws/device/control", "Authorization", "Bearer " + phoneToken());
+        assertEquals(hello.getIceServersCount(), again.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getIceServersCount());
+        long id = settings.get("turnServers").get(0).get("id").asLong();
+        assertEquals(200, post("/api/admin/settings/turn/remove", admin, Map.of("id", id)).status);
+        assertEquals(hello.getIceServersCount() - 1, again.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getIceServersCount());
+        assertEquals(404, post("/api/admin/settings/turn/remove", admin, Map.of("id", id)).status);
+    }
 }

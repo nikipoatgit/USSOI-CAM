@@ -1,0 +1,59 @@
+package ussoi.device;
+
+import ussoi.v1.Request;
+import ussoi.v1.StreamMode;
+import ussoi.v1.UpdateStream;
+import ussoi.v1.VideoConfig;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** What a command asked for, in a few words for the log. */
+final class CommandText {
+    static String describe(Request request) {
+        List<String> parts = new ArrayList<>();
+        switch (request.getCmdCase()) {
+            case START_STREAM -> {
+                var start = request.getStartStream();
+                parts.add(mode(start.getMode()));
+                video(parts, start.getVideo());
+                if (start.getAudio()) parts.add("with sound");
+                if (start.getTakeOver()) parts.add("take over");
+            }
+            case UPDATE_STREAM -> update(parts, request.getUpdateStream());
+            case START_RECORDING -> {
+                video(parts, request.getStartRecording().getVideo());
+                if (request.getStartRecording().getAudio()) parts.add("with sound");
+            }
+            case START_TUNNEL -> parts.add(request.getStartTunnel().getTunnelId());
+            case STOP_TUNNEL -> parts.add(request.getStopTunnel().getTunnelId());
+            default -> { }
+        }
+        return String.join(", ", parts);
+    }
+
+    private static String mode(StreamMode mode) {
+        return mode == StreamMode.STREAM_MODE_WEBRTC ? "WebRTC" : mode == StreamMode.STREAM_MODE_H264_UDP ? "H.264" : "unknown mode";
+    }
+
+    private static void video(List<String> parts, VideoConfig video) {
+        parts.add("camera " + video.getCameraId());
+        parts.add(video.getWidth() + "x" + video.getHeight());
+        parts.add(video.getFps() + " fps");
+        if (video.getBitrateBps() != 0) parts.add(kbps(video.getBitrateBps()));
+    }
+
+    private static void update(List<String> parts, UpdateStream update) {
+        if (update.hasPaused()) parts.add(update.getPaused() ? "pause" : "resume");
+        if (update.hasAudioMuted()) parts.add(update.getAudioMuted() ? "mute" : "unmute");
+        if (update.hasRotationDegrees()) parts.add("rotate to " + update.getRotationDegrees());
+        if (update.hasCameraId()) parts.add("camera " + update.getCameraId());
+        if (update.hasBitrateBps()) parts.add(update.getBitrateBps() == 0 ? "automatic bitrate" : kbps(update.getBitrateBps()));
+    }
+
+    private static String kbps(int bps) {
+        return Integer.toUnsignedLong(bps) / 1000 + " kbit/s";
+    }
+
+    private CommandText() {}
+}

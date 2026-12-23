@@ -42,7 +42,7 @@ Copy `server.properties.example` to `server.properties` in the folder you start 
 | `tls.redirectHttp` | `false` | Send HTTP visitors to HTTPS |
 | `trustProxy` | `false` | Which proxy on this machine to believe: `cloudflare` or `forwarded`, see below |
 | `ice.stun` | Google and Cloudflare | STUN servers, comma separated. Empty for none |
-| `ice.turn.urls`, `ice.turn.secret` | | Your TURN server and its shared secret |
+| `ice.turn.urls`, `ice.turn.secret` | | Your TURN server and its shared secret. You can also add TURN servers in the web UI, under Admin, Settings |
 | `web.root`, `data.dir` | `../web/dist`, `data` | Web interface, and the database. Everything in `web.root` is public, so the server refuses to start if `data.dir`, the TLS key or the config file is inside it |
 | `lan.announce`, `lan.name` | `true`, the computer's name | Let phones on the same network find this server, and the name they show |
 | `log.level` | `INFO` | `DEBUG` shows more. The log goes to the console |
@@ -151,7 +151,7 @@ Point the tunnel at `http://localhost:8080`. For a first test without a domain:
 cloudflared tunnel --url http://localhost:8080
 ```
 
-Phone and browser use the `https://` address that Cloudflare gives you. The tunnel carries no video. If one of the networks blocks direct UDP, which is common for mobile networks, there is no video, unless you add a TURN server that is reachable from the internet with `ice.turn.urls`.
+Phone and browser use the `https://` address that Cloudflare gives you. The tunnel carries no video. If one of the networks blocks direct UDP, which is common for mobile networks, there is no video, unless you add a TURN server that is reachable from the internet, under Admin, Settings.
 
 ## Serial tunnel
 
@@ -169,7 +169,7 @@ Both are WebSocket addresses that carry the raw serial bytes, so the ground cont
 | "cannot listen on ..." | Another program uses the port, or it is below 1024 |
 | "The web UI is not built" | Start the server from `server/`, or set `web.root` |
 | The phone does not list the server | Both must be on the same network, and UDP port 5353 must be open. Guest Wi-Fi often keeps devices apart. Typing the address works without the list. With `tls.redirectHttp=true`, `http.bind=127.0.0.1` or `lan.announce=false` nothing is announced |
-| Phone online, "No UDP path" | The message names the likely cause. A TURN server usually helps |
+| Phone online, "No UDP path" | The message names the likely cause. A TURN server usually helps. Add it under Admin, Settings |
 | H.264 mode greyed out | Open the page over HTTPS, in a current Chrome or Edge |
 | "Too many attempts" | Wait 5 minutes |
 | "This phone belongs to another room" | To move a phone, an admin first removes it under **Admin > Devices**, then it connects with the new room |

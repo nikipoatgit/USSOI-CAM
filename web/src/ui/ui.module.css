@@ -19,6 +19,7 @@
 .field input, .field select { font-size: 14px; }
 .check { display: flex; align-items: center; gap: 10px; min-height: var(--control-height); }
 .form { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 340px; }
+.section { display: flex; flex-direction: column; gap: 14px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .state { display: inline-flex; align-items: center; gap: 7px; vertical-align: top; white-space: nowrap; }

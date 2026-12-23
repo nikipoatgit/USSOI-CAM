@@ -41,7 +41,7 @@ export function explainNoUdpPath({ hasIceServers, localTypes, remoteTypes }) {
   } else if (!localTypes.has('srflx') && !localTypes.has('relay')) {
     why = 'This browser could not reach the STUN or TURN server. Its network probably blocks UDP.'
   } else {
-    why = 'One of the two networks blocks direct UDP. Use another network, or add a TURN server on the ground station.'
+    why = 'One of the two networks blocks direct UDP. Use another network, or let an admin add a TURN server in the settings.'
   }
   return new OperatorError(ErrorCode.NO_UDP_PATH, `No UDP path to the phone, so there is no video. ${why}`)
 }

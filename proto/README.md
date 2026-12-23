@@ -43,7 +43,7 @@ The phone listens only while its setup screen is visible and builds `http://<add
 
 ## Encrypted passwords
 
-A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/device/authenticate`, `/api/user/login`, `/api/user/rooms/add`, `/api/admin/users/add` and `/api/admin/users/password`.
+A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/device/authenticate`, `/api/user/login`, `/api/user/rooms/add`, `/api/admin/users/add`, `/api/admin/users/password` and `/api/admin/settings/turn/add`.
 
 1. `POST /api/key` returns `{publicKey, challenge}`. The key pair is new for each server process. A challenge works once, for 60 s.
 2. The body of the real call is `{sealed}`: base64 of the X-Wing ciphertext (1120 bytes) followed by the AES-256-GCM output with its 16 byte tag. The message inside is the JSON of the call's fields and `challenge`.
@@ -80,7 +80,7 @@ This protects passwords from anyone who listens. It does not replace HTTPS: some
 4. No connection within 15 s, or ICE `failed`, ends in `FAILED` with `NO_UDP_PATH`. There is **no fallback** through the server. `disconnected` gets 10 s to recover.
 5. `PeerGone` from the owner stops the stream. Recording is never affected by stream or network events.
 
-ICE servers come from the server's config in `ServerHello`, to both ends. The server may repeat `ServerHello` on an open socket to renew them; that does not disturb a running stream.
+ICE servers come from the server's config and its admins, in `ServerHello`, to the phone and to browsers that may start video, not to viewers. The server may repeat `ServerHello` on an open socket to renew them; that does not disturb a running stream. TURN credentials in it are as readable as the rest of the socket, so on plain HTTP prefer a shared secret, whose credentials expire, to a fixed password.
 
 ### `WEBRTC`
 Offer has receive-only video and, if wanted, audio.

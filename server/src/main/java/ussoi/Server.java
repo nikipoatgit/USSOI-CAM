@@ -21,7 +21,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ussoi.api.AdminApi;
 import ussoi.api.DeviceLoginApi;
+import ussoi.api.LogsApi;
 import ussoi.api.SealedRequests;
+import ussoi.api.SettingsApi;
 import ussoi.api.UserApi;
 import ussoi.auth.Passwords;
 import ussoi.auth.Role;
@@ -29,6 +31,8 @@ import ussoi.auth.Tokens;
 import ussoi.db.Database;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
+import ussoi.db.SettingsStore;
+import ussoi.db.TelemetryLog;
 import ussoi.db.UserStore;
 import ussoi.device.Devices;
 import ussoi.device.IceServers;
@@ -86,12 +90,16 @@ public final class Server implements AutoCloseable {
         db.open(config.dataDir());
         UserStore users = new UserStore(db);
         DeviceStore store = new DeviceStore(db);
-        EventLog events = new EventLog(db);
+        SettingsStore settings = new SettingsStore(db);
+        settings.load();
+        EventLog events = new EventLog(db, settings);
+        TelemetryLog telemetry = new TelemetryLog(db, settings);
         createFirstAdmin(users);
 
         Tunnels tunnels = new Tunnels(loops, store);
         IceServers ice = new IceServers(config.stunUrls(), config.turnUrls(), config.turnSecret(), System::currentTimeMillis);
-        Devices devices = new Devices(loops, store, tunnels, ice, events);
+        ice.setAdded(settings.turnServers().join());
+        Devices devices = new Devices(loops, store, tunnels, ice, events, telemetry);
         OpenLogins logins = new OpenLogins();
         Routes routes = new Routes(users);
         SealedRequests sealed = new SealedRequests(passwords);
@@ -99,8 +107,10 @@ public final class Server implements AutoCloseable {
         new UserApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
         new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
         new DeviceLoginApi(store, passwords, events, sealed).register(routes);
+        new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
+        new LogsApi(telemetry, events).register(routes);
 
-        scheduleUpkeep(events, devices, logins);
+        scheduleUpkeep(events, telemetry, devices, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
             log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
         }
@@ -116,11 +126,10 @@ public final class Server implements AutoCloseable {
         if (!config.tlsRedirectHttp()) openToLan();
     }
 
-    private void scheduleUpkeep(EventLog events, Devices devices, OpenLogins logins) {
-        loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.DAYS);
-        if (!config.turnUrls().isEmpty()) {
-            loops.scheduleWithFixedDelay(devices::renewIceServers, IceServers.RENEW_H, IceServers.RENEW_H, TimeUnit.HOURS);
-        }
+    private void scheduleUpkeep(EventLog events, TelemetryLog telemetry, Devices devices, OpenLogins logins) {
+        loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.HOURS);
+        loops.scheduleWithFixedDelay(telemetry::prune, 0, 1, TimeUnit.HOURS);
+        loops.scheduleWithFixedDelay(devices::renewIceServers, IceServers.RENEW_H, IceServers.RENEW_H, TimeUnit.HOURS);
         loops.scheduleWithFixedDelay(logins::closeExpired, 1, 1, TimeUnit.MINUTES);
     }
 

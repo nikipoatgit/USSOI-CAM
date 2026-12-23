@@ -3,9 +3,10 @@ import { TopBar } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import Connections from './Connections.jsx'
 import Phones from './Phones.jsx'
+import Settings from './Settings.jsx'
 import Users from './Users.jsx'
 
-const TABS = { Users, Phones, Connections }
+const TABS = { Users, Phones, Connections, Settings }
 
 export default function AdminPage() {
   const [tab, setTab] = useState('Users')

@@ -10,6 +10,7 @@ import ussoi.Version;
 import ussoi.auth.Role;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
+import ussoi.db.TelemetryLog;
 import ussoi.device.PendingRequests.Pending;
 import ussoi.tunnel.Tunnels;
 import ussoi.v1.DeviceEvent;
@@ -43,6 +44,8 @@ import java.util.concurrent.TimeUnit;
 public final class DeviceSession {
     private static final int REQUEST_TIMEOUT_S = 10;
     private static final int MAX_REQUEST_ID = 64;
+    /** Phones send a reading every 2 s. More than this is not stored. */
+    private static final long TELEMETRY_LOG_MS = 1_000;
     private static final Logger log = LoggerFactory.getLogger("Device");
 
     private record Refusal(ErrorCode code, String message) {}
@@ -53,6 +56,7 @@ public final class DeviceSession {
     private final Tunnels tunnels;
     private final IceServers ice;
     private final EventLog events;
+    private final TelemetryLog telemetry;
 
     private final DeviceLink link = new DeviceLink();
     private final PendingRequests pending = new PendingRequests();
@@ -63,16 +67,18 @@ public final class DeviceSession {
     private DeviceState state;
     private String orphanedOwner = "";
     private boolean removed;
+    private long telemetryLoggedAt;
     private volatile boolean online;
 
     DeviceSession(DeviceStore.Device device, EventExecutor loop, DeviceStore store, Tunnels tunnels,
-                  IceServers ice, EventLog events) {
+                  IceServers ice, EventLog events, TelemetryLog telemetry) {
         this.deviceId = device.deviceId();
         this.loop = loop;
         this.store = store;
         this.tunnels = tunnels;
         this.ice = ice;
         this.events = events;
+        this.telemetry = telemetry;
         try {
             hello = device.hello() == null ? null : DeviceHello.parseFrom(device.hello());
             state = device.state() == null ? null : DeviceState.parseFrom(device.state());
@@ -130,7 +136,7 @@ public final class DeviceSession {
                 case DEVICE_HELLO -> onHello(envelope);
                 case RESPONSE -> onResponse(envelope);
                 case DEVICE_STATE -> onState(envelope);
-                case TELEMETRY -> broadcast(envelope);
+                case TELEMETRY -> onTelemetry(envelope);
                 case DEVICE_EVENT -> onEvent(envelope);
                 case SIGNAL -> onPhoneSignal(envelope);
                 case LINK_PROBE -> peer.send(envelope);
@@ -181,6 +187,14 @@ public final class DeviceSession {
         sendPeerGone(owner);
     }
 
+    private void onTelemetry(Envelope envelope) {
+        broadcast(envelope);
+        long now = System.currentTimeMillis();
+        if (Math.abs(now - telemetryLoggedAt) < TELEMETRY_LOG_MS) return;
+        telemetryLoggedAt = now;
+        telemetry.add(deviceId, now, envelope.getTelemetry());
+    }
+
     private void onEvent(Envelope envelope) {
         DeviceEvent event = envelope.getDeviceEvent();
         String rid = PendingRequests.originalId(event.getRequestId());
@@ -197,6 +211,11 @@ public final class DeviceSession {
 
     private void onResponse(Envelope envelope) {
         String phoneId = envelope.getRequestId();
+        // Also if the browser that asked has left meanwhile.
+        if (!envelope.getResponse().hasInfo()) {
+            events.setResult(deviceId, PendingRequests.originalId(phoneId), envelope.getResponse().hasError()
+                    ? envelope.getResponse().getError().getMessage() : "ok");
+        }
         List<Pending> waiting = pending.take(phoneId);
         if (waiting == null) {
             log.warn("{}: answer nobody waits for, dropped rid={}", deviceId, Text.clean(phoneId, 80));
@@ -270,7 +289,7 @@ public final class DeviceSession {
         if (!added.forward()) return;
         log.info("{}: {} from {} user={} rid={}", deviceId, command, browser.peerId(), browser.userId(), rid);
         if (!request.hasGetInfo()) {
-            events.add(EventLog.Level.INFO, "request", command, deviceId, browser.userId(), rid);
+            events.addCommand(command, CommandText.describe(request), deviceId, browser.userId(), rid);
         }
         loop.schedule(() -> onTimeout(added.phoneId()), REQUEST_TIMEOUT_S, TimeUnit.SECONDS);
         // Viewers may send get_info, so nothing of theirs is passed on.
@@ -342,7 +361,8 @@ public final class DeviceSession {
     private void greetBrowser(Browser browser) {
         ServerHello.Builder greeting = ServerHello.newBuilder()
                 .setServerVersion(Version.SERVER)
-                .addAllIceServers(ice.forPeer(browser.peerId()))
+                // Viewers get no video, so they need no TURN password either.
+                .addAllIceServers(browser.role().atLeast(Role.OPERATOR) ? ice.forPeer(browser.peerId()) : List.of())
                 .setPeerId(browser.peerId())
                 .setRole(browser.role().proto())
                 .setDeviceOnline(link.online());
@@ -396,6 +416,7 @@ public final class DeviceSession {
     }
 
     private void answerError(Pending p, ErrorCode code, String message) {
+        if (!p.command().equals(PendingRequests.GET_INFO)) events.setResult(deviceId, p.requestId(), message);
         Browser asker = browsers.get(p.peerId());
         if (asker != null) refuse(asker, p.requestId(), p.command(), code, message);
     }

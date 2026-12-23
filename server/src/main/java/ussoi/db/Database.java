@@ -59,6 +59,16 @@ public final class Database implements AutoCloseable {
               user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
               UNIQUE (device_id, tunnel_id, user_id),
               FOREIGN KEY (device_id, tunnel_id) REFERENCES tunnels ON DELETE CASCADE);
+            """, """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE turn_servers (
+              id INTEGER PRIMARY KEY, url TEXT NOT NULL, username TEXT NOT NULL, password TEXT NOT NULL);
+            CREATE TABLE telemetry (
+              device_id TEXT NOT NULL REFERENCES devices ON DELETE CASCADE,
+              at INTEGER NOT NULL, reading BLOB NOT NULL,
+              PRIMARY KEY (device_id, at)) WITHOUT ROWID;
+            ALTER TABLE events ADD COLUMN detail TEXT;
+            ALTER TABLE events ADD COLUMN result TEXT;
             """);
 
     @FunctionalInterface
