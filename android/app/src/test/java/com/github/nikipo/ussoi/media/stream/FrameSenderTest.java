@@ -1,0 +1,111 @@
+package com.github.nikipo.ussoi.media.stream;
+
+import static org.junit.Assert.assertEquals;
+
+import org.junit.Test;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+
+public class FrameSenderTest {
+    private static final int BITRATE = 8_000_000; // 150 ms are 150,000 bytes
+
+    private final List<String> sent = new ArrayList<>();
+    private boolean open = true;
+    private boolean accepts = true;
+    private long buffered;
+    private long now;
+    private int keyframeRequests;
+
+    private final FrameSender sender = new FrameSender(new FrameSender.Channel() {
+        @Override
+        public boolean isOpen() {
+            return open;
+        }
+
+        @Override
+        public long bufferedAmount() {
+            return buffered;
+        }
+
+        @Override
+        public boolean send(ByteBuffer packet) {
+            if (accepts) sent.add((packet.get(1) == 1 ? "K" : "D") + packet.getInt(6));
+            return accepts;
+        }
+    }, () -> keyframeRequests++, () -> now, BITRATE);
+
+    private void key() {
+        sender.offer(new byte[10], true, 0);
+    }
+
+    private void delta() {
+        sender.offer(new byte[10], false, 0);
+    }
+
+    @Test
+    public void startsAtAKeyframe() {
+        delta();
+        assertEquals(1, keyframeRequests);
+        key();
+        delta();
+        assertEquals(List.of("K0", "D1"), sent);
+    }
+
+    @Test
+    public void congestionSkipsToTheNextKeyframe() {
+        key();
+        buffered = 150_001;
+        delta();
+        key();
+        buffered = 0;
+        delta();
+        assertEquals(1, keyframeRequests);
+        key();
+        delta();
+        assertEquals(List.of("K0", "K1", "D2"), sent);
+    }
+
+    @Test
+    public void lowBitratesStillFitOneKeyframe() {
+        sender.setBitrate(500_000);
+        key();
+        buffered = FrameSender.MIN_BUFFER_LIMIT;
+        delta();
+        assertEquals(List.of("K0", "D1"), sent);
+    }
+
+    @Test
+    public void keyframeRequestsAreLimited() {
+        sender.requestKeyframe();
+        now = 249;
+        sender.requestKeyframe();
+        assertEquals(1, keyframeRequests);
+        now = 250;
+        sender.requestKeyframe();
+        assertEquals(2, keyframeRequests);
+    }
+
+    @Test
+    public void lossPauseAndRefusedPacketsAllNeedAKeyframe() {
+        key();
+        sender.onFrameLost();
+        delta();
+        key();
+        sender.setPaused(true);
+        key();
+        sender.setPaused(false);
+        delta();
+        key();
+        accepts = false;
+        delta();
+        accepts = true;
+        delta();
+        open = false;
+        key();
+        open = true;
+        delta();
+        assertEquals(List.of("K0", "K1", "K2"), sent);
+    }
+}

@@ -1,0 +1,68 @@
+package com.github.nikipo.ussoi.media.camera;
+
+import com.github.nikipo.ussoi.media.MediaException;
+
+import ussoi.v1.ErrorCode;
+import ussoi.v1.VideoConfig;
+
+/**
+ * How one camera serves the stream, the recording, or both. The camera runs at the recording's rate
+ * when there is one, and the stream drops frames down to its own.
+ */
+public final class CameraPlan {
+
+    public interface Capabilities {
+        boolean supports(String cameraId, int width, int height, int fps, boolean highSpeed);
+    }
+
+    public final String cameraId;
+    public final int fps;
+    public final boolean highSpeed;
+    /** Both outputs are in use, so the stream must read the camera through a texture. */
+    public final boolean shared;
+    /** Size of the camera buffers the stream reads, which may differ from the size it sends. */
+    public final int streamWidth;
+    public final int streamHeight;
+
+    private CameraPlan(VideoConfig lead, boolean highSpeed, boolean shared, int streamWidth, int streamHeight) {
+        this.cameraId = lead.getCameraId();
+        this.fps = lead.getFps();
+        this.highSpeed = highSpeed;
+        this.shared = shared;
+        this.streamWidth = streamWidth;
+        this.streamHeight = streamHeight;
+    }
+
+    /** Either argument may be null, but not both. */
+    public static CameraPlan resolve(VideoConfig stream, VideoConfig recording, Capabilities caps)
+            throws MediaException {
+        if (stream != null && recording != null) {
+            if (!stream.getCameraId().equals(recording.getCameraId())) {
+                throw new MediaException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                        "Stream and recording must use the same camera. Pick the camera that is already in use.");
+            }
+            if (recording.getFps() < stream.getFps()) {
+                throw new MediaException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                        "The recording rate (" + recording.getFps() + " fps) must be at least the stream rate ("
+                                + stream.getFps() + " fps).");
+            }
+        }
+        VideoConfig lead = recording != null ? recording : stream;
+        boolean highSpeed = !supports(caps, lead, lead.getFps(), false);
+        if (highSpeed && !supports(caps, lead, lead.getFps(), true)) {
+            throw new MediaException(ErrorCode.ERROR_CODE_UNSUPPORTED,
+                    "This camera cannot do " + lead.getWidth() + "x" + lead.getHeight()
+                            + " at " + lead.getFps() + " fps.");
+        }
+        boolean shared = stream != null && recording != null;
+        // High-speed sessions want one size for all outputs. Otherwise scale only if the camera
+        // cannot deliver the stream's size at the recording's rate.
+        VideoConfig source = shared && (highSpeed || !supports(caps, stream, lead.getFps(), false)) ? lead
+                : stream != null ? stream : lead;
+        return new CameraPlan(lead, highSpeed, shared, source.getWidth(), source.getHeight());
+    }
+
+    private static boolean supports(Capabilities caps, VideoConfig v, int fps, boolean highSpeed) {
+        return caps.supports(v.getCameraId(), v.getWidth(), v.getHeight(), fps, highSpeed);
+    }
+}

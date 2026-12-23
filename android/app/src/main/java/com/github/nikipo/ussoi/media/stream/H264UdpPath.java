@@ -1,0 +1,191 @@
+package com.github.nikipo.ussoi.media.stream;
+
+import android.os.Handler;
+import android.os.SystemClock;
+import android.view.Surface;
+
+import com.github.nikipo.ussoi.media.MediaException;
+import com.github.nikipo.ussoi.media.MediaLog;
+import com.github.nikipo.ussoi.media.camera.CameraCatalog;
+import com.github.nikipo.ussoi.media.camera.CameraEngine;
+import com.github.nikipo.ussoi.media.camera.CameraPlan;
+
+import org.webrtc.DataChannel;
+
+import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+import ussoi.v1.Error;
+import ussoi.v1.ErrorCode;
+import ussoi.v1.VideoConfig;
+
+/**
+ * H264_UDP mode: our own encoder, sent over the data channel the browser created. The camera writes
+ * straight into the encoder until a recording needs it too; from then on frames come through a texture.
+ */
+final class H264UdpPath implements VideoPath, AvcEncoder.Output {
+    private static final String CHANNEL_LABEL = "video";
+    private static final byte KEYFRAME_REQUEST = 1;
+
+    private final RtcRuntime rtc;
+    private final CameraCatalog catalog;
+    private final Handler media;
+    private final Consumer<Error> onError;
+    private final AvcEncoder encoder;
+    private final int maxFramesInFlight;
+    private final AtomicInteger framesInFlight = new AtomicInteger();
+    private final AtomicBoolean frameLost = new AtomicBoolean();
+    private final VideoConfig video;
+
+    // Created on the camera thread, released on the media thread after the camera is detached.
+    private volatile FrameRelay relay;
+    private volatile EncoderSink sink;
+
+    private DataChannel channel;
+    private FrameSender sender;
+    private int bitrateBps;
+    private boolean paused;
+    private boolean released;
+
+    H264UdpPath(RtcRuntime rtc, CameraCatalog catalog, Handler media, VideoConfig video, Consumer<Error> onError)
+            throws MediaException {
+        this.rtc = rtc;
+        this.catalog = catalog;
+        this.media = media;
+        this.video = video;
+        this.onError = onError;
+        bitrateBps = video.getBitrateBps();
+        maxFramesInFlight = Math.max(4, video.getFps() / 10);
+        rtc.egl(); // created here, so the camera thread only reads it
+        encoder = new AvcEncoder(video, this);
+    }
+
+    @Override
+    public CameraEngine.Output cameraOutput(VideoConfig video) {
+        return new CameraEngine.Output(video, true) {
+            @Override
+            protected Surface surface(CameraPlan plan, boolean direct) throws MediaException {
+                return direct ? encoder.inputSurface() : relayFor(plan);
+            }
+        };
+    }
+
+    private Surface relayFor(CameraPlan plan) throws MediaException {
+        if (relay == null) {
+            sink = new EncoderSink(rtc.egl(), encoder.inputSurface(),
+                    () -> onEncoderError("The video could not be passed to the encoder."));
+            relay = new FrameRelay(catalog, rtc.egl(), video, sink);
+        }
+        return relay.surfaceFor(plan);
+    }
+
+    @Override
+    public void onDataChannel(DataChannel opened) {
+        if (channel != null || !CHANNEL_LABEL.equals(opened.label())) {
+            MediaLog.w("stream", "", "ignored an unexpected data channel", null);
+            opened.dispose();
+            return;
+        }
+        channel = opened;
+        sender = new FrameSender(new RtcChannel(opened), encoder::requestKeyframe,
+                SystemClock::elapsedRealtime, bitrateBps);
+        sender.setPaused(paused);
+        FrameSender target = sender;
+        opened.registerObserver(new DataChannel.Observer() {
+            @Override
+            public void onBufferedAmountChange(long previousAmount) {
+            }
+
+            @Override
+            public void onStateChange() {
+            }
+
+            @Override
+            public void onMessage(DataChannel.Buffer message) {
+                if (message.data.remaining() != 1 || message.data.get() != KEYFRAME_REQUEST) return;
+                media.post(() -> {
+                    if (sender == target) target.requestKeyframe();
+                });
+            }
+        });
+    }
+
+    /** Encoder thread. The channel belongs to the media thread, and a short bounded queue leads to it. */
+    @Override
+    public void onFrame(byte[] annexB, boolean keyframe, long presentationUs) {
+        long captureMs = CaptureClock.epochMs(presentationUs * 1000, System.nanoTime(),
+                SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis());
+        if (framesInFlight.get() >= maxFramesInFlight) {
+            frameLost.set(true);
+            return;
+        }
+        framesInFlight.incrementAndGet();
+        media.post(() -> {
+            framesInFlight.decrementAndGet();
+            if (sender == null) return;
+            if (frameLost.getAndSet(false)) sender.onFrameLost();
+            sender.offer(annexB, keyframe, captureMs);
+        });
+    }
+
+    @Override
+    public void onEncoderError(String message) {
+        media.post(() -> {
+            if (!released) onError.accept(MediaException.error(ErrorCode.ERROR_CODE_ENCODER, message));
+        });
+    }
+
+    @Override
+    public void setBitrate(int bitrateBps) {
+        this.bitrateBps = bitrateBps;
+        encoder.setBitrate(bitrateBps);
+        if (sender != null) sender.setBitrate(bitrateBps);
+    }
+
+    @Override
+    public void setPaused(boolean paused) {
+        this.paused = paused;
+        if (sender != null) sender.setPaused(paused);
+    }
+
+    @Override
+    public void disconnect() {
+        sender = null;
+        if (channel == null) return;
+        channel.unregisterObserver();
+        channel.dispose();
+        channel = null;
+    }
+
+    @Override
+    public void release() {
+        released = true;
+        if (relay != null) relay.release(sink::release);
+        encoder.release();
+    }
+
+    private static final class RtcChannel implements FrameSender.Channel {
+        private final DataChannel channel;
+
+        RtcChannel(DataChannel channel) {
+            this.channel = channel;
+        }
+
+        @Override
+        public boolean isOpen() {
+            return channel.state() == DataChannel.State.OPEN;
+        }
+
+        @Override
+        public long bufferedAmount() {
+            return channel.bufferedAmount();
+        }
+
+        @Override
+        public boolean send(ByteBuffer packet) {
+            return channel.send(new DataChannel.Buffer(packet, true));
+        }
+    }
+}

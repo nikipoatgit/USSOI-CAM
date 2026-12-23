@@ -77,7 +77,11 @@ public final class AppLog {
     }
 
     public static void e(String component, String text, Throwable error) {
-        add('E', component, null, text + "\n" + Log.getStackTraceString(error));
+        e(component, null, text, error);
+    }
+
+    public static void e(String component, String requestId, String text, Throwable error) {
+        add('E', component, requestId, error == null ? text : text + "\n" + Log.getStackTraceString(error));
     }
 
     private static void add(char level, String component, String requestId, String text) {

@@ -1,8 +1,10 @@
 package com.github.nikipo.ussoi;
 
 import android.app.Application;
+import android.util.Log;
 
 import com.github.nikipo.ussoi.logging.AppLog;
+import com.github.nikipo.ussoi.media.MediaLog;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.storage.StorageFolder;
 
@@ -12,6 +14,11 @@ public final class UssoiApp extends Application {
     public void onCreate() {
         super.onCreate();
         AppLog.start(this, () -> new StorageFolder(this, Settings.get(this)).logs());
+        MediaLog.setSink((priority, component, requestId, message, cause) -> {
+            if (priority >= Log.ERROR) AppLog.e(component, requestId, message, cause);
+            else if (priority == Log.WARN) AppLog.w(component, requestId, cause == null ? message : message + ": " + cause);
+            else AppLog.i(component, requestId, message);
+        });
         AppLog.i("app", "USSOI " + BuildConfig.VERSION_NAME + " process started");
     }
 }
