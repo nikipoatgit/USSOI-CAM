@@ -10,9 +10,11 @@ final class FpsLimiter {
     }
 
     boolean accept(long timestampNs) {
+        // Another camera may use another clock. Its frames must not wait until the old clock's time is reached.
+        boolean restart = nextNs == Long.MIN_VALUE || nextNs - timestampNs > 2 * intervalNs;
         // A quarter interval of tolerance, so camera jitter does not drop frames at equal rates.
-        if (nextNs != Long.MIN_VALUE && timestampNs < nextNs - intervalNs / 4) return false;
-        boolean fellBehind = nextNs == Long.MIN_VALUE || timestampNs - nextNs > intervalNs;
+        if (!restart && timestampNs < nextNs - intervalNs / 4) return false;
+        boolean fellBehind = restart || timestampNs - nextNs > intervalNs;
         nextNs = (fellBehind ? timestampNs : nextNs) + intervalNs;
         return true;
     }
