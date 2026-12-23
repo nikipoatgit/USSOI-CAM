@@ -111,6 +111,7 @@ message UpdateStream {
 message StartRecording {
   VideoConfig video = 1;
   bool audio = 2;
+  StreamMode mode = 3;  // the operator's choice, only for the file name
 }
 message StopRecording {}
 

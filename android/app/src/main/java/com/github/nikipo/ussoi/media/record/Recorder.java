@@ -16,9 +16,7 @@ import com.github.nikipo.ussoi.media.MediaException;
 import com.github.nikipo.ussoi.media.MediaLog;
 
 import java.io.IOException;
-import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.Locale;
 import java.util.function.Supplier;
 
 import ussoi.v1.Error;
@@ -65,6 +63,7 @@ final class Recorder {
 
     private final Context context;
     private final Supplier<DocumentFile> folder;
+    private final String mode;
     private final VideoConfig video;
     private final boolean audio;
     private final Handler media;
@@ -80,10 +79,11 @@ final class Recorder {
     private long startedAtMs;
     private int partNumber;
 
-    Recorder(Context context, Supplier<DocumentFile> folder, VideoConfig video, boolean audio,
+    Recorder(Context context, Supplier<DocumentFile> folder, String mode, VideoConfig video, boolean audio,
              Handler media, Listener listener) {
         this.context = context;
         this.folder = folder;
+        this.mode = mode;
         this.video = video;
         this.audio = audio;
         this.media = media;
@@ -219,9 +219,7 @@ final class Recorder {
             throw new MediaException(ErrorCode.ERROR_CODE_STORAGE,
                     "The videos folder is not available. Choose the storage folder in the app again.");
         }
-        String time = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        String name = time + "_" + video.getWidth() + "x" + video.getHeight() + "_" + video.getFps() + "fps"
-                + (++partNumber == 1 ? "" : "_part" + partNumber) + ".mp4";
+        String name = RecordingName.of(mode, new Date(), video, ++partNumber);
         DocumentFile document = null;
         ParcelFileDescriptor descriptor = null;
         Exception cause = null;

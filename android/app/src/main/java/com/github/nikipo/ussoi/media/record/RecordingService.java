@@ -44,6 +44,7 @@ public final class RecordingService {
     private Recorder recorder;
     private VideoConfig video = VideoConfig.getDefaultInstance();
     private boolean audio;
+    private String mode = "";
     private long startedAtMs;
 
     /** @param streamVideo what is being streamed, or null */
@@ -74,14 +75,16 @@ public final class RecordingService {
             return;
         }
         VideoConfig resolved = Bitrates.withRecordingDefault(command.getVideo());
+        CameraPlan plan;
         try {
-            validate(command, resolved);
+            plan = validate(command, resolved);
         } catch (MediaException e) {
             reply.done(e.toProto());
             return;
         }
         video = resolved;
         audio = command.getAudio();
+        mode = RecordingName.mode(command.getMode(), plan.highSpeed);
         startedAtMs = 0;
         fsm.start(requestId, reply);
     }
@@ -120,10 +123,10 @@ public final class RecordingService {
         fsm.opened();
     }
 
-    private void validate(StartRecording command, VideoConfig resolved) throws MediaException {
+    private CameraPlan validate(StartRecording command, VideoConfig resolved) throws MediaException {
         Bitrates.requireValid(resolved.getBitrateBps());
         Permissions.require(context, command.getAudio());
-        CameraPlan.resolve(streamVideo.get(), resolved, catalog);
+        return CameraPlan.resolve(streamVideo.get(), resolved, catalog);
     }
 
     private RecordingState snapshot() {
@@ -153,7 +156,7 @@ public final class RecordingService {
     private final class Lifecycle implements RecordingFsm.Actions {
         @Override
         public void open() {
-            Recorder mine = new Recorder(context, folder, video, audio, media, new RecorderEvents());
+            Recorder mine = new Recorder(context, folder, mode, video, audio, media, new RecorderEvents());
             recorder = mine;
             mine.prepare((surface, error) -> {
                 if (error != null) fsm.fail(error);

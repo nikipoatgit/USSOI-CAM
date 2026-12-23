@@ -75,7 +75,7 @@ export default function Controls({ model, view, reasons, choices, listening, set
 function Recording({ model, view, reasons, choices, stopsStream }) {
   const recording = view.state?.recording
   const start = async () => {
-    const request = { video: choices.record, audio: choices.recordAudio }
+    const request = { video: choices.record, audio: choices.recordAudio, mode: choices.streamMode }
     if (stopsStream) {
       await model.session.stop()
       if (model.session.snapshot().state !== Session.IDLE) return // it says why
