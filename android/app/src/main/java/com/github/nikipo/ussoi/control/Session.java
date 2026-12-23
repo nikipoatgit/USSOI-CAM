@@ -16,11 +16,10 @@ import com.github.nikipo.ussoi.tunnel.TunnelManager;
 
 import com.google.protobuf.InvalidProtocolBufferException;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import okhttp3.OkHttpClient;
 import okio.ByteString;
@@ -49,7 +48,6 @@ public final class Session {
 
     private static final long TELEMETRY_MS = 2_000;
     private static final long RELEASE_LIMIT_MS = 8_000;
-    private static final int KEPT_EVENTS = 20;
 
     private final Context context;
     private final SessionConfig config;
@@ -67,8 +65,7 @@ public final class Session {
     private final TelemetryReader telemetry;
     private final NetworkWatcher network;
     private final RequestRouter router;
-    private final Deque<DeviceEvent> unsentEvents = new ArrayDeque<>();
-    private final KeptSignals keptSignals = new KeptSignals();
+    private final Outbox outbox;
 
     private DeviceState state = DeviceState.newBuilder()
             .setStream(StreamState.newBuilder().setPhase(StreamState.Phase.PHASE_OFF))
@@ -86,27 +83,16 @@ public final class Session {
         this.config = config;
         this.listener = listener;
         fsm = new ConnectionFsm(new Effects(), new Backoff(1_000, 30_000, Math::random));
+        outbox = new Outbox(this::isOnline, bytes -> socket != null && socket.send(bytes));
         login = new LoginClient(client, config);
-        media = createMedia(settings);
+        media = new DefaultMediaController(this.context, control.looper(),
+                new StorageFolder(this.context, settings)::videos, new MediaEvents());
         telemetry = new TelemetryReader(this.context, control.looper());
         network = new NetworkWatcher(this.context, () -> control.post(this::onNetworkChanged));
         tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,
-                new TunnelManager.Listener() {
-                    @Override
-                    public void onTunnelsChanged() {
-                        updateState(state.toBuilder().clearTunnels().addAllTunnels(tunnels.states()).build());
-                    }
-
-                    @Override
-                    public void onEvent(DeviceEvent event) {
-                        report(event);
-                    }
-                });
+                new TunnelEvents());
         state = state.toBuilder().addAllTunnels(tunnels.states()).build();
-        router = new RequestRouter(media, tunnels, reply -> slowReads.execute(() -> {
-            Response info = DeviceDetails.info(this.context);
-            control.post(() -> reply.accept(info));
-        }), this::send);
+        router = new RequestRouter(media, tunnels, this::readInfo, outbox::send);
         if (reopenTunnels) control.post(tunnels::reopen);
     }
 
@@ -130,12 +116,7 @@ public final class Session {
 
     /** Tells the operator about a problem of the service itself. */
     public void warn(String message) {
-        control.post(() -> report(DeviceEvent.newBuilder()
-                .setAtMs(System.currentTimeMillis())
-                .setLevel(DeviceEvent.Level.LEVEL_WARN)
-                .setComponent("service")
-                .setMessage(message)
-                .build()));
+        control.post(() -> report(Protocol.warning("service", "", message)));
     }
 
     private void onNetworkChanged() {
@@ -143,38 +124,19 @@ public final class Session {
         tunnels.networkChanged();
     }
 
-    private MediaController createMedia(Settings settings) {
-        return new DefaultMediaController(context, control.looper(), new StorageFolder(context, settings)::videos,
-                new MediaController.Listener() {
-                    @Override
-                    public void onStreamState(StreamState stream) {
-                        if (stream.getPhase() != StreamState.Phase.PHASE_WAITING_PEER
-                                && stream.getPhase() != StreamState.Phase.PHASE_LIVE) keptSignals.clear();
-                        updateState(state.toBuilder().setStream(stream).build());
-                    }
+    private void readInfo(Consumer<Response> reply) {
+        slowReads.execute(() -> {
+            Response info = DeviceDetails.info(context);
+            control.post(() -> reply.accept(info));
+        });
+    }
 
-                    @Override
-                    public void onRecordingState(RecordingState recording) {
-                        updateState(state.toBuilder().setRecording(recording).build());
-                    }
-
-                    @Override
-                    public void onSignal(String peerId, Signal signal) {
-                        Envelope.Builder envelope = Envelope.newBuilder().setPeerId(peerId).setSignal(signal);
-                        boolean online = fsm.state() == ConnectionFsm.State.ONLINE;
-                        keptSignals.add(envelope, online);
-                        if (online) send(envelope);
-                    }
-
-                    @Override
-                    public void onEvent(DeviceEvent event) {
-                        report(event);
-                    }
-                });
+    private boolean isOnline() {
+        return fsm.state() == ConnectionFsm.State.ONLINE;
     }
 
     private void onEnvelope(int generation, ByteString bytes) {
-        if (fsm.state() != ConnectionFsm.State.ONLINE || !fsm.isCurrent(generation)) return;
+        if (!isOnline() || !fsm.isCurrent(generation)) return;
         Envelope envelope;
         try {
             envelope = Envelope.parseFrom(bytes.toByteArray());
@@ -185,7 +147,7 @@ public final class Session {
         switch (envelope.getBodyCase()) {
             case SERVER_HELLO:
                 fsm.greeted(generation, envelope.getProtocolVersion());
-                if (fsm.state() == ConnectionFsm.State.ONLINE) {
+                if (isOnline()) {
                     media.setIceServers(envelope.getServerHello().getIceServersList());
                 }
                 break;
@@ -204,19 +166,18 @@ public final class Session {
     }
 
     private void greetServer() {
-        send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder()
+        outbox.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder()
                 .setAppVersion(BuildConfig.VERSION_NAME)
                 .setIdentity(DeviceDetails.identity(context))
                 .addAllCameras(media.cameras())));
-        send(Envelope.newBuilder().setDeviceState(state));
-        keptSignals.takeForNewConnection().forEach(this::send);
-        while (!unsentEvents.isEmpty()) send(Envelope.newBuilder().setDeviceEvent(unsentEvents.poll()));
+        outbox.send(Envelope.newBuilder().setDeviceState(state));
+        outbox.sendKept();
         sendTelemetry();
         tunnels.serverReachable();
     }
 
     private void sendTelemetry() {
-        send(Envelope.newBuilder().setTelemetry(telemetry.read()));
+        outbox.send(Envelope.newBuilder().setTelemetry(telemetry.read()));
         telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
     }
 
@@ -224,7 +185,7 @@ public final class Session {
         if (next.equals(state)) return;
         state = next;
         listener.onDeviceState(state);
-        if (fsm.state() == ConnectionFsm.State.ONLINE) send(Envelope.newBuilder().setDeviceState(state));
+        if (isOnline()) outbox.send(Envelope.newBuilder().setDeviceState(state));
         else if (fsm.state() == ConnectionFsm.State.REJECTED) stopUnlessRecording();
     }
 
@@ -252,19 +213,7 @@ public final class Session {
         String text = event.getComponent() + ": " + event.getMessage();
         if (event.getLevel() == DeviceEvent.Level.LEVEL_INFO) AppLog.i("event", event.getRequestId(), text);
         else AppLog.w("event", event.getRequestId(), text);
-        if (fsm.state() == ConnectionFsm.State.ONLINE) {
-            send(Envelope.newBuilder().setDeviceEvent(event));
-        } else {
-            if (unsentEvents.size() == KEPT_EVENTS) unsentEvents.poll();
-            unsentEvents.add(event);
-        }
-    }
-
-    private void send(Envelope.Builder envelope) {
-        byte[] bytes = envelope.setProtocolVersion(Protocol.VERSION).build().toByteArray();
-        if (socket == null || !socket.send(ByteString.of(bytes))) {
-            AppLog.w("session", envelope.getRequestId(), envelope.getBodyCase() + " not sent: no connection");
-        }
+        outbox.sendEvent(event);
     }
 
     private void releaseAll() {
@@ -298,6 +247,45 @@ public final class Session {
         client.connectionPool().evictAll();
         control.quit();
         fsm.released();
+    }
+
+    private final class MediaEvents implements MediaController.Listener {
+
+        @Override
+        public void onStreamState(StreamState stream) {
+            boolean hasPeer = stream.getPhase() == StreamState.Phase.PHASE_WAITING_PEER
+                    || stream.getPhase() == StreamState.Phase.PHASE_LIVE;
+            if (!hasPeer) outbox.forgetSignals();
+            updateState(state.toBuilder().setStream(stream).build());
+        }
+
+        @Override
+        public void onRecordingState(RecordingState recording) {
+            updateState(state.toBuilder().setRecording(recording).build());
+        }
+
+        @Override
+        public void onSignal(String peerId, Signal signal) {
+            outbox.sendSignal(peerId, signal);
+        }
+
+        @Override
+        public void onEvent(DeviceEvent event) {
+            report(event);
+        }
+    }
+
+    private final class TunnelEvents implements TunnelManager.Listener {
+
+        @Override
+        public void onTunnelsChanged() {
+            updateState(state.toBuilder().clearTunnels().addAllTunnels(tunnels.states()).build());
+        }
+
+        @Override
+        public void onEvent(DeviceEvent event) {
+            report(event);
+        }
     }
 
     private final class Effects implements ConnectionFsm.Effects {
