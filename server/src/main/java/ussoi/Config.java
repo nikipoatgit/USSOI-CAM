@@ -6,6 +6,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -78,10 +79,10 @@ public record Config(
         Config config = new Config(
                 p.port("http.port", 8080), p.required("http.bind", "0.0.0.0"),
                 tls, p.port("tls.port", 8443),
-                Path.of(p.text("tls.cert", "")), Path.of(p.text("tls.key", "")),
+                p.path("tls.cert", p.text("tls.cert", "")), p.path("tls.key", p.text("tls.key", "")),
                 p.bool("tls.redirectHttp", false),
                 p.proxy("trustProxy"),
-                Path.of(p.required("web.root", "../web/dist")), Path.of(p.required("data.dir", "data")),
+                p.path("web.root", p.required("web.root", "../web/dist")), p.path("data.dir", p.required("data.dir", "data")),
                 p.urls("ice.stun", DEFAULT_STUN, "stun:", "stuns:"), p.urls("ice.turn.urls", "", "turn:", "turns:"),
                 p.text("ice.turn.secret", ""),
                 p.bool("lan.announce", true), p.required("lan.name", computerName()),
@@ -212,6 +213,15 @@ public record Config(
                 }
             }
             return urls;
+        }
+
+        Path path(String key, String value) {
+            try {
+                return Path.of(value);
+            } catch (InvalidPathException e) {
+                problems.add(key + " is not a valid path: " + e.getReason());
+                return Path.of("");
+            }
         }
 
         void readable(String key, Path path) {
