@@ -1,11 +1,12 @@
 package com.github.nikipo.ussoi.media;
 
+import ussoi.v1.ErrorCode;
 import ussoi.v1.VideoConfig;
 
 /** Default bitrates from the pixel rate. Frames above 30 fps differ less, so they count half. */
 public final class Bitrates {
-    public static final int MIN = 100_000;
-    public static final int MAX = 200_000_000;
+    private static final int MIN = 100_000;
+    private static final int MAX = 200_000_000;
 
     private static final double STREAM_BITS_PER_PIXEL = 0.08;
     private static final double RECORDING_BITS_PER_PIXEL = 0.2;
@@ -33,9 +34,11 @@ public final class Bitrates {
                 : v.toBuilder().setBitrateBps(recording(v.getWidth(), v.getHeight(), v.getFps())).build();
     }
 
-    /** Proto uint32 values above 2^31 arrive as negative ints and are rejected too. */
-    public static boolean isValid(int bitrateBps) {
-        return bitrateBps == 0 || (bitrateBps >= MIN && bitrateBps <= MAX);
+    /** 0 asks for the default. Proto uint32 values above 2^31 arrive as negative ints and are refused too. */
+    public static void requireValid(int bitrateBps) throws MediaException {
+        if (bitrateBps == 0 || (bitrateBps >= MIN && bitrateBps <= MAX)) return;
+        throw new MediaException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "Bitrate must be between "
+                + MIN / 1000 + " kbit/s and " + MAX / 1_000_000 + " Mbit/s.");
     }
 
     private static int rate(int width, int height, int fps, double bitsPerPixel, int ceiling) {

@@ -15,9 +15,10 @@ import ussoi.v1.StartStream;
  * Who owns the stream and what it is doing. Every end, wanted or not, passes through STOPPING, so
  * OFF and FAILED always mean that nothing is left open. Not thread-safe: one thread calls it.
  */
-public final class StreamFsm {
+final class StreamFsm {
     public enum State {OFF, STARTING, WAITING_PEER, LIVE, STOPPING, FAILED}
 
+    private static final String COMPONENT = "stream";
     static final long CONNECT_TIMEOUT_MS = 15_000;
     static final long RECOVER_TIMEOUT_MS = 10_000;
 
@@ -176,7 +177,7 @@ public final class StreamFsm {
         } else if (state == State.LIVE && recovering) {
             recovering = false;
             timer.cancel();
-            MediaLog.i("stream", current.requestId, "connection recovered");
+            MediaLog.i(COMPONENT, current.requestId, "connection recovered");
         }
     }
 
@@ -184,7 +185,7 @@ public final class StreamFsm {
         if (state != State.LIVE || recovering) return;
         recovering = true;
         timer.start(RECOVER_TIMEOUT_MS, () -> failNoPath("disconnected for 10 s"));
-        MediaLog.w("stream", current.requestId, "connection interrupted, waiting for it to recover", null);
+        MediaLog.w(COMPONENT, current.requestId, "connection interrupted, waiting for it to recover", null);
     }
 
     public void connectionFailed() {
@@ -192,7 +193,7 @@ public final class StreamFsm {
     }
 
     public void fail(Error cause) {
-        if (state == State.STARTING || isRunning()) {
+        if (isActive()) {
             tearDown(cause, cause.getCode() + ": " + cause.getMessage(), current.requestId, cause);
         }
     }
@@ -253,7 +254,7 @@ public final class StreamFsm {
     }
 
     private void moveTo(State to, String reason, String requestId) {
-        MediaLog.i("stream", requestId, state + " -> " + to + " (" + reason + ")");
+        MediaLog.i(COMPONENT, requestId, state + " -> " + to + " (" + reason + ")");
         state = to;
         actions.onStateChanged();
     }

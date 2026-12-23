@@ -77,13 +77,13 @@ public class CameraPlanTest {
     }
 
     @Test
-    public void defaultBitratesFollowThePixelRate() {
+    public void defaultBitratesFollowThePixelRate() throws MediaException {
         assertEquals(2_200_000, Bitrates.stream(1280, 720, 30));
         assertEquals(5_000_000, Bitrates.stream(1920, 1080, 30));
         assertEquals(22_400_000, Bitrates.stream(1920, 1080, 240));
         assertEquals(12_400_000, Bitrates.recording(1920, 1080, 30));
         assertEquals(500_000, Bitrates.stream(320, 240, 15));
-        assertTrue(Bitrates.isValid(0));
-        assertFalse(Bitrates.isValid(-5));
+        Bitrates.requireValid(0);
+        assertThrows(MediaException.class, () -> Bitrates.requireValid(-5));
     }
 }

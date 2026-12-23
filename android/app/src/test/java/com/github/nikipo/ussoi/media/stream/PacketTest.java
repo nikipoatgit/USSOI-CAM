@@ -2,6 +2,8 @@ package com.github.nikipo.ussoi.media.stream;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 
@@ -92,5 +94,14 @@ public class PacketTest {
         long boot = 90_000_000_000L;
         assertEquals(999_970, CaptureClock.epochMs(mono - 30_000_000, mono, boot, 1_000_000));
         assertEquals(999_970, CaptureClock.epochMs(boot - 30_000_000, mono, boot, 1_000_000));
+    }
+
+    @Test
+    public void limiterGoesOnWhenTheNextCameraUsesAnEarlierClock() {
+        FpsLimiter limiter = new FpsLimiter(30);
+        assertTrue(limiter.accept(3_600_000_000_000L));
+        assertTrue(limiter.accept(5_000_000_000L));
+        assertFalse(limiter.accept(5_010_000_000L));
+        assertTrue(limiter.accept(5_033_333_333L));
     }
 }

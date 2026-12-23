@@ -16,6 +16,7 @@ import com.github.nikipo.ussoi.media.MediaLog;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,8 +31,13 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
     private static final int MIN_WIDTH = 320;
 
     private static final class Entry {
-        CameraCharacteristics characteristics;
-        Camera camera;
+        final CameraCharacteristics characteristics;
+        final Camera camera;
+
+        Entry(CameraCharacteristics characteristics, Camera camera) {
+            this.characteristics = characteristics;
+            this.camera = camera;
+        }
     }
 
     private final CameraManager manager;
@@ -64,7 +70,8 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
     }
 
     public synchronized boolean isFront(String cameraId) {
-        return "Front".equals(side(entries().get(cameraId).characteristics));
+        Integer facing = entries().get(cameraId).characteristics.get(CameraCharacteristics.LENS_FACING);
+        return facing != null && facing == CameraMetadata.LENS_FACING_FRONT;
     }
 
     /** The steadiest range that reaches {@code fps}. */
@@ -80,38 +87,46 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
 
     private Map<String, Entry> entries() {
         if (entries != null) return entries;
-        Map<String, Entry> found = new LinkedHashMap<>();
         try {
-            List<CameraLabels.Lens> lenses = new ArrayList<>();
-            for (String id : manager.getCameraIdList()) {
-                CameraCharacteristics c = manager.getCameraCharacteristics(id);
-                int[] capabilities = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
-                StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-                if (map == null || !contains(capabilities,
-                        CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE)) continue;
-                Entry entry = new Entry();
-                entry.characteristics = c;
-                entry.camera = Camera.newBuilder().setCameraId(id)
-                        .addAllSizes(normalSizes(c, map))
-                        .addAllHighSpeedSizes(contains(capabilities,
-                                CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO)
-                                ? highSpeedSizes(map) : Collections.emptyList())
-                        .build();
-                found.put(id, entry);
-                lenses.add(new CameraLabels.Lens(side(c), fieldOfView(c)));
-            }
-            int i = 0;
-            List<String> labels = CameraLabels.label(lenses);
-            for (Entry entry : found.values()) {
-                entry.camera = entry.camera.toBuilder().setLabel(labels.get(i++)).build();
-            }
+            entries = readEntries();
+            return entries;
         } catch (CameraAccessException | RuntimeException e) {
             // Not cached, so the next call tries again.
             MediaLog.e("camera", "", "Cannot list cameras", e);
             return Collections.emptyMap();
         }
-        entries = found;
-        return entries;
+    }
+
+    private Map<String, Entry> readEntries() throws CameraAccessException {
+        Map<String, CameraCharacteristics> usable = new LinkedHashMap<>();
+        List<CameraLabels.Lens> lenses = new ArrayList<>();
+        for (String id : manager.getCameraIdList()) {
+            CameraCharacteristics c = manager.getCameraCharacteristics(id);
+            if (c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) == null || !hasCapability(c,
+                    CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE)) continue;
+            usable.put(id, c);
+            lenses.add(new CameraLabels.Lens(side(c), fieldOfView(c)));
+        }
+        Iterator<String> labels = CameraLabels.label(lenses).iterator();
+        Map<String, Entry> result = new LinkedHashMap<>();
+        for (Map.Entry<String, CameraCharacteristics> each : usable.entrySet()) {
+            CameraCharacteristics c = each.getValue();
+            result.put(each.getKey(), new Entry(c, describe(each.getKey(), labels.next(), c)));
+        }
+        return result;
+    }
+
+    private static Camera describe(String id, String label, CameraCharacteristics c) {
+        StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        Camera.Builder camera = Camera.newBuilder().setCameraId(id).setLabel(label).addAllSizes(normalSizes(c, map));
+        if (hasCapability(c, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO)) {
+            camera.addAllHighSpeedSizes(highSpeedSizes(map));
+        }
+        return camera.build();
+    }
+
+    private static boolean hasCapability(CameraCharacteristics c, int capability) {
+        return contains(c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES), capability);
     }
 
     private static List<VideoSize> normalSizes(CameraCharacteristics c, StreamConfigurationMap map) {
