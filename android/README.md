@@ -1,6 +1,6 @@
 # USSOI phone app
 
-Turns an Android phone into the camera and telemetry node of a small drone. The phone connects to a [ground station](../server/) and is operated from a browser. It offers:
+Turns an Android phone into a camera and device you can reach and control from anywhere. The phone connects to a [ground station](../server/) and is operated from a browser. It offers:
 
 - **Live video** straight from the phone to the browser over UDP, in one of two modes: *WebRTC* (adapts to the network, with optional sound) or *H.264 over UDP* (no sound; also for high frame rates, if the camera has them).
 - **Recording** on the phone, independent of the live video and of the network.
@@ -47,6 +47,7 @@ If the cable or the network fails, the tunnel closes and the phone keeps trying 
 | No connection, trying again | The line below it gives the reason. Check the address and the network |
 | Online, but no video | A firewall blocks UDP between phone and browser. Use another network or set up a TURN relay on the ground station |
 | It stops when the screen is off | Allow *Background use* under Needs attention. Some makers have an extra battery setting |
+| It does not come back after the phone restarts | Turn on *Stay connected* in Settings and allow *Auto launch* if it is listed there. Unlock the phone once. After *Force stop*, open the app |
 
 Logs are in the `log` folder inside the folder you chose.
 

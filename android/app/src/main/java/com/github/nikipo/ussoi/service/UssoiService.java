@@ -17,6 +17,7 @@ import com.github.nikipo.ussoi.control.Session;
 import com.github.nikipo.ussoi.control.SessionConfig;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.storage.Settings;
+import com.github.nikipo.ussoi.ui.WakeActivity;
 
 import java.util.Collections;
 
@@ -27,7 +28,13 @@ public final class UssoiService extends Service {
 
     static final String ACTION_STOP = "stop";
     private static final String ACTION_START = "start";
+    private static final String ACTION_RESUME = "resume";
+    private static final String ACTION_RESTART = "restart";
     private static final String ACTION_REFRESH = "refresh";
+    /** How long WakeActivity may take before the operator is told that the camera is blocked. */
+    private static final long WAKE_LIMIT_MS = 10_000;
+
+    private static boolean running;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private ServiceNotification notification;
@@ -45,6 +52,21 @@ public final class UssoiService extends Service {
         ContextCompat.startForegroundService(context, new Intent(context, UssoiService.class).setAction(ACTION_START));
     }
 
+    /** Goes on where the app was when it ended. For a visible app. */
+    public static void resume(Context context) {
+        ContextCompat.startForegroundService(context, new Intent(context, UssoiService.class).setAction(ACTION_RESUME));
+    }
+
+    /** The same from the background. */
+    static void restart(Context context) {
+        ContextCompat.startForegroundService(context, new Intent(context, UssoiService.class).setAction(ACTION_RESTART));
+    }
+
+    /** Main thread only. */
+    public static boolean isRunning() {
+        return running;
+    }
+
     /** Call only while the service runs. */
     public static void stop(Context context) {
         context.startService(new Intent(context, UssoiService.class).setAction(ACTION_STOP));
@@ -58,6 +80,7 @@ public final class UssoiService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        running = true;
         notification = new ServiceNotification(this);
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ussoi:session");
         wakeLock.setReferenceCounted(false);
@@ -77,29 +100,34 @@ public final class UssoiService extends Service {
                 enterForeground();
                 session.permissionsChanged();
             }
+        } else if (action == null && !StayConnected.isWanted(this)) {
+            stopSelf();
         } else {
-            startSession(action == null);
+            startSession(!ACTION_START.equals(action), action == null || ACTION_RESTART.equals(action));
         }
         return session == null || stopping ? START_NOT_STICKY : START_STICKY;
     }
 
-    private void startSession(boolean afterProcessEnd) {
+    private void startSession(boolean afterProcessEnd, boolean fromBackground) {
         // Must come first in every case: Android ends an app that starts a foreground service without it.
         if (!enterForeground()) {
             end("Android did not allow the app to run in the background. Open the app and start it again.");
             return;
         }
         if (session != null) {
-            startAgain = stopping;
+            startAgain = stopping && !fromBackground;
             return;
         }
         Settings settings = Settings.get(this);
         SessionConfig.Missing missing = SessionConfig.missing(settings);
         if (missing != null) {
+            settings.setWasRunning(false);
             end(missing.message);
             return;
         }
         if (!afterProcessEnd) settings.setOpenTunnels(Collections.emptySet());
+        settings.setWasRunning(true);
+        StayConnected.watch(this);
         notification.clearStopped();
         wakeLock.acquire();
         state = State.IDLE;
@@ -118,10 +146,21 @@ public final class UssoiService extends Service {
                     }
                 });
         session.start();
-        if (limited) {
+        // Android 11 to 13 accept the foreground types here, but still block the camera.
+        if (fromBackground && StayConnected.needsScreen()) limited = true;
+        if (limited) regainCamera();
+    }
+
+    private void regainCamera() {
+        if (StayConnected.mayShowScreen(this)) {
+            startActivity(new Intent(this, WakeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+        Session started = session;
+        main.postDelayed(() -> {
+            if (session != started || stopping || !limited) return;
             session.warn("Android restarted the app in the background. Camera, sound and location work again after "
                     + "somebody opens the app on the phone.");
-        }
+        }, WAKE_LIMIT_MS);
     }
 
     private void onSessionState(State next, String reason) {
@@ -159,6 +198,7 @@ public final class UssoiService extends Service {
 
     private void requestStop() {
         startAgain = false;
+        forgetRun();
         if (session == null) {
             stopSelf();
         } else if (!stopping) {
@@ -173,11 +213,20 @@ public final class UssoiService extends Service {
         SessionStatus.publish(State.STOPPED, problem, device);
         if (startAgain) {
             startAgain = false;
-            startSession(false);
+            startSession(false, false);
         } else {
-            if (refused) notification.showStopped(problem);
+            if (refused) {
+                forgetRun();
+                notification.showStopped(problem);
+            }
             leave();
         }
+    }
+
+    /** The user or the server ended it, so it must not start again by itself. */
+    private void forgetRun() {
+        Settings.get(this).setWasRunning(false);
+        StayConnected.unwatch(this);
     }
 
     private void end(String reason) {
@@ -212,6 +261,7 @@ public final class UssoiService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         // Normally the session has ended already; otherwise Android is removing the service.
         if (session != null) {
             session.stop();

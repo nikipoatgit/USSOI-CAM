@@ -1,6 +1,6 @@
 # USSOI
 
-A phone (UAV camera and telemetry node) sends telemetry and USB/Bluetooth serial data to a ground station, which relays them to browsers and serial tools. Video goes straight from the phone to the browser. This is the only active repo; the old `GS_For_USSOI` was imported here at commit d0f302b and is being retired.
+Remote access to a phone: its camera, telemetry and serial devices. Drones are one use, not the product, so nothing the user reads presents it as a drone app. The phone sends telemetry and USB/Bluetooth serial data to a ground station, which relays them to browsers and serial tools. Video goes straight from the phone to the browser. This is the only active repo; the old `GS_For_USSOI` was imported here at commit d0f302b and is being retired.
 
 ## Layout
 

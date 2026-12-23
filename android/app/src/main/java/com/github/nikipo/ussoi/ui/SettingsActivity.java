@@ -2,6 +2,7 @@ package com.github.nikipo.ussoi.ui;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -31,12 +32,17 @@ import com.google.android.material.snackbar.Snackbar;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import ussoi.v1.TunnelState;
 
 /** What is rarely needed, and what needs attention. */
 public final class SettingsActivity extends AppCompatActivity {
+
+    /** Their own setting decides whether an app may start by itself, and no app can read it. */
+    private static final List<String> MAKERS_WITH_AUTO_LAUNCH = Arrays.asList("realme", "oppo", "oneplus", "xiaomi",
+            "vivo", "huawei", "honor", "tecno", "infinix", "itel");
 
     private ActivitySettingsBinding view;
     private Settings settings;
@@ -65,6 +71,16 @@ public final class SettingsActivity extends AppCompatActivity {
         view.folder.action.setOnClickListener(v -> folderPicker.launch(null));
         view.addUsb.setOnClickListener(v -> new UsbTunnelDialog().show(getSupportFragmentManager(), UsbTunnelDialog.TAG));
         view.addBluetooth.setOnClickListener(v -> addBluetooth());
+        view.stayConnected.setSaveEnabled(false);
+        view.stayConnected.setChecked(settings.stayConnected());
+        view.stayConnected.setOnCheckedChangeListener((button, on) -> {
+            settings.setStayConnected(on);
+            showNeeds();
+        });
+        view.autoLaunch.title.setText(R.string.auto_launch);
+        view.autoLaunch.detail.setText(R.string.auto_launch_why);
+        view.autoLaunch.action.setText(R.string.open);
+        view.autoLaunch.action.setOnClickListener(v -> openAutoLaunch());
         view.keepScreenOn.setSaveEnabled(false);
         view.keepScreenOn.setChecked(settings.keepScreenOn());
         view.keepScreenOn.setOnCheckedChangeListener((button, on) -> {
@@ -151,6 +167,12 @@ public final class SettingsActivity extends AppCompatActivity {
         if (needs.backgroundUse) {
             addNeed(R.string.need_battery, R.string.need_battery_why, R.string.allow, this::askForBackgroundUse);
         }
+        if (needs.overlay) {
+            addNeed(R.string.need_overlay, R.string.need_overlay_why, R.string.allow, () -> startActivity(
+                    new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri())));
+        }
+        view.autoLaunch.getRoot().setVisibility(settings.stayConnected() && MAKERS_WITH_AUTO_LAUNCH.contains(
+                Build.MANUFACTURER.toLowerCase(Locale.ROOT)) ? View.VISIBLE : View.GONE);
         view.needsHeading.setVisibility(needs.count() == 0 ? View.GONE : View.VISIBLE);
         int folderShown = needs.folder ? View.GONE : View.VISIBLE;
         view.folderHeading.setVisibility(folderShown);
@@ -168,7 +190,7 @@ public final class SettingsActivity extends AppCompatActivity {
         row.action.setOnClickListener(v -> fix.run());
     }
 
-    // A drone link has to survive a dark screen for a whole flight, which is what this setting is for.
+    // Remote access has to survive a dark screen for hours, which is what this setting is for.
     @SuppressLint("BatteryLife")
     private void askForBackgroundUse() {
         startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri()));
@@ -179,8 +201,7 @@ public final class SettingsActivity extends AppCompatActivity {
         for (Map.Entry<String, Boolean> answer : answers.entrySet()) {
             if (!answer.getValue() && !shouldShowRequestPermissionRationale(answer.getKey())) {
                 Snackbar.make(view.getRoot(), R.string.permission_in_settings, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.open_settings, v -> startActivity(new Intent(
-                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri())))
+                        .setAction(R.string.open_settings, v -> openAppDetails())
                         .show();
                 return;
             }
@@ -192,6 +213,20 @@ public final class SettingsActivity extends AppCompatActivity {
         folder.choose(tree);
         AppLog.onFolderChanged();
         showNeeds();
+    }
+
+    /** TECNO, Infinix and itel have one list for all apps; elsewhere it is somewhere in the app's own details. */
+    private void openAutoLaunch() {
+        try {
+            startActivity(new Intent().setClassName("com.transsion.phonemaster",
+                    "com.cyin.himgr.autostart.AutoStartActivity"));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            openAppDetails();
+        }
+    }
+
+    private void openAppDetails() {
+        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri()));
     }
 
     private Uri packageUri() {

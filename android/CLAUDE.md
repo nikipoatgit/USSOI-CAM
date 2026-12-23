@@ -30,7 +30,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 |---|---|
 | `UssoiApp` | starts logging |
 | `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention) |
-| `service/` | `UssoiService` (foreground service, one `Session`), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
+| `service/` | `UssoiService` (foreground service, one `Session`), `StayConnected` (starts it again after a reboot, an update or a kill), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
 | `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
 | `network/` | `ServerFinder` (servers on the Wi-Fi, over mDNS), `ServerRow` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
@@ -148,7 +148,9 @@ Rules:
 ## Android specifics
 
 - The service starts only with the foreground types whose permission is granted. If Android refuses camera, microphone and location (a restart from the background), it runs with `connectedDevice` alone; the operator gets an event about it, and opening the app adds the rest through `UssoiService.refresh`.
-- After Android ends the process, the sticky restart opens the tunnels that were open. Stream and recording are not resumed.
+- `Settings.wasRunning` is true from Start until Stop or a refusal by the server. With *Stay connected* on, the sticky restart, `StayConnected` (boot, app update, an alarm every 10 minutes) and opening the app all go on from there.
+- From Android 11 a service restarted in the background gets no camera, sound or location. `WakeActivity`, an empty screen, opens for a moment to regain them. That needs *Display over other apps*; Android 7 to 10 need neither.
+- After Android ends the process, the restart opens the tunnels that were open. Stream and recording are not resumed.
 - `Settings` resets itself if the keystore key no longer matches. The phone then has a new `deviceId` and empty fields.
 - Backup is off, so that a second phone cannot get the same `deviceId`.
 - Clear text traffic is allowed for `http://` servers on a LAN; the UI warns when the address is not a private one.

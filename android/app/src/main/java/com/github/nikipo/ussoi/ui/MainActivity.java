@@ -21,6 +21,7 @@ import com.github.nikipo.ussoi.control.SessionConfig;
 import com.github.nikipo.ussoi.databinding.ActivityMainBinding;
 import com.github.nikipo.ussoi.network.ServerFinder;
 import com.github.nikipo.ussoi.service.SessionStatus;
+import com.github.nikipo.ussoi.service.StayConnected;
 import com.github.nikipo.ussoi.service.UssoiService;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.system.Permissions;
@@ -77,6 +78,7 @@ public final class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         visible = true;
+        if (!UssoiService.isRunning() && StayConnected.isWanted(this)) UssoiService.resume(this);
         searchIfUseful();
     }
 

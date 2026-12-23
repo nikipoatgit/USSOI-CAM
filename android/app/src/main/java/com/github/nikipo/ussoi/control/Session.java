@@ -136,7 +136,7 @@ public final class Session {
             try {
                 answer = DeviceDetails.info(context);
             } catch (RuntimeException e) {
-                // Phone makers' system services sometimes throw; that must not end the app during a flight.
+                // Phone makers' system services sometimes throw; that must not end the app.
                 AppLog.e("session", "Device details cannot be read", e);
                 answer = Protocol.internalError();
             }

@@ -32,6 +32,8 @@ public final class Settings {
     private static final String TUNNELS = "tunnels";
     private static final String OPEN_TUNNELS = "open_tunnels";
     private static final String KEEP_SCREEN_ON = "keep_screen_on";
+    private static final String STAY_CONNECTED = "stay_connected";
+    private static final String WAS_RUNNING = "was_running";
     private static final String ASKED_PERMISSIONS = "asked_permissions";
 
     private static Settings instance;
@@ -140,6 +142,23 @@ public final class Settings {
 
     public void setKeepScreenOn(boolean on) {
         prefs.edit().putBoolean(KEEP_SCREEN_ON, on).apply();
+    }
+
+    public boolean stayConnected() {
+        return prefs.getBoolean(STAY_CONNECTED, true);
+    }
+
+    public void setStayConnected(boolean on) {
+        prefs.edit().putBoolean(STAY_CONNECTED, on).apply();
+    }
+
+    /** True from Start until Stop, also while the process is gone. */
+    public boolean wasRunning() {
+        return prefs.getBoolean(WAS_RUNNING, false);
+    }
+
+    public void setWasRunning(boolean running) {
+        prefs.edit().putBoolean(WAS_RUNNING, running).apply();
     }
 
     /** Created once, so the server sees the same phone after every restart. */

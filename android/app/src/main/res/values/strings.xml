@@ -8,6 +8,7 @@
     <string name="allow">Allow</string>
     <string name="choose">Choose</string>
     <string name="change">Change</string>
+    <string name="open">Open</string>
     <string name="open_settings">Open settings</string>
     <string name="state_starting">Starting</string>
     <string name="state_authenticating">Logging in</string>
@@ -50,6 +51,10 @@
     <string name="tunnel_open">Open</string>
     <string name="tunnel_retrying">Trying again</string>
     <string name="phone_name">Name of this phone</string>
+    <string name="stay_connected">Stay connected</string>
+    <string name="stay_connected_why">Connects again by itself after the phone restarts or ends the app, until you press Stop.</string>
+    <string name="auto_launch">Auto launch</string>
+    <string name="auto_launch_why">This phone may still end the app. Allow auto launch, often under Battery usage.</string>
     <string name="keep_screen_on">Keep the screen on</string>
     <string name="version">Version %1$s</string>
     <string name="version_update">Version %1$s. Version %2$s is available.</string>
@@ -73,6 +78,8 @@
     </plurals>
     <string name="needs_attention">Needs attention</string>
     <string name="need_folder_why">Without it nothing can be recorded, and logs stay inside the app.</string>
+    <string name="need_overlay">Display over other apps</string>
+    <string name="need_overlay_why">Without it the camera stays blocked after the app restarts, until you open the app.</string>
     <string name="need_battery">Background use</string>
     <string name="need_battery_why">Android may cut the connection when the screen is off.</string>
     <string name="perm_camera">Camera</string>

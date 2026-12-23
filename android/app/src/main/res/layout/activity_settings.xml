@@ -133,10 +133,29 @@
             </LinearLayout>
 
             <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/keepScreenOn"
+                android:id="@+id/stayConnected"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
+                android:minHeight="56dp"
+                android:text="@string/stay_connected"
+                android:textAppearance="@style/Text.Normal" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/stay_connected_why"
+                android:textAppearance="@style/Text.Small" />
+
+            <include
+                android:id="@+id/autoLaunch"
+                layout="@layout/row_action" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/keepScreenOn"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:minHeight="56dp"
                 android:text="@string/keep_screen_on"
                 android:textAppearance="@style/Text.Normal" />
