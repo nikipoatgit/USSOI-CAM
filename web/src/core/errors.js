@@ -35,7 +35,7 @@ export function fromProtoError(error, requestId = '') {
 export function explainNoUdpPath({ turnServer, hasIceServers, hasTurn, localTypes, remoteTypes }) {
   let why
   if (turnServer === 'none') {
-    why = 'You chose no TURN server, so video needs a direct path. Set "TURN server" to Automatic in the video settings.'
+    why = 'You chose no TURN server, so video needs a direct path. Set "TURN servers" to All servers in the video settings.'
   } else if (!hasIceServers) {
     why = 'The ground station has no STUN or TURN server configured, so video only works when both are on the same network.'
   } else if (remoteTypes.size === 0) {
@@ -43,9 +43,9 @@ export function explainNoUdpPath({ turnServer, hasIceServers, hasTurn, localType
   } else if (!localTypes.has('srflx') && !localTypes.has('relay')) {
     why = 'This browser could not reach the STUN or TURN server. Its network probably blocks UDP.'
   } else if (hasTurn && !localTypes.has('relay')) {
-    why = 'The TURN server did not answer or refused the login. Choose another one in the video settings, or ask an admin to check it.'
+    why = 'No TURN server answered and accepted the login. Choose others in the video settings, or ask an admin to check it.'
   } else if (hasTurn) {
-    why = 'The TURN server answered, but the phone could not be reached through it. Choose another one, or ask an admin to check it.'
+    why = 'A TURN server answered, but the phone could not be reached through it. Choose others, or ask an admin to check it.'
   } else {
     why = 'One of the two networks blocks direct UDP. Use another network, or let an admin add a TURN server in the settings.'
   }

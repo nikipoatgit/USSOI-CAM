@@ -107,7 +107,7 @@ message StartStream {
   VideoConfig video = 2;
   bool audio = 3;  // WEBRTC only
   bool take_over = 4;  // stop another owner's stream first. The server clears it unless the sender is admin
-  string turn_server = 5;  // "auto", "none" or TurnServer.id. Required
+  string turn_server = 5;  // "auto", "none" or one or more TurnServer.id with commas between. Required
   bytes ice_key = 6;       // the browser's X-Wing public key for Ok.sealed_ice, new for each start_stream
   bytes sealed_ice = 7;    // server -> phone: IceServers for this stream. The server clears 5 and 6 and always sets 7 itself
 }

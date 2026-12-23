@@ -1,7 +1,7 @@
 import { StreamMode } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { h264Unavailable } from '../../core/errors.js'
-import { Rates, VideoMode, cameraName, fitVideo, sizeKey, sizesOf } from '../../core/videoSettings.js'
-import { Check, Field } from '../../ui/ui.jsx'
+import { Rates, VideoMode, cameraName, fitVideo, sizeKey, sizesOf, turnIds, withTurn } from '../../core/videoSettings.js'
+import { Check, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
 
@@ -93,23 +93,32 @@ function SizeFields({ cameras, video, rates, disabled, onChange }) {
   )
 }
 
-/** Left out while there is nothing to choose. A chosen server that was removed stays chosen, and Start then says so. */
+/** Left out while there is nothing to choose. A chosen server that was removed stays ticked, and Start then says so. */
 function TurnField({ value, servers, disabled, onChange }) {
   if (!servers.length && value === 'auto') return null
-  const known = value === 'auto' || value === 'none' || servers.some((server) => server.id === value)
+  const selecting = value !== 'auto' && value !== 'none'
+  const ticked = selecting ? turnIds(value) : []
+  const removed = ticked.filter((id) => !servers.some((server) => server.id === id)).map((id) => ({ id, name: 'Removed server' }))
+  const all = servers.map((server) => server.id).join()
+  const set = (turnServer) => onChange({ turnServer })
   return (
-    <Field label="TURN server">
-      <select value={value} disabled={disabled} onChange={(e) => onChange({ turnServer: e.target.value })}>
-        <option value="auto">Automatic</option>
-        {!known && <option value={value}>Removed server</option>}
-        {servers.map((server) => (
-          <option key={server.id} value={server.id}>
-            {server.name}
-          </option>
-        ))}
-        <option value="none">None (direct only)</option>
-      </select>
-    </Field>
+    <>
+      <Field label="TURN servers">
+        <select value={selecting ? 'selected' : value} disabled={disabled} onChange={(e) => set(e.target.value === 'selected' ? all : e.target.value)}>
+          <option value="auto">All servers</option>
+          {(servers.length > 0 || selecting) && <option value="selected">Selected servers</option>}
+          <option value="none">None (direct only)</option>
+        </select>
+      </Field>
+      {selecting && (
+        <div role="group" aria-label="Selected servers">
+          {[...servers, ...removed].map(({ id, name }) => (
+            <Check key={id} label={name} checked={ticked.includes(id)} disabled={disabled} onChange={(on) => set(withTurn(value, id, on))} />
+          ))}
+          {!ticked.length && <ErrorText>Select at least one server.</ErrorText>}
+        </div>
+      )}
+    </>
   )
 }
 

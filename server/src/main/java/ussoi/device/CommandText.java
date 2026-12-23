@@ -10,7 +10,7 @@ import java.util.List;
 
 /** What a command asked for, in a few words for the log. */
 final class CommandText {
-    /** @param turnName the chosen TURN server of a start_stream, if it is one */
+    /** @param turnName the chosen TURN servers of a start_stream, if they were chosen by name */
     static String describe(Request request, String turnName) {
         List<String> parts = new ArrayList<>();
         switch (request.getCmdCase()) {

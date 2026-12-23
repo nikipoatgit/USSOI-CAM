@@ -107,9 +107,10 @@ Only admins add STUN and TURN servers, in the web UI or the config file. `Server
 | `none` | STUN only, so the path is direct or there is none |
 | `config` | STUN and the TURN server of the config file |
 | a number | STUN and that added server, which can have STUN addresses too |
+| `config,3,7` | Several of them, with commas between |
 
 - TURN is a way out, not a detour: with every choice a direct path is used when there is one.
-- An empty value or a missing or unusable `ice_key` is an `INVALID_ARGUMENT`. An id that does not exist, or no longer, is a `NOT_FOUND`. The server never uses another choice instead. Ids are not used again.
+- An empty value or a missing or unusable `ice_key` is an `INVALID_ARGUMENT`. An id that does not exist, or no longer, is a `NOT_FOUND`, also when others in the list exist. The server never uses another choice instead. Ids are not used again.
 - Browser and phone get the same list. A stream that starts again by itself sends a new `start_stream` with the same choice and gets new credentials.
 - Credentials made from a shared secret last 12 h; the secret itself never leaves the server. A stream may run longer, but if its network changes after that, it may have to be started again. A fixed user name and password stay valid for everyone who once got them, so prefer a long random shared secret.
 

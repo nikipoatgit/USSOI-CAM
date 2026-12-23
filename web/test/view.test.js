@@ -9,7 +9,7 @@ import { noticeOf } from '../src/core/notice.js'
 import { Session } from '../src/core/StreamSession.js'
 import { readTotals, summarise } from '../src/core/streamStats.js'
 import { readings } from '../src/core/telemetry.js'
-import { Rates, fitMode, fitVideo, loadChoices, recordingVideo, saveChoices, sizesOf } from '../src/core/videoSettings.js'
+import { Rates, fitMode, fitVideo, loadChoices, recordingVideo, saveChoices, sizesOf, withTurn } from '../src/core/videoSettings.js'
 import { DeviceEvent_Level as Level, RecordingState_Phase as RecPhase, Role, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
 import Settings from '../src/pages/device/Settings.jsx'
 
@@ -65,20 +65,28 @@ describe('TURN server field', () => {
     const stream = { cameraId: '0', width: 1280, height: 720, fps: 30, bitrateBps: 0 }
     const choices = { cameras: [camera], modes: ['webrtc'], mode: 'webrtc', stream, record: stream, turnServer, turnServers }
     const html = renderToStaticMarkup(createElement(Settings, { reasons: { viewer }, choices }))
-    const options = html.split('TURN server')[1]?.split('</select>')[0].match(/<option.*?<\/option>/g) ?? []
-    return options.map((option) => option.replace(/<.*?>/g, '') + (option.includes('selected') ? ' *' : ''))
+    const part = html.split('TURN servers')[1]?.split(/<label class="[^"]*">Resolution|<\/section>/)[0] ?? ''
+    const items = part.match(/<option.*?<\/option>|<label[^>]*><input[^>]*type="checkbox".*?<\/label>/g) ?? []
+    return items.map((item) => item.replace(/<.*?>/g, '') + (/ (selected|checked)=/.test(item) ? ' *' : ''))
   }
   const office = { id: '7', name: 'Office' }
-  it('offers the servers by name', () => {
-    expect(field('7', [office])).toEqual(['Automatic', 'Office *', 'None (direct only)'])
+  const home = { id: '9', name: 'Home' }
+  it('offers all, some or none', () => {
+    expect(field('auto', [office]).slice(0, 3)).toEqual(['All servers *', 'Selected servers', 'None (direct only)'])
+    expect(field('9', [office, home]).slice(0, 5)).toEqual(['All servers', 'Selected servers *', 'None (direct only)', 'Office', 'Home *'])
   })
-  it('keeps a removed server selected', () => {
-    expect(field('8', [office])).toEqual(['Automatic', 'Removed server *', 'Office', 'None (direct only)'])
+  it('keeps a removed server ticked', () => {
+    expect(field('7,8', [office]).slice(3, 5)).toEqual(['Office *', 'Removed server *'])
   })
   it('is left out without a choice, and for viewers', () => {
     expect(field('auto', [])).toEqual([])
-    expect(field('none', [])).toEqual(['Automatic', 'None (direct only) *'])
+    expect(field('none', []).slice(0, 2)).toEqual(['All servers', 'None (direct only) *'])
     expect(field('7', [office], true)).toEqual([])
+  })
+  it('ticks and unticks', () => {
+    expect(withTurn('7', '9', true)).toBe('7,9')
+    expect(withTurn('7,9', '7', false)).toBe('9')
+    expect(withTurn('9', '9', false)).toBe('')
   })
 })
 
@@ -168,7 +176,7 @@ describe('messages', () => {
     expect(why(true, ['srflx'], [])).toMatch(/phone offered no/)
     expect(why(true, ['srflx'], ['srflx'])).toMatch(/TURN/)
     const turn = (...local) => explainNoUdpPath({ turnServer: '7', hasIceServers: true, hasTurn: true, localTypes: new Set(local), remoteTypes: new Set(['host']) }).message
-    expect(turn('host', 'srflx')).toMatch(/did not answer or refused/)
+    expect(turn('host', 'srflx')).toMatch(/No TURN server answered/)
     expect(turn('srflx', 'relay')).toMatch(/through it/)
     expect(explainNoUdpPath({ turnServer: 'none', hasIceServers: false, localTypes: new Set(), remoteTypes: new Set() }).message).toMatch(/You chose no TURN server/)
   })

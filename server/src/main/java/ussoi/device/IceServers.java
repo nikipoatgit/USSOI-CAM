@@ -10,8 +10,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.LongSupplier;
 
 /**
@@ -26,7 +28,7 @@ public final class IceServers {
     private static final String CONFIG = "config";
     private static final long LIFETIME_S = 12 * 3600;
 
-    /** What one stream may use. name is that of the TURN server, empty for AUTO and NONE. */
+    /** What one stream may use. name is that of the chosen TURN servers, empty for AUTO and NONE. */
     record Choice(String name, List<IceServer> servers) {
         /** The generated one would print the credentials. */
         @Override
@@ -67,10 +69,10 @@ public final class IceServers {
     }
 
     static boolean isChoice(String choice) {
-        return choice.matches("auto|none|config|\\d+");
+        return choice.matches("auto|none|(?:config|\\d+)(?:,(?:config|\\d+)){0,19}");
     }
 
-    /** Empty if there is no such TURN server, or no longer. Nothing else is used instead. */
+    /** Empty if one of the chosen TURN servers does not exist, or no longer. Nothing else is used instead. */
     Optional<Choice> choose(String choice, String peerId) {
         List<IceServer> servers = new ArrayList<>();
         if (!stunUrls.isEmpty()) servers.add(IceServer.newBuilder().addAllUrls(stunUrls).build());
@@ -79,18 +81,19 @@ public final class IceServers {
         }
         if (choice.equals(NONE)) return Optional.of(new Choice("", servers));
         boolean all = choice.equals(AUTO);
-        String name = "";
-        if (!turnUrls.isEmpty() && (all || choice.equals(CONFIG))) {
+        Set<String> wanted = new HashSet<>(List.of(choice.split(",")));
+        List<String> names = new ArrayList<>();
+        if (!turnUrls.isEmpty() && (all || wanted.remove(CONFIG))) {
             servers.add(withSecret(turnUrls, turnSecret, peerId));
-            name = CONFIG_NAME;
+            names.add(CONFIG_NAME);
         }
         for (Turn turn : added) {
-            if (turn.stunOnly() || !all && !choice.equals(String.valueOf(turn.id()))) continue;
+            if (turn.stunOnly() || !all && !wanted.remove(String.valueOf(turn.id()))) continue;
             servers.add(credentials(turn, peerId));
-            name = turn.name();
+            names.add(turn.name());
         }
         if (all) return Optional.of(new Choice("", servers));
-        return name.isEmpty() ? Optional.empty() : Optional.of(new Choice(name, servers));
+        return wanted.isEmpty() ? Optional.of(new Choice(String.join(" + ", names), servers)) : Optional.empty();
     }
 
     private IceServer credentials(Turn turn, String peerId) {

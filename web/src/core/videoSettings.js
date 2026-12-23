@@ -64,6 +64,14 @@ export function recordingVideo(cameras, choices, stream) {
   return fitVideo(cameras, { ...choices.record, cameraId: stream.cameraId }, Rates.ALL)
 }
 
+/** The ticked servers of a TURN choice like "config,3". Empty when none is ticked, which the server refuses. */
+export const turnIds = (choice) => choice.split(',').filter(Boolean)
+
+export function withTurn(choice, id, on) {
+  const others = turnIds(choice).filter((other) => other !== id)
+  return (on ? [...others, id] : others).join()
+}
+
 const storageKey = (deviceId) => `ussoi.v3.video.${deviceId}`
 
 export function loadChoices(deviceId) {

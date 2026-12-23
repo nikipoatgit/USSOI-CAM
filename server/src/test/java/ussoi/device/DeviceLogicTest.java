@@ -114,12 +114,15 @@ class DeviceLogicTest {
         assertEquals(List.of("stun:s", "turn:c1", "turn:c2"), urls(ice, "config"));
         assertEquals(List.of("stun:s", "turn:h"), urls(ice, "3"));
         assertEquals(List.of("stun:s", "turn:o"), urls(ice, "12"));
+        assertEquals(List.of("stun:s", "turn:h", "turn:o"), urls(ice, "12,3"));
+        assertEquals("Config file + Home", ice.choose("3,config", "p").orElseThrow().name());
+        assertTrue(ice.choose("3,99", "p").isEmpty(), "one of them was removed");
         assertEquals("joe", ice.choose("3", "p").orElseThrow().servers().get(1).getUsername());
         for (String unknown : List.of("1", "03", "99999999999999999999999")) {
             assertTrue(IceServers.isChoice(unknown));
             assertTrue(ice.choose(unknown, "p").isEmpty(), unknown);
         }
-        for (String wrong : List.of("", "Auto", "-1", "Home", "3 ", "3\n")) assertFalse(IceServers.isChoice(wrong), wrong);
+        for (String wrong : List.of("", "Auto", "-1", "Home", "3 ", "3\n", "3,", ",3", "3,auto", "none,3", "3" + ",3".repeat(20))) assertFalse(IceServers.isChoice(wrong), wrong);
 
         assertEquals(List.of("config=Config file", "3=Home", "12=Office"),
                 ice.choices().stream().map(c -> c.getId() + "=" + c.getName()).toList());

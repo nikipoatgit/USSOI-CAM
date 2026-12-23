@@ -347,7 +347,7 @@ public final class DeviceSession {
             throw new Refusal(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "Choose a TURN server in the video settings.");
         }
         return ice.choose(start.getTurnServer(), browser.peerId()).orElseThrow(() -> new Refusal(ErrorCode.ERROR_CODE_NOT_FOUND,
-                "This TURN server was removed. Choose another one in the video settings."));
+                "A TURN server you chose was removed. Choose again in the video settings."));
     }
 
     /** The start_stream as the phone gets it. What the browser wrote in the fields of the server does not count. */
