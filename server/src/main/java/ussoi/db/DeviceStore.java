@@ -40,12 +40,12 @@ public final class DeviceStore {
     // ---- Rooms ----
 
     public CompletableFuture<List<Room>> rooms() {
-        return db.call(c -> Sql.list(c, DeviceStore::room, "SELECT * FROM rooms ORDER BY name, room_id"));
+        return db.call(c -> Sql.list(c, DeviceStore::room, "SELECT * FROM rooms ORDER BY name COLLATE NOCASE"));
     }
 
     public CompletableFuture<List<Room>> roomsOf(String userId) {
         return db.call(c -> Sql.list(c, DeviceStore::room,
-                "SELECT * FROM rooms WHERE" + allowed("rooms", "?") + " ORDER BY name, room_id", userId));
+                "SELECT * FROM rooms WHERE" + allowed("rooms", "?") + " ORDER BY name COLLATE NOCASE", userId));
     }
 
     public CompletableFuture<Optional<Room>> room(String roomId) {
@@ -54,7 +54,7 @@ public final class DeviceStore {
 
     /** The user who adds a room may enter it. False if the id or the name is taken. */
     public CompletableFuture<Boolean> addRoom(String roomId, String name, String passwordHash, String userId) {
-        return db.call(c -> {
+        return db.callAtomic(c -> {
             String key = Tokens.random(16);
             if (Sql.update(c, "INSERT OR IGNORE INTO rooms(room_key,room_id,name,password_hash) VALUES(?,?,?,?)",
                     key, roomId, name, passwordHash) == 0) return false;

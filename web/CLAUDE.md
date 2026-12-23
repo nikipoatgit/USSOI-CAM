@@ -26,13 +26,14 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/core/notice.js` | Which event shows by itself above the controls |
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
 | `src/core/logs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |
+| `src/core/roomAccess.js` | Which rooms a user may enter: the admin's choice as request fields, and in words |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
-| `src/pages/admin/` | Tabs Users, Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone and draws with `Graph.jsx` |
+| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone and draws with `Graph.jsx` |
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
-| `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add and password forms |
+| `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
 | `src/hooks.js`, `src/RequireUser.jsx` | API polling, removing after a question, signed-in user, role guard |
 
 ## State machines
@@ -57,6 +58,7 @@ The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here
 - Check a change at 390, 768 and 1400 px.
 
 ## Rules
+- A room is known by its `roomKey`. `roomId` is only what people type on the phone, so show it but never use it to tell rooms apart.
 - The phone opens one camera for stream and recording, so both use the same choice; it cannot change while recording. A recording has the stream's size unless the operator sets its own.
 - At a high frame rate the phone streams or records, not both: `Controls` stops one before it starts the other, and a `Hint` says so on hover.
 - Draw from `DeviceState`, never from what was clicked. Disabled buttons carry a `reason`.

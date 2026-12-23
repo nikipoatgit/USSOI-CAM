@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ago, phoneName } from '../core/format.js'
+import { noRoomsText } from '../core/roomAccess.js'
 import { useApi, useRemove, useUser } from '../hooks.js'
 import ApiForm from '../ui/ApiForm.jsx'
 import { Button, ErrorText, Field, State, TopBar } from '../ui/ui.jsx'
@@ -30,11 +31,9 @@ export default function HomePage() {
         <ErrorText>{error}</ErrorText>
         {adding && <AddRoom onAdded={reload} onClose={() => setAdding(false)} />}
         {!rooms && !error && <p className={ui.muted}>Loading…</p>}
-        {empty && !adding && (
-          <p>{mayEdit ? 'No rooms yet. Phones sign in to a room, so add one first.' : 'No rooms yet. An operator has to add one.'}</p>
-        )}
+        {empty && !adding && <p>{noRoomsText(user.role)}</p>}
         {rooms?.map((room) => (
-          <Room key={room.roomId} room={room} mayEdit={mayEdit} onChange={reload} />
+          <Room key={room.roomKey} room={room} mayEdit={mayEdit} onChange={reload} />
         ))}
       </main>
     </>
@@ -51,7 +50,7 @@ function Room({ room, mayEdit, onChange }) {
           {room.roomName} <span className={ui.muted}>ID {room.roomId}</span>
         </h2>
         {mayEdit && (
-          <Button kind="plain" aria-label={`Remove room ${room.roomName}`} onClick={() => remove(question, { roomId: room.roomId })}>
+          <Button kind="plain" aria-label={`Remove room ${room.roomName}`} onClick={() => remove(question, { roomKey: room.roomKey })}>
             Remove
           </Button>
         )}

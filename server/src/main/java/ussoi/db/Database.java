@@ -126,6 +126,23 @@ public final class Database implements AutoCloseable {
         }
     }
 
+    /** All of the work or nothing. */
+    public <T> CompletableFuture<T> callAtomic(Work<T> work) {
+        return call(c -> {
+            c.setAutoCommit(false);
+            try {
+                T result = work.run(c);
+                c.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                c.rollback();
+                throw e;
+            } finally {
+                c.setAutoCommit(true);
+            }
+        });
+    }
+
     @Override
     public void close() {
         executor.shutdown();

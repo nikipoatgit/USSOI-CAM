@@ -45,8 +45,7 @@ public final class UserStore {
 
     /** False if the id is taken. */
     public CompletableFuture<Boolean> add(User u, Rooms rooms) {
-        return db.call(c -> {
-            // Without any room first: if the server stops in between, the user has too little and not too much.
+        return db.callAtomic(c -> {
             if (Sql.update(c, "INSERT OR IGNORE INTO users(user_id,name,password_hash,role,created_at,all_rooms)"
                     + " VALUES(?,?,?,?,?,0)", u.userId, u.name, u.passwordHash, u.role.json(), u.createdAt) == 0) return false;
             storeRooms(c, u.userId, rooms);
@@ -56,7 +55,7 @@ public final class UserStore {
 
     /** False if there is no such user. */
     public CompletableFuture<Boolean> setRooms(String userId, Rooms rooms) {
-        return db.call(c -> storeRooms(c, userId, rooms));
+        return db.callAtomic(c -> storeRooms(c, userId, rooms));
     }
 
     /** The rooms of each user that may not enter all. */
@@ -70,14 +69,13 @@ public final class UserStore {
         });
     }
 
-    /** Takes everything away before it gives anything. Rooms that are gone meanwhile are left out. */
+    /** Rooms that are gone meanwhile are left out. */
     private static boolean storeRooms(Connection c, String userId, Rooms rooms) throws SQLException {
-        if (Sql.update(c, "UPDATE users SET all_rooms=0 WHERE user_id=?", userId) == 0) return false;
+        if (Sql.update(c, "UPDATE users SET all_rooms=? WHERE user_id=?", rooms.all, userId) == 0) return false;
         Sql.update(c, "DELETE FROM user_rooms WHERE user_id=?", userId);
         for (String key : rooms.keys) {
             Sql.update(c, "INSERT OR IGNORE INTO user_rooms(user_id,room_key) SELECT ?,room_key FROM rooms WHERE room_key=?", userId, key);
         }
-        if (rooms.all) Sql.update(c, "UPDATE users SET all_rooms=1 WHERE user_id=?", userId);
         return true;
     }
 

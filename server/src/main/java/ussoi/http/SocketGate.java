@@ -43,9 +43,13 @@ public final class SocketGate {
     private static final int MAX_BROWSER_MESSAGE = 64 * 1024;
     private static final Logger log = LoggerFactory.getLogger(SocketGate.class);
 
-    /** stillValid is asked again after opening: the login may have ended while the socket was being set up. */
+    /** stillValid is asked again after opening: the login or the access may have ended while the socket was being set up. */
     private record Verdict(SocketHandler handler, boolean wholeMessages, int maxMessage,
-                           Supplier<CompletableFuture<Boolean>> stillValid) {}
+                           Supplier<CompletableFuture<Boolean>> stillValid, int endCode) {
+        Verdict(SocketHandler handler, boolean wholeMessages, int maxMessage, Supplier<CompletableFuture<Boolean>> stillValid) {
+            this(handler, wholeMessages, maxMessage, stillValid, CloseCode.LOGIN_AGAIN);
+        }
+    }
 
     private final UserStore users;
     private final DeviceStore store;
@@ -113,7 +117,7 @@ public final class SocketGate {
             }
             verdict.handler.start(socketContext);
             verdict.stillValid.get().whenComplete((valid, error) -> {
-                if (error == null && !valid) SocketHandler.close(channel, CloseCode.LOGIN_AGAIN, "login is no longer valid");
+                if (error == null && !valid) SocketHandler.close(channel, verdict.endCode, "login is no longer valid");
             });
         });
     }
@@ -172,7 +176,8 @@ public final class SocketGate {
                     ? refuse(CloseCode.UNKNOWN_TARGET, "there is no such device")
                     : new Verdict(browserSocket(session.get(), devices.session(device.get())), true, MAX_BROWSER_MESSAGE,
                             () -> users.findSession(tokenHash).thenCombine(store.deviceOf(session.get().userId(), deviceId),
-                                    (login, still) -> login.isPresent() && still.isPresent())));
+                                    (login, still) -> login.isPresent() && still.isPresent()),
+                            CloseCode.CHECK_AGAIN)); // the next try says which of the two it was
         });
     }
 

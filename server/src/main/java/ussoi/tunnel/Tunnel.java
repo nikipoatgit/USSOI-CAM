@@ -89,7 +89,7 @@ public final class Tunnel {
         loop.execute(() -> {
             try {
                 if (from == phone) {
-                    if (controller != null) forward(controller, bytes);
+                    if (controller != null && !SocketHandler.closing(controller)) forward(controller, bytes);
                     for (Channel listener : listeners) copyToListener(listener, bytes);
                 } else if (from == controller && phone != null) {
                     // Without a phone the bytes are discarded: a flight controller must not get old commands later.
@@ -139,7 +139,7 @@ public final class Tunnel {
     }
 
     private void copyToListener(Channel listener, ByteBuf bytes) {
-        if (!listener.isActive()) return;
+        if (!listener.isActive() || SocketHandler.closing(listener)) return;
         if (listener.isWritable()) {
             forward(listener, bytes);
         } else {

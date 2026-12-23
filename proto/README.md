@@ -15,7 +15,7 @@ Generated code: `android/` and `server/` generate at build time. `web/` commits 
 
 No video passes through the server. Query parameters may come in any order.
 
-Close codes: `4401` token not valid, log in again. `4404` unknown device or tunnel. `4408` heartbeat lost. `4409` replaced by a newer connection. `4426` wrong protocol version. After `4401` a phone logs in again; after `4409` and `4426` nobody reconnects by themselves.
+Close codes: `4401` token not valid, log in again. `4404` unknown device or tunnel. `4408` heartbeat lost. `4409` replaced by a newer connection. `1012` to a browser: connect again, its rights changed. `4426` wrong protocol version. After `4401` a phone logs in again; after `4409` and `4426` nobody reconnects by themselves.
 
 Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone socket silent for 25 s. Online means the control socket is open; it does not depend on telemetry. Telemetry is sent every 2 s; the phone skips a reading while older messages still wait for the network, so that a slow link carries the newest one.
 
