@@ -17,7 +17,6 @@ import com.github.nikipo.ussoi.media.camera.CameraPlan;
 import java.util.function.Supplier;
 
 import ussoi.v1.Error;
-import ussoi.v1.ErrorCode;
 import ussoi.v1.RecordingState;
 import ussoi.v1.StartRecording;
 import ussoi.v1.VideoConfig;
@@ -151,10 +150,7 @@ public final class RecordingService implements RecordingFsm.Actions, Recorder.Li
 
     private Error invalid(StartRecording command, VideoConfig resolved) {
         try {
-            if (!Bitrates.isValid(resolved.getBitrateBps())) {
-                throw new MediaException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "Bitrate must be between "
-                        + Bitrates.MIN / 1000 + " kbit/s and " + Bitrates.MAX / 1_000_000 + " Mbit/s.");
-            }
+            Bitrates.requireValid(resolved.getBitrateBps());
             Permissions.require(context, command.getAudio());
             CameraPlan.resolve(streamVideo.get(), resolved, catalog);
             return null;

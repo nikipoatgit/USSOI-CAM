@@ -280,7 +280,7 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
             throw new MediaException(ErrorCode.ERROR_CODE_UNSUPPORTED,
                     "WebRTC mode sends at most " + WEBRTC_MAX_FPS + " fps. Use H.264 over UDP for higher rates.");
         }
-        if (!Bitrates.isValid(resolved.getBitrateBps())) throw badBitrate();
+        Bitrates.requireValid(resolved.getBitrateBps());
         Permissions.require(context, command.getAudio());
         CameraPlan.resolve(resolved, recordingVideo.get(), catalog);
     }
@@ -288,7 +288,7 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
     private Error invalid(UpdateStream update) {
         boolean webRtc = mode == StreamMode.STREAM_MODE_WEBRTC;
         try {
-            if (update.hasBitrateBps() && !Bitrates.isValid(update.getBitrateBps())) throw badBitrate();
+            if (update.hasBitrateBps()) Bitrates.requireValid(update.getBitrateBps());
             if (update.hasAudioMuted() && !audio) {
                 throw new MediaException(ErrorCode.ERROR_CODE_INVALID_STATE, "This stream has no sound.");
             }
@@ -328,11 +328,6 @@ public final class StreamService implements StreamFsm.Actions, PeerSession.Liste
             path.setRotation(rotation);
         }
         publish();
-    }
-
-    private static MediaException badBitrate() {
-        return new MediaException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "Bitrate must be between "
-                + Bitrates.MIN / 1000 + " kbit/s and " + Bitrates.MAX / 1_000_000 + " Mbit/s.");
     }
 
     private void publish() {
