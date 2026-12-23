@@ -30,8 +30,8 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 |---|---|
 | `UssoiApp` | starts logging |
 | `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention) |
-| `service/` | `UssoiService` (foreground service, one `Session`), notification, `SessionStatus` (what the UI shows) |
-| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `RequestRouter`, `Backoff`, `ControlThread` |
+| `service/` | `UssoiService` (foreground service, one `Session`), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
+| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `Backoff`, `ControlThread` |
 | `network/` | `ServerFinder` (servers on the Wi-Fi, over mDNS), `ServerRow` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
 | `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |
@@ -69,6 +69,7 @@ any -> STOPPING -> STOPPED
 
 - `REJECTED` never retries by itself: the service stops and shows why. If a recording runs, only stream and tunnels end; the service stops when the recording ends or the user presses Stop.
 - `LoginClient` must not let OkHttp resend a request: a challenge works once, so a resent login gets a 503.
+- OkHttp also marks a call as cancelled when its time limit passes, so `isCanceled()` does not mean that the app cancelled it.
 - The token is kept between attempts and dropped when the server refuses it.
 - A change of the default network starts a new attempt at once, and restarts open tunnels.
 - Backoff restarts from the beginning only after the server's greeting, not when the socket opens.
@@ -159,7 +160,7 @@ Rules:
 
 `app/src/test` runs on the JVM with stubbed Android classes (`isReturnDefaultValues`), so stubs return null or 0 and `org.json` does nothing there.
 
-- State machines: connection, stream, recording. Also backoff, kept signals, request router, camera plan, frame sender, packet layout, log rotation, addresses, versions, power values.
+- State machines: connection, stream, recording. Also backoff, kept signals, outbox, request router, network errors, camera plan, frame sender, packet layout, log rotation, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
 
 **Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi.
