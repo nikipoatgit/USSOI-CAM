@@ -1,54 +1,47 @@
 # web/ (USSOI browser UI)
 
-React 19 + Vite 7 + react-router-dom 7, plain JSX. Login, rooms, the device page (video, telemetry, commands) and admin.
+React 19, plain JSX, Vite 7, react-router 7, CSS modules, Leaflet. Login, home (rooms and phones), device page, admin.
 
-- **Scope:** this folder only. Repo-wide rules are in `../CLAUDE.md`. Messages are in `../proto/README.md`, HTTP routes in `../server/CLAUDE.md`.
-- Written from source (Dec 2026). Code wins over this file.
+- **Scope:** this folder only. Repo rules are in `../CLAUDE.md`. The contract is `../proto/README.md` and `../proto/ussoi/v1/ussoi.proto`; HTTP routes are in `../server/CLAUDE.md`.
+- Code wins over this file.
 
-## Build
-Run from `web/`: `npm ci`, then `npm run build`. Lint with `npm run lint`. There are no tests.
+## Commands
+Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost:8080`), `npm test` (vitest), `npm run lint`, `npm run build`, `npm run proto` (regenerates `src/gen`, never edit it by hand).
 
-- **`dist/` is committed and is what the server serves**, from `../web/dist` relative to `server/`. No Gradle task builds it. After changing `src/`, rebuild and commit `dist/` too.
-- `npm run dev` has no proxy in `vite.config.js`, so it cannot reach `/api` or `/ws` on the Java server.
+**`dist/` is committed and is what the server serves.** After changing `src/`, rebuild and commit `dist/` too.
 
-## Directory map (`src/`)
+## Map
 
 | Path | Contents |
 |---|---|
-| `App.jsx` | Routes: `/login`, `/home`, `/Device/:DeviceId`, `/admin`; anything else goes to `/login` |
-| `pages/Device/DevicePage.jsx` | Owns all device page state; children only display |
-| `pages/Device/useWebSocket.js` | Socket wrapper, used for control and for stream |
-| `pages/Device/useWebRTC.js`, `useH264Player.js`, `useJpegPlayer.js` | The three video paths |
-| `pages/Device/parseTelemetry.js` | Telemetry decoder |
-| `pages/Admin/` | Users, Devices, Ws are live; Logs and Backup are placeholders |
-| `shared/theme.js`, `shared/ui.jsx` | The theme and helpers in use |
+| `src/core/` | Everything without React, unit tested in `test/` |
+| `src/core/ControlClient.js` | Control socket: greeting, requests matched by `request_id`, reconnect, close codes |
+| `src/core/StreamSession.js` | This browser's own stream, both modes, from `start_stream` to teardown |
+| `src/core/FrameAssembler.js` | H264_UDP packets to ordered frames, pure |
+| `src/core/H264Player.js` | WebCodecs decoder and canvas; asks for keyframes |
+| `src/core/DeviceModel.js` | Joins the above into one immutable snapshot for `useSyncExternalStore` |
+| `src/core/gating.js` | Why each control is disabled, as operator text |
+| `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
+| `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
+| `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
+| `src/ui/` | Shared Button, Card, Field, Badge, TopBar |
+| `src/hooks.js`, `src/RequireUser.jsx` | API polling, signed-in user, role guard |
 
-## Video and state
-- The player is chosen from the last known stream mode, because the video header has no codec field: `H264` uses WebCodecs, `HFH264` shows JPEGs, `WEBRTC` is peer to peer.
-- UI mode `mse` means a canvas player (WebCodecs or JPEG); MediaSource is not used.
-- Displayed latency is browser clock minus phone clock, so it includes any clock difference.
-- The browser always makes the WebRTC offer.
+## State machines
+Both use `StateMachine.js`: a transition table, illegal events ignored and logged, each change logged as `component: OLD -> NEW (reason) rid=...`.
 
-## Known issues (confirmed in code, not yet fixed)
-- `VideoDecoder` needs a secure context, so H264 mode shows nothing on plain HTTP except on localhost. The JPEG path is not affected.
-- After a WebCodecs error, `useH264Player` never creates a new decoder. Video stays frozen until ON is pressed again or the page is reloaded.
-- The page asks for params, cameras and identity only once per socket open. If the phone is offline then, a reload is needed.
-- The UI shows a new stream mode before the phone accepts it, and ignores a rejection.
-- Telemetry byte 12 is decoded with a transport table, so LTE shows as "13". A missing GPS fix is shown as 0,0.
-- The bitrate field is labelled "kbps" but holds KB/s (multiplied by 8, then 1000).
-- Viewer pages request `get_identity`, are refused, and the error goes to everyone on the device.
-- In HFH264 mode the phone accepts stream fps 1-15; the panel also offers 20 and native camera rates.
-- Home "Online" shows the total device count.
-- Log rows for sent commands have no title (`message.typ` typo in `useWebSocket.js`). Admin CSS loads last and overrides same-named Home page classes (`.sidebar`, `.top-bar`, `.modal`, `.toast`, `.form-grid`, `.device-card`, `.btn-primary`).
+- **Link** `STOPPED, CONNECTING, READY, WAITING_RETRY, ENDED`. READY means `ServerHello` arrived. A request without an answer for 12 s means the link is dead (the server always answers within 10 s), so it reconnects. `ENDED` follows 4401, 4404, 4409 and 4426: no automatic reconnect.
+- **Session** `IDLE, REQUESTING, NEGOTIATING, LIVE, RECOVERING, STOPPING, FAILED`.
+  - All resources of one try live in an `attempt`, closed by `#release()`. Callbacks of old attempts must check `#current(attempt)`.
+  - Stop waits for a pending `start_stream` before sending `stop_stream`.
+  - If only the control link drops, the picture stays as long as the phone sends. When the link is back and the phone reports `OFF`, the same stream is started again.
+  - Lost media goes to `RECOVERING` for 10 s, because the phone's reason or the news of a dropped control link may arrive after the media closed.
 
-## Conventions and gotchas
-- The connect effects in `DevicePage` depend on the callbacks passed to `useWebSocket`. Keep those callbacks memoized, or the socket reconnects on every render.
-- `sendCmd` does not queue. A command sent while the socket is closed is lost.
-- The UI does not know the user's role and shows every button to everyone.
-- The `ui_state`, `ack` and `data` branches in the UI have no sender on the server, so `uiState` stays null. Status dots come from telemetry.
-- Global CSS from all pages ships in one bundle. Prefix new class names per page.
-- Dead code: `pages/Device/theme.js`, `pages/Device/ui.jsx`, `pages/Device/TunnelsOverlay.css`, `App.css`, and the `startTunnel`/`stopTunnel` props of `SettingsPanel`.
-- Stale: `README.md` is the unmodified Vite template; the header of `useH264Player.js` says microseconds but the value is epoch milliseconds; labels in `ClientConfigOverlay.jsx` ("MSE", "RTSP / HLS", "High frame-rate H264") do not match the real transports.
-
-## Planned: Protocol Buffers
-Status and decisions are in `../CLAUDE.md`. Places to change on this side: `sendCmd` and `onmessage` in `useWebSocket.js`, `parseTelemetry.js`, and `handleMessage` in `DevicePage.jsx`.
+## Rules
+- Draw from `DeviceState`, never from what was clicked. Disabled buttons carry a `reason`.
+- Plain HTTP on a LAN is supported: do not use `crypto.randomUUID`, `navigator.clipboard` or other secure-context APIs. Only H264_UDP may need HTTPS, and it says so.
+- H264_UDP decoding runs on the main thread. A frame is lost when a packet more than 2 frames newer arrives; the decoder skips to a keyframe when it is more than 8 frames behind.
+- Styles are CSS modules. `global.css` holds only tokens and bare elements.
+- No third-party hosts except map tiles (Esri, OpenStreetMap), and the map loads only when the phone sends a location.
+- Never log SDP, ICE credentials or tunnel tokens.
+- 64-bit proto fields are `bigint`; convert before arithmetic.

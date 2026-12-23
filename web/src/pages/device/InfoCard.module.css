@@ -1,0 +1,4 @@
+.rows { font-size: 12px; }
+.rows > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.rows dt { color: var(--text-muted); flex-shrink: 0; }
+.rows dd { color: var(--text-strong); text-align: right; overflow-wrap: anywhere; }

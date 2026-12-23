@@ -1,0 +1,7 @@
+.roomTools { display: flex; align-items: center; gap: 12px; }
+.devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.devices:empty { display: none; }
+.device { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 11px 12px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); }
+.device:hover { border-color: var(--blue); }
+.device strong { color: var(--text-strong); font-weight: 600; overflow-wrap: anywhere; }
+.device > :last-child { grid-column: 1 / -1; font-size: 12px; }
