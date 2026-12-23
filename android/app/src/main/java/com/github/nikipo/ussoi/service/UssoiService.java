@@ -1,11 +1,8 @@
 package com.github.nikipo.ussoi.service;
 
-import android.Manifest;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ServiceInfo;
-import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -20,7 +17,6 @@ import com.github.nikipo.ussoi.control.Session;
 import com.github.nikipo.ussoi.control.SessionConfig;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.storage.Settings;
-import com.github.nikipo.ussoi.system.Permissions;
 
 import java.util.Collections;
 
@@ -63,8 +59,7 @@ public final class UssoiService extends Service {
     public void onCreate() {
         super.onCreate();
         notification = new ServiceNotification(this);
-        wakeLock = ((PowerManager) getSystemService(POWER_SERVICE))
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ussoi:session");
+        wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ussoi:session");
         wakeLock.setReferenceCounted(false);
     }
 
@@ -199,10 +194,10 @@ public final class UssoiService extends Service {
     }
 
     private boolean enterForeground() {
-        limited = !tryForeground(allowedTypes());
+        limited = !tryForeground(ForegroundTypes.allowed(this));
         // From the background Android refuses camera, microphone and location. Serial tunnels still work, and
         // opening the app calls refresh(), which adds the rest.
-        return !limited || tryForeground(connectedDevice());
+        return !limited || tryForeground(ForegroundTypes.connectedDevice());
     }
 
     private boolean tryForeground(int types) {
@@ -213,27 +208,6 @@ public final class UssoiService extends Service {
             AppLog.w("service", "foreground types " + types + " refused: " + e.getMessage());
             return false;
         }
-    }
-
-    private int allowedTypes() {
-        int types = connectedDevice();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Permissions.hasLocation(this)) {
-            types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (Permissions.has(this, Manifest.permission.CAMERA)) {
-                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-            }
-            if (Permissions.has(this, Manifest.permission.RECORD_AUDIO)) {
-                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            }
-        }
-        return types;
-    }
-
-    private static int connectedDevice() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : 0;
     }
 
     @Override

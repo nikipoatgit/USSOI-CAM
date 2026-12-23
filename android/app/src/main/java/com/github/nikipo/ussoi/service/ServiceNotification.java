@@ -26,7 +26,7 @@ final class ServiceNotification {
 
     ServiceNotification(Context context) {
         this.context = context;
-        manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        manager = context.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                     context.getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW));
