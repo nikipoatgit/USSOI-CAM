@@ -24,7 +24,7 @@ Java root: `src/main/java/ussoi/`
 | Path | Contents |
 |---|---|
 | `Main`, `Server` | Start and stop. `Server` builds every object and passes it by constructor; there are no singletons |
-| `Config` | `server.properties` plus `USSOI_*` variables. All problems are reported together; unknown keys are errors |
+| `Config` | `server.properties` plus `USSOI_*` variables. All problems are reported together; unknown keys are errors, and so is a `web.root` that would publish the database, TLS key or config file |
 | `Version` | Server version (filled in from `build.gradle`) and `PROTOCOL` |
 | `http/HttpHandler` | Last handler of an HTTP connection: `/healthz`, redirect, origin check, then sockets, API or files |
 | `http/Routes` | The `/api` table: session and role check, errors to JSON |
@@ -46,7 +46,7 @@ Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}`
 
 | Path | Role | Body | Answer |
 |---|---|---|---|
-| `/api/user/login` | open | `userId, password` | `{ok, role, name}` and the `session` cookie |
+| `/api/user/login` | open | `userId, password` | `{ok, role, name}` and the login cookie |
 | `/api/user/logout` | viewer | | `{ok}` |
 | `/api/user/me` | viewer | | `{userId, name, role}` |
 | `/api/user/devices` | viewer | | `[{roomId, roomName, devices: [{deviceId, name, online, lastSeenMs}]}]` |
@@ -63,8 +63,8 @@ Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}`
 
 - Roles in JSON are lower case. Each role includes the ones before it: viewer, operator, admin.
 - `GET /healthz` answers `{ok, version}` without a login and is never redirected.
-- The session cookie lasts 7 days, `HttpOnly`, `SameSite=Strict`, and `Secure` when the visitor came over HTTPS. The database holds only hashes of session and phone tokens.
-- `trustProxy` reads `CF-Connecting-IP` and `X-Forwarded-Proto`, and only from a connection that comes from this machine.
+- The login cookie lasts 7 days, `HttpOnly`, `SameSite=Strict`. It is `session` over HTTP, and `__Host-session` with `Secure` over HTTPS: with one name, an HTTPS login would block later HTTP logins on the same host. The database holds only hashes of session and phone tokens.
+- `trustProxy` is `false`, `cloudflare` (address from `CF-Connecting-IP`) or `forwarded` (last entry of `X-Forwarded-For`). Both read `X-Forwarded-Proto`, and only from a connection that comes from this machine. The other header is ignored, because a visitor can send it.
 
 ## Sockets
 - `SocketGate` finishes its checks **before** answering the handshake. A refused client still gets the handshake and then the close code, because browsers cannot read an HTTP status there. Only an unknown path gets a 404.

@@ -7,20 +7,25 @@ import io.netty.handler.codec.http.cookie.DefaultCookie;
 import io.netty.handler.codec.http.cookie.ServerCookieDecoder;
 import io.netty.handler.codec.http.cookie.ServerCookieEncoder;
 
-/** The browser's login cookie. */
+/**
+ * The browser's login cookie. It has another name on HTTPS, because browsers do not let a page on plain HTTP
+ * replace a Secure cookie of the same name, and cookies are shared by all ports of a host.
+ */
 public final class SessionCookie {
-    private static final String NAME = "session";
+    private static String name(boolean secure) {
+        return secure ? "__Host-session" : "session";
+    }
 
     /** The token, or an empty string. */
-    static String read(HttpRequest request) {
+    static String read(HttpRequest request, boolean secure) {
         String header = request.headers().get(HttpHeaderNames.COOKIE);
         if (header == null) return "";
         return ServerCookieDecoder.STRICT.decode(header).stream()
-                .filter(c -> c.name().equals(NAME)).map(c -> c.value()).findFirst().orElse("");
+                .filter(c -> c.name().equals(name(secure))).map(c -> c.value()).findFirst().orElse("");
     }
 
     public static String set(String token, long maxAgeSeconds, boolean secure) {
-        DefaultCookie cookie = new DefaultCookie(NAME, token);
+        DefaultCookie cookie = new DefaultCookie(name(secure), token);
         cookie.setPath("/");
         cookie.setMaxAge(maxAgeSeconds);
         cookie.setHttpOnly(true);

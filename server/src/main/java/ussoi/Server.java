@@ -96,10 +96,10 @@ public final class Server implements AutoCloseable {
         int tlsPort = 0;
         if (tls != null) {
             tlsPort = listen("https", config.tlsPort(), tls,
-                    new HttpHandler.Shared(routes, sockets, site, config.trustProxy(), 0));
+                    new HttpHandler.Shared(routes, sockets, site, config.proxy(), 0));
         }
         httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, site,
-                config.trustProxy(), config.tlsRedirectHttp() ? tlsPort : 0));
+                config.proxy(), config.tlsRedirectHttp() ? tlsPort : 0));
     }
 
     /** The real port, also when the configuration says 0. */

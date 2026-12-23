@@ -12,8 +12,11 @@ import ussoi.v1.*;
 import javax.crypto.Cipher;
 import javax.crypto.spec.OAEPParameterSpec;
 import javax.crypto.spec.PSource;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
 import java.io.PrintStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -67,7 +70,7 @@ class ServerIntegrationTest {
         p.setProperty("http.port", "0");
         p.setProperty("http.bind", "127.0.0.1");
         p.setProperty("data.dir", dir.resolve("data").toString());
-        p.setProperty("web.root", dir.toString());
+        p.setProperty("web.root", dir.resolve("web").toString());
         PrintStream console = System.out;
         ByteArrayOutputStream printed = new ByteArrayOutputStream();
         System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
@@ -357,6 +360,16 @@ class ServerIntegrationTest {
         assertEquals(4401, phone.closeCode());
         assertEquals(4404, browser.closeCode());
         assertEquals(4404, browser(admin).closeCode());
+    }
+
+    @Test
+    void refusesAnUpgradeWithABrokenQuery() throws Exception {
+        try (Socket raw = new Socket("127.0.0.1", server.httpPort())) {
+            raw.setSoTimeout(5000);
+            raw.getOutputStream().write(("GET /ws/user?deviceId=%zz HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\n"
+                    + "Upgrade: websocket\r\nContent-Length: 1\r\n\r\na").getBytes(StandardCharsets.US_ASCII));
+            assertEquals("HTTP/1.1 400 Bad Request", new BufferedReader(new InputStreamReader(raw.getInputStream())).readLine());
+        }
     }
 
     @Test

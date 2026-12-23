@@ -7,6 +7,7 @@ import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ussoi.Config.Proxy;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -23,13 +24,25 @@ class HttpLogicTest {
     }
 
     @Test
-    void proxyHeadersCountOnlyFromLoopbackWhenTrusted() {
-        HttpRequest r = request("CF-Connecting-IP", "9.9.9.9", "X-Forwarded-Proto", "https");
+    void onlyTheHeaderOfTheConfiguredProxyCountsAndOnlyFromLoopback() {
+        HttpRequest r = request("CF-Connecting-IP", "9.9.9.9", "X-Forwarded-Proto", "https",
+                "X-Forwarded-For", "6.6.6.6, 7.7.7.7");
         InetSocketAddress local = new InetSocketAddress("127.0.0.1", 1);
         InetSocketAddress remote = new InetSocketAddress("8.8.8.8", 1);
-        assertEquals(new Client("9.9.9.9", true), Client.of(local, false, r, true));
-        assertEquals(new Client("127.0.0.1", false), Client.of(local, false, r, false));
-        assertEquals(new Client("8.8.8.8", false), Client.of(remote, false, r, true));
+        assertEquals(new Client("9.9.9.9", true), Client.of(local, false, r, Proxy.CLOUDFLARE));
+        assertEquals(new Client("127.0.0.1", false), Client.of(local, false, r, Proxy.NONE));
+        assertEquals(new Client("7.7.7.7", true), Client.of(local, false, r, Proxy.FORWARDED));
+        assertEquals("127.0.0.1", Client.of(local, false, request(), Proxy.FORWARDED).address());
+        assertEquals(new Client("8.8.8.8", false), Client.of(remote, false, r, Proxy.CLOUDFLARE));
+    }
+
+    @Test
+    void httpsAndHttpLoginsDoNotShareACookie() {
+        HttpRequest both = request("Cookie", SessionCookie.set("a", 9, true).split(";")[0] + "; "
+                + SessionCookie.set("b", 9, false).split(";")[0]);
+        assertEquals("a", SessionCookie.read(both, true));
+        assertEquals("b", SessionCookie.read(both, false));
+        assertEquals("", SessionCookie.read(request("Cookie", "session=b"), true));
     }
 
     @Test

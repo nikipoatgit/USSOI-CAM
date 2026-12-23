@@ -17,9 +17,12 @@ import java.util.TreeSet;
 public record Config(
         int httpPort, String httpBind,
         boolean tlsEnabled, int tlsPort, Path tlsCert, Path tlsKey, boolean tlsRedirectHttp,
-        boolean trustProxy, Path webRoot, Path dataDir,
+        Proxy proxy, Path webRoot, Path dataDir,
         List<String> stunUrls, List<String> turnUrls, String turnSecret,
         String logLevel) {
+
+    /** Whose word is taken for a visitor's address: nobody's, cloudflared's, or that of a proxy like nginx or Caddy. */
+    public enum Proxy { NONE, CLOUDFLARE, FORWARDED }
 
     private static final Set<String> KEYS = Set.of(
             "http.port", "http.bind", "tls.enabled", "tls.port", "tls.cert", "tls.key", "tls.redirectHttp",
@@ -51,7 +54,11 @@ public record Config(
                 throw new InvalidConfig(List.of("Cannot read the config file " + file.toAbsolutePath() + ": " + e));
             }
         }
-        return parse(properties, env);
+        Config config = parse(properties, env);
+        if (Files.exists(file) && contains(config.webRoot, file)) {
+            throw new InvalidConfig(List.of(published("the config file " + file)));
+        }
+        return config;
     }
 
     static Config parse(Properties properties, Map<String, String> env) throws InvalidConfig {
@@ -61,12 +68,12 @@ public record Config(
         }
         boolean tls = p.bool("tls.enabled", false);
         Config config = new Config(
-                p.port("http.port", 8080), p.text("http.bind", "0.0.0.0"),
+                p.port("http.port", 8080), p.required("http.bind", "0.0.0.0"),
                 tls, p.port("tls.port", 8443),
                 Path.of(p.text("tls.cert", "")), Path.of(p.text("tls.key", "")),
                 p.bool("tls.redirectHttp", false),
-                p.bool("trustProxy", false),
-                Path.of(p.text("web.root", "../web/dist")), Path.of(p.text("data.dir", "data")),
+                p.proxy("trustProxy"),
+                Path.of(p.required("web.root", "../web/dist")), Path.of(p.required("data.dir", "data")),
                 p.urls("ice.stun", DEFAULT_STUN, "stun:", "stuns:"), p.urls("ice.turn.urls", "", "turn:", "turns:"),
                 p.text("ice.turn.secret", ""),
                 p.text("log.level", "INFO").toUpperCase(Locale.ROOT));
@@ -83,11 +90,29 @@ public record Config(
         if (config.turnUrls.isEmpty() != config.turnSecret.isEmpty()) {
             p.problems.add("ice.turn.urls and ice.turn.secret must be set together");
         }
+        if (contains(config.webRoot, config.dataDir)) p.problems.add(published("data.dir"));
+        if (tls && contains(config.webRoot, config.tlsKey)) p.problems.add(published("tls.key"));
         if (!LOG_LEVELS.contains(config.logLevel)) {
             p.problems.add("log.level must be one of TRACE, DEBUG, INFO, WARN, ERROR");
         }
         if (!p.problems.isEmpty()) throw new InvalidConfig(p.problems);
         return config;
+    }
+
+    private static String published(String what) {
+        return "web.root must not contain " + what + ": everything in web.root can be downloaded without a login";
+    }
+
+    private static boolean contains(Path folder, Path path) {
+        return real(path).startsWith(real(folder));
+    }
+
+    private static Path real(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException e) {
+            return path.toAbsolutePath().normalize();  // does not exist yet
+        }
     }
 
     static String envName(String key) {
@@ -114,6 +139,26 @@ public record Config(
             String value = env.get(envName(key));
             if (value == null) value = properties.getProperty(key);
             return value == null ? fallback : value.trim();
+        }
+
+        String required(String key, String fallback) {
+            String value = text(key, fallback);
+            if (!value.isEmpty()) return value;
+            problems.add(key + " must not be empty. Remove the line to use the default, " + fallback);
+            return fallback;
+        }
+
+        Proxy proxy(String key) {
+            return switch (text(key, "false").toLowerCase(Locale.ROOT)) {
+                case "false" -> Proxy.NONE;
+                case "cloudflare" -> Proxy.CLOUDFLARE;
+                case "forwarded" -> Proxy.FORWARDED;
+                default -> {
+                    problems.add(key + " must be false, cloudflare (for cloudflared) or forwarded (for nginx, Caddy"
+                            + " and others that set X-Forwarded-For)");
+                    yield Proxy.NONE;
+                }
+            };
         }
 
         boolean bool(String key, boolean fallback) {

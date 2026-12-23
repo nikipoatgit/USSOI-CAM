@@ -1,6 +1,7 @@
 package ussoi;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.Reader;
 import java.nio.file.Files;
@@ -24,9 +25,9 @@ class ConfigTest {
         Properties p = new Properties();
         p.setProperty("http.port", "9000");
         p.setProperty("ice.stun", "");
-        Config c = Config.parse(p, Map.of("USSOI_HTTP_PORT", "9001", "USSOI_TRUSTPROXY", "true"));
+        Config c = Config.parse(p, Map.of("USSOI_HTTP_PORT", "9001", "USSOI_TRUSTPROXY", "forwarded"));
         assertEquals(9001, c.httpPort());
-        assertTrue(c.trustProxy());
+        assertEquals(Config.Proxy.FORWARDED, c.proxy());
         assertTrue(c.stunUrls().isEmpty());
     }
 
@@ -37,11 +38,28 @@ class ConfigTest {
         p.setProperty("http.prot", "1");
         p.setProperty("tls.enabled", "true");
         p.setProperty("ice.turn.urls", "http://x");
+        p.setProperty("trustProxy", "true");
+        p.setProperty("web.root", "");
         String message = assertThrows(Config.InvalidConfig.class, () -> Config.parse(p, Map.of())).getMessage();
         for (String part : new String[]{"http.port must be", "Unknown key http.prot", "tls.cert is required",
-                "must start with turn:", "must be set together"}) {
+                "must start with turn:", "must be set together",
+                "trustProxy must be", "web.root must not be empty"}) {
             assertTrue(message.contains(part), part);
         }
+    }
+
+    @Test
+    void secretsMayNotLieInTheWebFolder(@TempDir Path dir) throws Exception {
+        Properties p = new Properties();
+        p.setProperty("web.root", dir.resolve("dist/../").toString());
+        p.setProperty("data.dir", dir.resolve("data").toString());
+        String message = assertThrows(Config.InvalidConfig.class, () -> Config.parse(p, Map.of())).getMessage();
+        assertTrue(message.contains("must not contain data.dir"));
+
+        Path file = Files.writeString(dir.resolve("server.properties"), "web.root=" + dir);
+        message = assertThrows(Config.InvalidConfig.class,
+                () -> Config.load(new String[]{"--config=" + file}, Map.of())).getMessage();
+        assertTrue(message.contains("must not contain the config file"));
     }
 
     @Test

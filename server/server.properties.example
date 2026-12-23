@@ -4,6 +4,7 @@
 # ---- LAN (these are the defaults) ----
 http.port=8080
 #http.bind=0.0.0.0
+# Everything in web.root can be downloaded without a login.
 #web.root=../web/dist
 #data.dir=data
 # TRACE, DEBUG, INFO, WARN or ERROR
@@ -29,9 +30,12 @@ http.port=8080
 
 # ---- Cloudflare tunnel, or another proxy on this machine ----
 # Bind to loopback so nobody can go around the proxy.
+# trustProxy names the proxy whose word is taken for a visitor's address:
+#   cloudflare  cloudflared, which sets CF-Connecting-IP
+#   forwarded   nginx, Caddy and others that add the visitor to the end of X-Forwarded-For
 #http.bind=127.0.0.1
 #http.port=8080
-#trustProxy=true
+#trustProxy=cloudflare
 
 # STUN servers, comma separated. Leave the value empty to use none.
 #ice.stun=stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478

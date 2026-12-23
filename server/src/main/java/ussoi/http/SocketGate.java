@@ -58,21 +58,19 @@ public final class SocketGate {
         this.logins = logins;
     }
 
-    /** Owns the request from here on. */
-    void upgrade(ChannelHandlerContext ctx, FullHttpRequest request) {
-        QueryStringDecoder uri = new QueryStringDecoder(request.uri());
+    void upgrade(ChannelHandlerContext ctx, FullHttpRequest request, QueryStringDecoder uri, Client client) {
         CompletableFuture<Verdict> check = switch (uri.path()) {
             case "/ws/device/control" -> phoneControl(request);
             case "/ws/device/data" -> phoneData(request, parameter(uri, "tunnelId"));
-            case "/ws/user" -> browser(request, parameter(uri, "deviceId"));
+            case "/ws/user" -> browser(SessionCookie.read(request, client.secure()), parameter(uri, "deviceId"));
             case "/ws/data" -> serialTool(parameter(uri, "token"), parameter(uri, "mode"));
             default -> null;
         };
         if (check == null) {
             Http.send(ctx.channel(), request, Http.text(404, "There is no such socket."));
-            request.release();
             return;
         }
+        request.retain();
         check.whenCompleteAsync((verdict, error) -> {
             try {
                 if (error != null) {
@@ -153,8 +151,8 @@ public final class SocketGate {
         });
     }
 
-    private CompletableFuture<Verdict> browser(HttpRequest request, String deviceId) {
-        String tokenHash = Tokens.hash(SessionCookie.read(request));
+    private CompletableFuture<Verdict> browser(String sessionToken, String deviceId) {
+        String tokenHash = Tokens.hash(sessionToken);
         return users.findSession(tokenHash).thenCompose(session -> {
             if (session.isEmpty()) {
                 return CompletableFuture.completedFuture(refuse(CloseCode.LOGIN_AGAIN, "please log in"));

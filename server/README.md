@@ -40,10 +40,10 @@ Copy `server.properties.example` to `server.properties` in the folder you start 
 | `tls.enabled`, `tls.port` | `false`, `8443` | HTTPS in this server |
 | `tls.cert`, `tls.key` | | PEM files, read only at start |
 | `tls.redirectHttp` | `false` | Send HTTP visitors to HTTPS |
-| `trustProxy` | `false` | Believe the headers of a proxy on this machine |
+| `trustProxy` | `false` | Which proxy on this machine to believe: `cloudflare` or `forwarded`, see below |
 | `ice.stun` | Google and Cloudflare | STUN servers, comma separated. Empty for none |
 | `ice.turn.urls`, `ice.turn.secret` | | Your TURN server and its shared secret |
-| `web.root`, `data.dir` | `../web/dist`, `data` | Web interface, and the database |
+| `web.root`, `data.dir` | `../web/dist`, `data` | Web interface, and the database. Everything in `web.root` is public, so the server refuses to start if `data.dir`, the TLS key or the config file is inside it |
 | `log.level` | `INFO` | `DEBUG` shows more. The log goes to the console |
 
 Relative paths start at the folder you run the server from.
@@ -121,7 +121,19 @@ You need a domain that points to the VPS, for example `gs.example.com`, and thes
 
 The phone uses `https://gs.example.com`. Restart the server after each certificate renewal.
 
-A web proxy on the same VPS also works instead of TLS in this server. Use the settings of the next section. The proxy must pass on `Host` and WebSocket upgrades, and set `X-Forwarded-Proto` and `CF-Connecting-IP` (the visitor's address) itself, replacing what the visitor sent.
+A web proxy on the same VPS also works instead of TLS in this server. Set `http.bind=127.0.0.1` and `trustProxy=forwarded`. The proxy must pass on `Host` and WebSocket upgrades, set `X-Forwarded-Proto`, and add the visitor's address to the end of `X-Forwarded-For`; without that address all visitors share one login limit. Caddy does all this by itself. For nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
 
 ### Cloudflare tunnel
 
@@ -129,7 +141,7 @@ This needs no open port. Run the server and `cloudflared` on the same machine:
 
 ```properties
 http.bind=127.0.0.1
-trustProxy=true
+trustProxy=cloudflare
 ```
 
 Point the tunnel at `http://localhost:8080`. For a first test without a domain:

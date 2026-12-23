@@ -12,6 +12,8 @@ import io.netty.handler.codec.http.QueryStringDecoder;
 import io.netty.handler.timeout.IdleStateEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ussoi.Config.Proxy;
+import ussoi.Text;
 import ussoi.Version;
 
 import java.nio.charset.StandardCharsets;
@@ -24,7 +26,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
     private static final Logger log = LoggerFactory.getLogger(HttpHandler.class);
 
     /** What all connections share. redirectPort is the TLS port to send plain HTTP to, or 0. */
-    public record Shared(Routes routes, SocketGate sockets, StaticSite site, boolean trustProxy, int redirectPort) {}
+    public record Shared(Routes routes, SocketGate sockets, StaticSite site, Proxy proxy, int redirectPort) {}
 
     /** The web files with the thread pool that reads them. */
     public static final class StaticSite {
@@ -50,14 +52,16 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
             Http.send(channel, request, Http.text(400, "Bad request"));
             return;
         }
+        QueryStringDecoder uri = new QueryStringDecoder(request.uri());
         String path;
         try {
-            path = new QueryStringDecoder(request.uri()).path();
+            path = uri.path();
+            uri.parameters();  // decoded and kept here, so a bad query is refused before anyone uses it
         } catch (IllegalArgumentException e) {
             Http.send(channel, request, Http.text(400, "Bad request"));
             return;
         }
-        Client client = Client.of(channel, request, shared.trustProxy);
+        Client client = Client.of(channel, request, shared.proxy);
         boolean upgrade = request.headers().contains(HttpHeaderNames.UPGRADE, HttpHeaderValues.WEBSOCKET, true);
 
         if (path.equals("/healthz")) {
@@ -66,10 +70,10 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
             redirect(channel, request);
         } else if (upgrade || path.startsWith("/api/")) {
             if (!Client.sameOrigin(request)) {
-                log.warn("cross-origin request to {} refused", path);
+                log.warn("cross-origin request to {} refused", Text.clean(path, 200));
                 Http.send(channel, request, Http.json(Reply.error(403, "Requests from other sites are not allowed.")));
             } else if (upgrade) {
-                shared.sockets.upgrade(ctx, request.retain());
+                shared.sockets.upgrade(ctx, request, uri, client);
             } else {
                 api(channel, request, path, client);
             }
@@ -86,7 +90,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
             return;
         }
         respondLater(channel, request, shared.routes.dispatch(path, request.content().toString(StandardCharsets.UTF_8),
-                SessionCookie.read(request), client).thenApply(Http::json));
+                SessionCookie.read(request, client.secure()), client).thenApply(Http::json));
     }
 
     private static void respondLater(Channel channel, FullHttpRequest request, CompletableFuture<FullHttpResponse> work) {
