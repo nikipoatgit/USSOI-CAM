@@ -32,7 +32,7 @@ public final class NetworkWatcher {
     };
 
     public NetworkWatcher(Context context, Runnable onNewNetwork) {
-        this.manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        this.manager = context.getSystemService(ConnectivityManager.class);
         this.onNewNetwork = onNewNetwork;
     }
 

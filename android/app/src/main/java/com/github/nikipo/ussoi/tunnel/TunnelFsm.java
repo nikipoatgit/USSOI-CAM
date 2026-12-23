@@ -3,6 +3,8 @@ package com.github.nikipo.ussoi.tunnel;
 import com.github.nikipo.ussoi.control.Backoff;
 import com.github.nikipo.ussoi.logging.AppLog;
 
+import java.util.Arrays;
+
 import ussoi.v1.Error;
 
 /** Decides what one tunnel does next. Pure logic; answers from older attempts are ignored by generation. */
@@ -57,7 +59,7 @@ final class TunnelFsm {
     }
 
     void opened(int from) {
-        if (isStale(from, "opened")) return;
+        if (isStale(from, "opened", State.OPENING)) return;
         backoff.reset();
         enter(State.OPEN, null, "device and server connected");
     }
@@ -69,10 +71,7 @@ final class TunnelFsm {
 
     /** The device or the server connection could not be opened or was lost. */
     void lost(int from, Error error) {
-        if (state != State.OPENING && state != State.OPEN || from != generation) {
-            ignored("loss");
-            return;
-        }
+        if (isStale(from, "loss", State.OPENING, State.OPEN)) return;
         end();
         enter(State.RETRYING, error, error.getMessage());
         effects.startRetryTimer(generation, backoff.next());
@@ -80,19 +79,13 @@ final class TunnelFsm {
 
     /** Trying again cannot help. */
     void failed(int from, Error error) {
-        if (state != State.OPENING && state != State.OPEN || from != generation) {
-            ignored("failure");
-            return;
-        }
+        if (isStale(from, "failure", State.OPENING, State.OPEN)) return;
         end();
         enter(State.FAILED, error, error.getMessage());
     }
 
     void retryTimerFired(int from) {
-        if (state != State.RETRYING || from != generation) {
-            ignored("retry timer");
-            return;
-        }
+        if (isStale(from, "retry timer", State.RETRYING)) return;
         attempt("retry");
     }
 
@@ -129,8 +122,8 @@ final class TunnelFsm {
         effects.onState(next, error);
     }
 
-    private boolean isStale(int from, String event) {
-        if (from == generation && state == State.OPENING) return false;
+    private boolean isStale(int from, String event, State... expected) {
+        if (from == generation && Arrays.asList(expected).contains(state)) return false;
         ignored(event);
         return true;
     }

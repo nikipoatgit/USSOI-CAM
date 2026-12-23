@@ -19,7 +19,7 @@ public final class UsbPermission {
 
     public UsbPermission(Context context) {
         this.context = context;
-        this.manager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+        this.manager = context.getSystemService(UsbManager.class);
     }
 
     /** Asks once per plug-in, so that retries do not put up question after question. */

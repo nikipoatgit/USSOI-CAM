@@ -12,6 +12,8 @@ import com.github.nikipo.ussoi.network.ServerSocket;
 import com.github.nikipo.ussoi.storage.Settings;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -90,9 +92,7 @@ public final class TunnelManager implements RequestRouter.Tunnels {
         if (tunnel == null) return;
         remember(tunnelId, false);
         tunnel.stop(requestId);
-        List<Tunnel> one = new ArrayList<>();
-        one.add(tunnel);
-        whenReleased(one, released -> reply.accept(released ? Protocol.ok() : Protocol.error(
+        whenReleased(Collections.singletonList(tunnel), released -> reply.accept(released ? Protocol.ok() : Protocol.error(
                 ErrorCode.ERROR_CODE_TIMEOUT, tunnel.config.name + " is closed, but the phone has not let go of the "
                         + "device yet. If it does not open again, unplug it or restart the app.")));
     }
@@ -116,7 +116,7 @@ public final class TunnelManager implements RequestRouter.Tunnels {
 
     public void shutdown(Runnable done) {
         for (Tunnel tunnel : tunnels.values()) tunnel.stop("");
-        whenReleased(new ArrayList<>(tunnels.values()), released -> {
+        whenReleased(tunnels.values(), released -> {
             if (!released) AppLog.w("tunnel", "a device was not released in time");
             done.run();
         });
@@ -135,7 +135,7 @@ public final class TunnelManager implements RequestRouter.Tunnels {
         if (open ? ids.add(id) : ids.remove(id)) settings.setOpenTunnels(ids);
     }
 
-    private void whenReleased(List<Tunnel> stopped, Consumer<Boolean> done) {
+    private void whenReleased(Collection<Tunnel> stopped, Consumer<Boolean> done) {
         List<TunnelAttempt> attempts = new ArrayList<>();
         for (Tunnel tunnel : stopped) if (tunnel.lastAttempt() != null) attempts.add(tunnel.lastAttempt());
         new Thread(() -> {
@@ -163,18 +163,13 @@ public final class TunnelManager implements RequestRouter.Tunnels {
         if (error == null || error.getMessage().equals(reportedProblems.put(tunnel.config.id, error.getMessage()))) {
             return;
         }
-        listener.onEvent(DeviceEvent.newBuilder()
-                .setAtMs(System.currentTimeMillis())
-                .setLevel(DeviceEvent.Level.LEVEL_WARN)
-                .setComponent("tunnel")
-                .setMessage(tunnel.config.name + ": " + error.getMessage())
-                .setRequestId(tunnel.requestId())
-                .build());
+        listener.onEvent(Protocol.warning("tunnel", tunnel.requestId(),
+                tunnel.config.name + ": " + error.getMessage()));
     }
 
     private SerialLink link(TunnelConfig config) {
         if (config.kind == TunnelState.Kind.KIND_BLUETOOTH) return new BluetoothLink(context, config.address);
-        UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+        UsbManager usb = context.getSystemService(UsbManager.class);
         return new UsbLink(usb, usbPermission, usbInUse, config);
     }
 

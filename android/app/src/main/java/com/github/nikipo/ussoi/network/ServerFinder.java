@@ -46,9 +46,9 @@ public final class ServerFinder {
 
     public ServerFinder(Context context) {
         Context app = context.getApplicationContext();
-        nsd = (NsdManager) app.getSystemService(Context.NSD_SERVICE);
-        connectivity = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
-        multicast = ((WifiManager) app.getSystemService(Context.WIFI_SERVICE)).createMulticastLock("ussoi:finder");
+        nsd = app.getSystemService(NsdManager.class);
+        connectivity = app.getSystemService(ConnectivityManager.class);
+        multicast = app.getSystemService(WifiManager.class).createMulticastLock("ussoi:finder");
         multicast.setReferenceCounted(false);
     }
 

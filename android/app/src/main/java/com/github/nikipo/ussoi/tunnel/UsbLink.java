@@ -11,6 +11,7 @@ import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Map;
 
 import ussoi.v1.ErrorCode;
@@ -91,7 +92,7 @@ final class UsbLink implements SerialLink {
     @Override
     public void write(byte[] bytes) throws IOException {
         for (int from = 0; from < bytes.length; from += WRITE_CHUNK) {
-            byte[] chunk = java.util.Arrays.copyOfRange(bytes, from, Math.min(bytes.length, from + WRITE_CHUNK));
+            byte[] chunk = Arrays.copyOfRange(bytes, from, Math.min(bytes.length, from + WRITE_CHUNK));
             // Ten bits per byte, with generous room for a device that is still sending the bytes before.
             int timeoutMs = 2_000 + chunk.length * 10 * 1000 * 4 / config.baudRate;
             port.write(chunk, timeoutMs);

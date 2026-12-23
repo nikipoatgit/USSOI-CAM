@@ -27,7 +27,7 @@ final class BluetoothLink implements SerialLink {
 
     @Override
     public void open() throws LinkException {
-        BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
         if (adapter == null) {
             throw new LinkException(ErrorCode.ERROR_CODE_UNSUPPORTED, "This phone has no Bluetooth.");

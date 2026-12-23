@@ -31,6 +31,9 @@ final class TunnelAttempt {
     /** About 20 s of a 115200 baud line. */
     static final int MAX_WAITING_BYTES = 256 * 1024;
     private static final int READ_BUFFER = 4096;
+    private static final long PREVIOUS_RELEASE_LIMIT_MS = 8_000;
+    private static final long SOCKET_OPEN_LIMIT_MS = 15_000;
+    private static final long THREAD_END_LIMIT_MS = 3_000;
 
     private final SerialLink link;
     private final Function<ServerSocket.Listener, ServerSocket> connector;
@@ -74,8 +77,8 @@ final class TunnelAttempt {
         if (open != null) open.close();
         reader.interrupt();
         try {
-            reader.join(3_000);
-            writer.join(3_000);
+            reader.join(THREAD_END_LIMIT_MS);
+            writer.join(THREAD_END_LIMIT_MS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -85,7 +88,7 @@ final class TunnelAttempt {
 
     private void openAndRead(TunnelAttempt previous) {
         try {
-            if (previous != null) previous.awaitRelease(8_000);
+            if (previous != null) previous.awaitRelease(PREVIOUS_RELEASE_LIMIT_MS);
             if (over.get()) return;
             link.open();
             if (over.get()) return;
@@ -94,7 +97,7 @@ final class TunnelAttempt {
                 socket.abort();
                 return;
             }
-            if (!socketOpen.await(15, TimeUnit.SECONDS)) {
+            if (!socketOpen.await(SOCKET_OPEN_LIMIT_MS, TimeUnit.MILLISECONDS)) {
                 end(ErrorCode.ERROR_CODE_TIMEOUT, "The server did not open the tunnel connection.", true);
                 return;
             }

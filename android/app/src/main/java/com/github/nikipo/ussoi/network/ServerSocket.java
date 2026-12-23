@@ -20,7 +20,7 @@ public final class ServerSocket {
 
         void onMessage(ByteString bytes);
 
-        /** @param code a WebSocket close code, or 0 if the connection was lost */
+        /** @param code a WebSocket close code, or 0 (LOST) if the connection broke */
         void onEnd(int code, String reason);
     }
 
@@ -44,14 +44,14 @@ public final class ServerSocket {
 
             @Override
             public void onClosing(@NonNull WebSocket ws, int code, @NonNull String reason) {
-                ws.close(1000, null);
+                ws.close(CloseCodes.NORMAL, null);
                 end(code, reason);
             }
 
             @Override
             public void onFailure(@NonNull WebSocket ws, @NonNull Throwable error, Response response) {
                 if (response == null) {
-                    end(0, NetworkErrors.describe(error));
+                    end(CloseCodes.LOST, NetworkErrors.describe(error));
                 } else {
                     end(CloseCodes.fromHttpStatus(response.code()),
                             "The server refused the connection (HTTP " + response.code() + ").");
@@ -76,7 +76,7 @@ public final class ServerSocket {
     /** Ends the socket without a further {@code onEnd}. */
     public void close() {
         ended.set(true);
-        if (!opened || !socket.close(1000, null)) socket.cancel();
+        if (!opened || !socket.close(CloseCodes.NORMAL, null)) socket.cancel();
     }
 
     /** Ends the socket at once, without telling the server. For a network that is already gone. */

@@ -3,7 +3,9 @@ package com.github.nikipo.ussoi.network;
 /** WebSocket close codes from proto/README.md. */
 public final class CloseCodes {
 
-    public static final int LOST = 0;
+    /** Not a real code: the connection broke without one. */
+    static final int LOST = 0;
+    static final int NORMAL = 1000;
     public static final int TOKEN_INVALID = 4401;
     public static final int UNKNOWN = 4404;
     public static final int REPLACED = 4409;
