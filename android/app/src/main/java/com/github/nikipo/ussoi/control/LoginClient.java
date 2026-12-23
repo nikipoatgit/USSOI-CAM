@@ -17,7 +17,6 @@ import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
-
 import java.util.concurrent.TimeUnit;
 
 import javax.crypto.Cipher;
@@ -81,7 +80,7 @@ final class LoginClient {
     private final class Attempt {
         private final Listener listener;
         private Call call;
-        private boolean cancelled;
+        private volatile boolean cancelled;
 
         Attempt(Listener listener) {
             this.listener = listener;
@@ -126,7 +125,7 @@ final class LoginClient {
             call.enqueue(new Callback() {
                 @Override
                 public void onFailure(@NonNull Call c, @NonNull IOException e) {
-                    if (!c.isCanceled()) listener.onFailed(NetworkErrors.describe(e));
+                    reportFailure(e);
                 }
 
                 @Override
@@ -136,12 +135,17 @@ final class LoginClient {
                         if (r.isSuccessful()) next.run(new JSONObject(text));
                         else reportHttpError(r, text);
                     } catch (IOException e) {
-                        if (!c.isCanceled()) listener.onFailed(NetworkErrors.describe(e));
+                        reportFailure(e);
                     } catch (JSONException | GeneralSecurityException | IllegalArgumentException e) {
                         listener.onFailed("The server's login answer was not understood. Is this a USSOI 3 server?");
                     }
                 }
             });
+        }
+
+        private void reportFailure(IOException error) {
+            // Not call.isCanceled(): that is also true after the call timeout, which has to be reported.
+            if (!cancelled) listener.onFailed(NetworkErrors.describe(error));
         }
 
         private void reportHttpError(Response response, String body) {

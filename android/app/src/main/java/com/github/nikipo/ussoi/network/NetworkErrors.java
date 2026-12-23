@@ -1,9 +1,9 @@
 package com.github.nikipo.ussoi.network;
 
 import java.io.EOFException;
+import java.io.InterruptedIOException;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
-import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 
 import javax.net.ssl.SSLException;
@@ -18,7 +18,8 @@ public final class NetworkErrors {
         if (error instanceof UnknownHostException) {
             return "The server name was not found. Check the address and the phone's internet connection.";
         }
-        if (error instanceof SocketTimeoutException) return "The server did not answer in time.";
+        // Socket timeouts, and the time limit for a whole call.
+        if (error instanceof InterruptedIOException) return "The server did not answer in time.";
         if (error instanceof NoRouteToHostException) return "The phone has no route to the server.";
         if (error instanceof ConnectException) {
             return "Could not reach the server. Check that it is running and that the port is right.";
