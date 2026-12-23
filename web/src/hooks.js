@@ -1,0 +1,45 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { api } from './api.js'
+
+/** { user: {userId, name, role}, recheck } for every page behind RequireUser. */
+export const UserContext = createContext(null)
+export const useUser = () => useContext(UserContext)
+
+/** Calls an API path now, every `everyMs`, and on reload(). Keeps the last good data on errors. */
+export function useApi(path, { body, everyMs = 0 } = {}) {
+  const [result, setResult] = useState({ data: null, error: null })
+  const { recheck } = useUser()
+  const bodyJson = JSON.stringify(body ?? {})
+  const newest = useRef(0)
+
+  const reload = useCallback(async () => {
+    const call = ++newest.current
+    try {
+      const data = await api(path, JSON.parse(bodyJson))
+      if (call === newest.current) setResult({ data, error: null })
+    } catch (error) {
+      if (call === newest.current) setResult((last) => ({ data: last.data, error: error.message }))
+      if (error.status === 401) recheck()
+    }
+  }, [path, bodyJson, recheck])
+
+  useEffect(() => {
+    const first = setTimeout(reload)
+    const timer = everyMs ? setInterval(reload, everyMs) : 0
+    return () => {
+      clearTimeout(first)
+      clearInterval(timer)
+    }
+  }, [reload, everyMs])
+
+  return { ...result, reload }
+}
+
+export function useNow(everyMs = 1000) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), everyMs)
+    return () => clearInterval(timer)
+  }, [everyMs])
+  return now
+}

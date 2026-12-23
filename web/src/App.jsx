@@ -1,22 +1,24 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-
-import LoginPage from "./pages/LoginPage";
-import HomePage from "./pages/HomePage";
-import Device from "./pages/Device/DevicePage.jsx";
-import AdminPage from "./pages/Admin/AdminPage.jsx";
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import AdminPage from './pages/admin/AdminPage.jsx'
+import DevicePage from './pages/device/DevicePage.jsx'
+import HomePage from './pages/HomePage.jsx'
+import LoginPage from './pages/LoginPage.jsx'
+import RequireUser from './RequireUser.jsx'
 
 export default function App() {
-    return (
-        <BrowserRouter>
-            <Routes>
-                <Route path="/login" element={<LoginPage />} />
-                <Route path="/home" element={<HomePage />} />
-                <Route path="/Device/:DeviceId" element={<Device />} />
-                <Route path="/admin" element={<AdminPage />} />
-
-                {/* default */}
-                <Route path="*" element={<Navigate to="/login" replace />} />
-            </Routes>
-        </BrowserRouter>
-    );
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route element={<RequireUser />}>
+          <Route path="/home" element={<HomePage />} />
+          <Route path="/device/:deviceId" element={<DevicePage />} />
+        </Route>
+        <Route element={<RequireUser role="admin" />}>
+          <Route path="/admin" element={<AdminPage />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/home" replace />} />
+      </Routes>
+    </BrowserRouter>
+  )
 }

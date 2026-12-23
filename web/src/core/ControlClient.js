@@ -1,0 +1,202 @@
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { EnvelopeSchema, ErrorCode } from '../gen/ussoi/v1/ussoi_pb.js'
+import { OperatorError, fromProtoError } from './errors.js'
+import { log } from './log.js'
+import { StateMachine } from './StateMachine.js'
+
+export const PROTOCOL_VERSION = 3
+
+export const Link = Object.freeze({
+  STOPPED: 'STOPPED',
+  CONNECTING: 'CONNECTING', // until ServerHello
+  READY: 'READY',
+  WAITING_RETRY: 'WAITING_RETRY',
+  ENDED: 'ENDED', // the server said not to come back; endReason tells why
+})
+
+const TRANSITIONS = {
+  STOPPED: { START: Link.CONNECTING },
+  CONNECTING: { HELLO: Link.READY, LOST: Link.WAITING_RETRY, REFUSED: Link.ENDED, STOP: Link.STOPPED },
+  READY: { LOST: Link.WAITING_RETRY, REFUSED: Link.ENDED, STOP: Link.STOPPED },
+  WAITING_RETRY: { RETRY: Link.CONNECTING, STOP: Link.STOPPED },
+  ENDED: { START: Link.CONNECTING, STOP: Link.STOPPED },
+}
+
+const FINAL_CLOSE = {
+  4401: 'Your session has ended. Sign in again.',
+  4404: 'The ground station does not know this device.',
+  4409: 'This page was replaced by a newer connection.',
+  4426: 'This page and the ground station have different versions. Reload the page.',
+}
+
+const COMPONENT = 'control'
+const REQUEST_TIMEOUT_MS = 12_000
+const HELLO_TIMEOUT_MS = 10_000
+const RETRY_MIN_MS = 500
+const RETRY_MAX_MS = 10_000
+
+// crypto.randomUUID is missing on plain-HTTP pages, which are allowed on a LAN.
+function newRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * The browser end of the control socket: connects, reconnects with backoff, and matches
+ * responses to requests. Pushed envelopes go to `onMessage(body)`.
+ */
+export class ControlClient {
+  constructor({ url, onMessage, onState, createSocket = (u) => new WebSocket(u) }) {
+    this.url = url
+    this.onMessage = onMessage
+    this.onState = onState
+    this.createSocket = createSocket
+    this.machine = new StateMachine(COMPONENT, Link.STOPPED, TRANSITIONS)
+    this.endReason = null
+    this.endCode = 0
+    this.pending = new Map()
+    this.socket = null
+    this.timer = null
+    this.attempts = 0
+  }
+
+  get state() {
+    return this.machine.state
+  }
+
+  start() {
+    if (this.#fire('START')) this.#connect()
+  }
+
+  stop() {
+    if (this.#fire('STOP')) this.#dropSocket('This page closed the connection.')
+  }
+
+  /** Resolves with the response's `info` (or null for Ok); rejects with an OperatorError. */
+  request(command, value = {}) {
+    if (this.state !== Link.READY) {
+      return Promise.reject(new OperatorError(ErrorCode.UNSPECIFIED, 'Not connected to the ground station.'))
+    }
+    const requestId = newRequestId()
+    log('info', COMPONENT, `request ${command}`, requestId)
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#settle(requestId, (p) => p.reject(new OperatorError(ErrorCode.TIMEOUT, 'The ground station did not answer in time.', requestId)))
+        // The server answers every request within 10 s, so silence means the link is dead.
+        this.#lost('request timed out')
+      }, REQUEST_TIMEOUT_MS)
+      this.pending.set(requestId, { command, resolve, reject, timer })
+      this.#send({ requestId, body: { case: 'request', value: { cmd: { case: command, value } } } })
+    })
+  }
+
+  /** `kind` is offerSdp, answerSdp or ice. Returns false when the link is down. */
+  signal(kind, value) {
+    if (this.state !== Link.READY) return false
+    this.#send({ body: { case: 'signal', value: { kind: { case: kind, value } } } })
+    return true
+  }
+
+  #send(envelope) {
+    this.socket.send(toBinary(EnvelopeSchema, create(EnvelopeSchema, { protocolVersion: PROTOCOL_VERSION, ...envelope })))
+  }
+
+  #fire(event, reason) {
+    if (!this.machine.fire(event, reason)) return false
+    this.onState(this.state)
+    return true
+  }
+
+  #connect() {
+    this.endReason = null
+    this.endCode = 0
+    const socket = this.createSocket(this.url)
+    socket.binaryType = 'arraybuffer'
+    this.socket = socket
+    this.timer = setTimeout(() => this.#lost('no greeting from the server'), HELLO_TIMEOUT_MS)
+    socket.onmessage = (event) => this.#receive(event.data)
+    socket.onclose = (event) => {
+      if (FINAL_CLOSE[event.code]) this.#refuse(event.code)
+      else this.#lost(`socket closed, code ${event.code}`)
+    }
+  }
+
+  #receive(data) {
+    let envelope
+    try {
+      envelope = fromBinary(EnvelopeSchema, new Uint8Array(data))
+    } catch {
+      log('error', COMPONENT, 'dropped a message that is not a valid envelope')
+      return
+    }
+    if (envelope.protocolVersion !== PROTOCOL_VERSION) {
+      this.#refuse(4426)
+      return
+    }
+    const { body, requestId } = envelope
+    if (body.case === 'response') {
+      this.#settle(requestId, (p) => this.#answer(p, body.value.result, requestId))
+      return
+    }
+    if (body.case === 'serverHello' && this.state === Link.CONNECTING) {
+      clearTimeout(this.timer)
+      this.attempts = 0
+      // Deliver the greeting first, so READY listeners already see its contents.
+      this.onMessage(body)
+      this.#fire('HELLO')
+      return
+    }
+    if (body.case) this.onMessage(body)
+  }
+
+  #answer(pending, result, requestId) {
+    if (result.case === 'ok') pending.resolve(null)
+    else if (result.case === 'info') pending.resolve(result.value)
+    else {
+      const error = result.case === 'error'
+        ? fromProtoError(result.value, requestId)
+        : new OperatorError(ErrorCode.INTERNAL, 'The answer could not be understood.', requestId)
+      log('warn', COMPONENT, `${pending.command} failed: ${error.message}`, requestId)
+      pending.reject(error)
+    }
+  }
+
+  #settle(requestId, finish) {
+    const pending = this.pending.get(requestId)
+    if (!pending) return
+    this.pending.delete(requestId)
+    clearTimeout(pending.timer)
+    finish(pending)
+  }
+
+  #refuse(code) {
+    this.endReason = FINAL_CLOSE[code]
+    this.endCode = code
+    this.#dropSocket(this.endReason)
+    this.#fire('REFUSED', `code ${code}`)
+  }
+
+  #lost(reason) {
+    if (this.state !== Link.CONNECTING && this.state !== Link.READY) return
+    this.#dropSocket('The connection to the ground station was lost.')
+    this.#fire('LOST', reason)
+    const ceiling = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** this.attempts++)
+    this.timer = setTimeout(() => {
+      this.#fire('RETRY')
+      this.#connect()
+    }, ceiling * (0.5 + Math.random() / 2))
+  }
+
+  #dropSocket(reason) {
+    clearTimeout(this.timer)
+    const socket = this.socket
+    this.socket = null
+    if (socket) {
+      socket.onmessage = null
+      socket.onclose = null
+      socket.close()
+    }
+    for (const requestId of [...this.pending.keys()]) {
+      this.#settle(requestId, (p) => p.reject(new OperatorError(ErrorCode.UNSPECIFIED, reason, requestId)))
+    }
+  }
+}

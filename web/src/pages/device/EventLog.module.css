@@ -1,0 +1,4 @@
+.log { height: 130px; flex-shrink: 0; overflow-y: auto; padding: 7px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: 12px; overflow-wrap: anywhere; }
+.log time, .component, .rid { color: var(--text-muted); }
+.warn { color: var(--amber); }
+.error { color: var(--red); }

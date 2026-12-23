@@ -1,0 +1,76 @@
+/* Only tokens and bare elements live here. Everything else is a CSS module next to its page. */
+:root {
+  color-scheme: dark;
+  --base: #080b10;
+  --surface: #0d1117;
+  --raised: #131920;
+  --line: #1c2230;
+  --line-strong: #2b3548;
+  --text-strong: #e8edf5;
+  --text: #a9b3c4;
+  --text-muted: #76829a;
+  --blue: #4e8fef;
+  --green: #3ecf80;
+  --red: #f0644f;
+  --amber: #e09a25;
+  --radius: 5px;
+  --font: 'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--base);
+  color: var(--text);
+  font: 13px/1.5 var(--font);
+}
+
+a {
+  color: var(--blue);
+  text-decoration: none;
+}
+
+h1,
+h2,
+h3 {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+input:not([type='checkbox']),
+select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--text-strong);
+}
+
+input[type='checkbox'] {
+  accent-color: var(--blue);
+}
+
+input:disabled,
+select:disabled {
+  opacity: 0.55;
+}
+
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}

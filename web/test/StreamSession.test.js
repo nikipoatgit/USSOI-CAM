@@ -1,0 +1,241 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OperatorError } from '../src/core/errors.js'
+import { Session, StreamSession } from '../src/core/StreamSession.js'
+import { ErrorCode, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+
+class FakePeer {
+  connectionState = 'new'
+  candidates = []
+  closed = false
+  transceivers = []
+  constructor(config) { this.config = config }
+  addTransceiver(kind, options) { this.transceivers.push([kind, options.direction]) }
+  createDataChannel(label, options) {
+    this.channel = { label, options, readyState: 'connecting', sent: [], send(b) { this.sent.push(b) }, close() { this.closed = true } }
+    return this.channel
+  }
+  async createOffer() { return { type: 'offer', sdp: 'OFFER' } }
+  async setLocalDescription() {}
+  async setRemoteDescription(d) { if (d.sdp === 'BAD') throw new Error('bad'); this.remote = d }
+  async addIceCandidate(c) { this.candidates.push(c.candidate) }
+  close() { this.closed = true }
+  become(state) { this.connectionState = state; this.onconnectionstatechange?.() }
+}
+
+let control, peers, players, session, h264Problem
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('MediaStream', class { getTracks() { return [] } addTrack() {} })
+  peers = []
+  players = []
+  h264Problem = null
+  control = { commands: [], signals: [], answers: {}, request(name, value) {
+    this.commands.push([name, value])
+    return this.answers[name]?.() ?? Promise.resolve(null)
+  }, signal(kind, value) { this.signals.push([kind, value]); return true } }
+  session = new StreamSession({
+    control,
+    onChange: () => {},
+    createPeer: (config) => peers[peers.push(new FakePeer(config)) - 1],
+    createPlayer: (options) => players[players.push({ options, packets: [], start() { this.started = true }, push(p) { this.packets.push(p) }, close() { this.closed = true } }) - 1],
+    checkH264: () => h264Problem,
+  })
+  session.linkReady({ peerId: 'me', iceServers: [] })
+  session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+})
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+const state = () => session.snapshot().state
+const names = () => control.commands.map(([name]) => name)
+const video = { cameraId: '0', width: 1280, height: 720, fps: 30, bitrateBps: 0 }
+async function negotiating(mode = StreamMode.WEBRTC) {
+  session.start({ mode, video, audio: true, takeOver: false })
+  await flush()
+  expect(state()).toBe(Session.NEGOTIATING)
+  session.deviceState({ phase: Phase.WAITING_PEER, ownerPeerId: 'me' })
+}
+async function live(mode) {
+  await negotiating(mode)
+  await session.signal({ kind: { case: 'answerSdp', value: 'ANSWER' } })
+  if (peers.at(-1).channel) { peers.at(-1).channel.readyState = 'open'; peers.at(-1).channel.onopen() }
+  peers.at(-1).become('connected')
+  expect(state()).toBe(Session.LIVE)
+  session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me' })
+}
+
+describe('StreamSession', () => {
+  it('runs WebRTC from request to live to stop', async () => {
+    session.start({ mode: StreamMode.WEBRTC, video, audio: true })
+    expect(state()).toBe(Session.REQUESTING)
+    await flush()
+    expect(control.commands[0]).toMatchObject(['startStream', { mode: StreamMode.WEBRTC, audio: true, video }])
+    expect(peers[0].transceivers).toEqual([['video', 'recvonly'], ['audio', 'recvonly']])
+    expect(control.signals[0]).toEqual(['offerSdp', 'OFFER'])
+    await session.signal({ kind: { case: 'answerSdp', value: 'ANSWER' } })
+    peers[0].become('connected')
+    expect(state()).toBe(Session.LIVE)
+    await session.stop()
+    expect(names()).toEqual(['startStream', 'stopStream'])
+    expect(state()).toBe(Session.IDLE)
+    expect(peers[0].closed).toBe(true)
+  })
+
+  it('uses one unreliable channel for H264_UDP and is live only when it is open', async () => {
+    await negotiating(StreamMode.H264_UDP)
+    const { channel } = peers[0]
+    expect(channel).toMatchObject({ label: 'video', options: { ordered: false, maxRetransmits: 0 } })
+    expect(control.commands[0][1].audio).toBe(false)
+    peers[0].become('connected')
+    expect(state()).toBe(Session.NEGOTIATING)
+    channel.readyState = 'open'
+    channel.onopen()
+    expect(state()).toBe(Session.LIVE)
+    expect(players[0].started).toBe(true)
+    players[0].options.requestKeyframe()
+    expect([...channel.sent[0]]).toEqual([1])
+    channel.onmessage({ data: 'p' })
+    expect(players[0].packets).toEqual(['p'])
+    players[0].options.onFatal(new OperatorError(ErrorCode.UNSUPPORTED, 'cannot decode'))
+    await flush()
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED, player: null })
+    expect([channel.closed, players[0].closed, peers[0].closed]).toEqual([true, true, true])
+    expect(names()).toEqual(['startStream', 'stopStream'])
+  })
+
+  it('refuses H264_UDP at once when the browser cannot do it', async () => {
+    h264Problem = 'needs HTTPS'
+    session.start({ mode: StreamMode.H264_UDP, video })
+    await flush()
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { message: 'needs HTTPS' } })
+    expect(control.commands).toEqual([])
+  })
+
+  it('holds phone candidates until the answer and never sends TCP ones', async () => {
+    await negotiating()
+    await session.signal({ kind: { case: 'ice', value: { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '0', sdpMlineIndex: 0 } } })
+    expect(peers[0].candidates).toEqual([])
+    await session.signal({ kind: { case: 'answerSdp', value: 'ANSWER' } })
+    expect(peers[0].candidates.length).toBe(1)
+    peers[0].onicecandidate({ candidate: { candidate: 'a', protocol: 'udp', type: 'host', sdpMid: '0', sdpMLineIndex: 0 } })
+    peers[0].onicecandidate({ candidate: { candidate: 'b', protocol: 'tcp', type: 'host' } })
+    peers[0].onicecandidate({ candidate: null })
+    expect(control.signals.filter(([k]) => k === 'ice').map(([, v]) => v.candidate)).toEqual(['a'])
+  })
+
+  it('reports a refusal by the phone and may start again', async () => {
+    control.answers.startStream = () => Promise.reject(new OperatorError(ErrorCode.CAMERA, 'Camera in use'))
+    session.start({ mode: StreamMode.WEBRTC, video })
+    await flush()
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { message: 'Camera in use' } })
+    expect(names()).toEqual(['startStream'])
+    control.answers = {}
+    await negotiating()
+    expect(session.snapshot().error).toBeNull()
+  })
+
+  it('tells the phone to stop after a timeout, because it may have started', async () => {
+    control.answers.startStream = () => Promise.reject(new OperatorError(ErrorCode.TIMEOUT, 'late'))
+    session.start({ mode: StreamMode.WEBRTC, video })
+    await flush()
+    expect(names()).toEqual(['startStream', 'stopStream'])
+  })
+
+  it('stops only after a pending start was answered', async () => {
+    let accept
+    control.answers.startStream = () => new Promise((resolve) => { accept = resolve })
+    session.start({ mode: StreamMode.WEBRTC, video })
+    await flush()
+    const stopped = session.stop()
+    await flush()
+    expect(state()).toBe(Session.STOPPING)
+    expect(names()).toEqual(['startStream'])
+    accept(null)
+    await stopped
+    expect(names()).toEqual(['startStream', 'stopStream'])
+    expect(state()).toBe(Session.IDLE)
+    expect(peers.length).toBe(0)
+  })
+
+  it.each([
+    ['15 s without a connection', () => vi.advanceTimersByTime(15_000)],
+    ['ICE failure', () => peers[0].become('failed')],
+  ])('fails with NO_UDP_PATH after %s', async (_, cause) => {
+    await negotiating()
+    cause()
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { code: ErrorCode.NO_UDP_PATH } })
+    expect(session.snapshot().error.message).toMatch(/no STUN or TURN server/)
+    expect(peers[0].closed).toBe(true)
+  })
+
+  it('recovers from a short interruption but not from a long one', async () => {
+    await live()
+    peers[0].become('disconnected')
+    expect(state()).toBe(Session.RECOVERING)
+    vi.advanceTimersByTime(9_000)
+    peers[0].become('connected')
+    expect(state()).toBe(Session.LIVE)
+    vi.advanceTimersByTime(20_000)
+    expect(state()).toBe(Session.LIVE)
+    peers[0].become('disconnected')
+    vi.advanceTimersByTime(10_000)
+    expect(state()).toBe(Session.FAILED)
+  })
+
+  it('follows the phone: failure, stop and take over', async () => {
+    await live()
+    session.deviceState({ phase: Phase.FAILED, ownerPeerId: '', error: { code: ErrorCode.ENCODER, message: 'encoder died' } })
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { message: 'encoder died' } })
+    await live()
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    expect(state()).toBe(Session.IDLE)
+    await live()
+    session.deviceState({ phase: Phase.STARTING, ownerPeerId: 'other' })
+    await flush()
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { code: ErrorCode.BUSY } })
+    expect(names()).not.toContain('stopStream')
+    expect(peers.every((p) => p.closed)).toBe(true)
+  })
+
+  it('keeps the picture through a control drop and restarts once the phone is free', async () => {
+    await live()
+    session.linkLost()
+    expect(state()).toBe(Session.LIVE)
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me' })
+    session.linkReady({ peerId: 'me2', iceServers: [] })
+    expect(state()).toBe(Session.LIVE)
+    peers[0].become('failed')
+    expect(state()).toBe(Session.RECOVERING)
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    expect(state()).toBe(Session.NEGOTIATING)
+    expect(peers.length).toBe(2)
+    expect(names()).toEqual(['startStream', 'startStream'])
+  })
+
+  it('fails when the control link drops during negotiation', async () => {
+    await negotiating()
+    session.linkLost()
+    expect(state()).toBe(Session.FAILED)
+    expect(names()).toEqual(['startStream'])
+  })
+
+  it('says when the phone did not confirm a stop, and ignores illegal events', async () => {
+    await session.stop()
+    expect(state()).toBe(Session.IDLE)
+    await live()
+    session.start({ mode: StreamMode.WEBRTC, video })
+    expect(state()).toBe(Session.LIVE)
+    control.answers.stopStream = () => Promise.reject(new OperatorError(ErrorCode.TIMEOUT, 'no answer'))
+    await session.stop()
+    expect(session.snapshot()).toMatchObject({ state: Session.FAILED })
+    expect(session.snapshot().error.message).toMatch(/did not confirm.*no answer/)
+  })
+
+  it('fails cleanly on an unusable answer', async () => {
+    await negotiating()
+    await session.signal({ kind: { case: 'answerSdp', value: 'BAD' } })
+    expect(state()).toBe(Session.FAILED)
+  })
+})

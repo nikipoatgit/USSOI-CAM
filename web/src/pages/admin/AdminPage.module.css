@@ -1,0 +1,4 @@
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tab { padding: 8px 14px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-muted); cursor: pointer; }
+.tab[aria-pressed='true'] { border-color: var(--blue); color: var(--text-strong); }
+.actions { display: inline-flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }

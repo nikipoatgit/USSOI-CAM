@@ -1,0 +1,54 @@
+import { ErrorCode } from '../gen/ussoi/v1/ussoi_pb.js'
+
+/** A failure to show to the operator. `code` is a proto ErrorCode. */
+export class OperatorError extends Error {
+  constructor(code, message, requestId = '') {
+    super(message)
+    this.code = code
+    this.requestId = requestId
+  }
+}
+
+const FALLBACK_TEXT = {
+  [ErrorCode.INVALID_ARGUMENT]: 'The phone did not accept these settings.',
+  [ErrorCode.UNAUTHORIZED]: 'Your account is not allowed to do this.',
+  [ErrorCode.DEVICE_OFFLINE]: 'The phone is offline.',
+  [ErrorCode.TIMEOUT]: 'The phone did not answer in time.',
+  [ErrorCode.BUSY]: 'The phone is busy, or another operator holds the stream.',
+  [ErrorCode.INVALID_STATE]: 'This is not possible right now.',
+  [ErrorCode.UNSUPPORTED]: 'The phone does not support this.',
+  [ErrorCode.NOT_FOUND]: 'Not found on the phone.',
+  [ErrorCode.PERMISSION]: 'The app is missing an Android permission. Grant it on the phone.',
+  [ErrorCode.CAMERA]: 'The camera could not be used.',
+  [ErrorCode.ENCODER]: 'The phone could not encode video with these settings.',
+  [ErrorCode.STORAGE]: 'The phone could not write to its storage.',
+  [ErrorCode.NO_UDP_PATH]: 'No UDP path between this browser and the phone.',
+}
+
+/** From a proto Error, keeping the sender's words when there are any. */
+export function fromProtoError(error, requestId = '') {
+  const text = error.message || FALLBACK_TEXT[error.code] || 'The phone reported an unknown error.'
+  return new OperatorError(error.code, text, requestId)
+}
+
+/** Says why ICE found no path, as far as this browser can tell. */
+export function explainNoUdpPath({ hasIceServers, localTypes, remoteTypes }) {
+  let why
+  if (!hasIceServers) {
+    why = 'The ground station has no STUN or TURN server configured, so video only works when both are on the same network.'
+  } else if (remoteTypes.size === 0) {
+    why = 'The phone offered no network address. Its network may be down.'
+  } else if (!localTypes.has('srflx') && !localTypes.has('relay')) {
+    why = 'This browser could not reach the STUN or TURN server. Its network probably blocks UDP.'
+  } else {
+    why = 'One of the two networks blocks direct UDP. Use another network, or add a TURN server on the ground station.'
+  }
+  return new OperatorError(ErrorCode.NO_UDP_PATH, `No UDP path to the phone, so there is no video. ${why}`)
+}
+
+/** Why H264_UDP cannot run in this browser, or null when it can. */
+export function h264Unavailable(scope = globalThis) {
+  if (!scope.isSecureContext) return 'H.264 over UDP needs HTTPS or localhost. Open the ground station over HTTPS, or use WebRTC mode.'
+  if (!scope.VideoDecoder) return 'This browser has no video decoder API (WebCodecs). Use a current Chrome or Edge, or WebRTC mode.'
+  return null
+}
