@@ -154,6 +154,11 @@ final class LinkGuard {
         return waiting ? Math.max(lastDelayMs, nowMs - sentAtMs) : lastDelayMs;
     }
 
+    /** Whether something is queued on the way to the server, so that what is not urgent should wait. */
+    boolean isSlow(long nowMs) {
+        return measured && delayMs(nowMs) - normalMs >= GOOD_MS;
+    }
+
     private void lower(long nowMs, boolean veryWeak) {
         if (step == SHARES.length - 1) return;
         long waitMs = step == LOWEST_WITH_VIDEO ? PAUSE_WAIT_MS : veryWeak ? 0 : LOWER_WAIT_MS;

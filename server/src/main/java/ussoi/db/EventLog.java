@@ -36,6 +36,15 @@ public final class EventLog {
         });
     }
 
+    /** What was typed in a remote shell. The server cannot know what became of it. */
+    public void addShellInput(String text, String deviceId, String userId) {
+        db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,detail,device_id,user_id,result)"
+                        + " VALUES(?,?,?,?,?,?,?,?)", System.currentTimeMillis(), Level.INFO.name(), COMMAND,
+                "shell", Text.clean(text, 1000), deviceId, userId, "sent")).whenComplete((n, e) -> {
+            if (e != null) log.warn("cannot store shell input: {}", e.getMessage());
+        });
+    }
+
     public void setResult(String deviceId, String requestId, String result) {
         db.call(c -> Sql.update(c, "UPDATE events SET result=? WHERE at>? AND component=? AND device_id=? AND request_id=?"
                         + " AND result IS NULL", Text.clean(result, 300), System.currentTimeMillis() - ANSWER_LIMIT_MS, COMMAND,

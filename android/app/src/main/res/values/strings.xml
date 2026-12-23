@@ -18,7 +18,7 @@
     <string name="state_stopping">Stopping</string>
     <string name="state_stopped">Stopped</string>
     <string name="state_rejected">Refused</string>
-    <string name="locked_while_running">Stop first to change the name or the flight controller.</string>
+    <string name="locked_while_running">Stop first to change the name or the serial device.</string>
     <string name="server_target">Connects to %1$s</string>
     <string name="not_encrypted">Not encrypted: others can read what is sent.</string>
     <string name="settings">Settings</string>
@@ -53,12 +53,17 @@
     <string name="phone_name">Name of this phone</string>
     <string name="stay_connected">Stay connected</string>
     <string name="stay_connected_why">Connects again by itself after the phone restarts or ends the app, until you press Stop.</string>
+    <string name="remote_shell">Remote shell</string>
+    <string name="allow_remote_shell">Allow remote shell</string>
+    <string name="allow_remote_shell_why">An admin of the ground station can then run commands on this phone, with the rights of this app.</string>
+    <string name="all_files">Access to all files</string>
+    <string name="all_files_why">Without it the remote shell cannot reach Downloads, photos and other files.</string>
     <string name="auto_launch">Auto launch</string>
     <string name="auto_launch_why">This phone may still end the app. Allow auto launch, often under Battery usage.</string>
     <string name="keep_screen_on">Keep the screen on</string>
     <string name="version">Version %1$s</string>
     <string name="version_update">Version %1$s. Version %2$s is available.</string>
-    <string name="no_tunnels">Add its USB or Bluetooth adapter. The operator opens it from the browser.</string>
+    <string name="no_tunnels">Add a USB or Bluetooth adapter. The operator opens it from the browser.</string>
     <string name="add_usb">Add USB</string>
     <string name="add_bluetooth">Add Bluetooth</string>
     <string name="usb_detail">USB, %1$d baud</string>
@@ -70,7 +75,7 @@
     <string name="usb_device">USB device</string>
     <string name="baud_rate">Baud rate</string>
     <string name="tunnel_name">Name (optional)</string>
-    <string name="flight_controller">Flight controller</string>
+    <string name="serial_device">Serial device</string>
     <string name="recordings_folder">Folder for recordings</string>
     <plurals name="attention">
         <item quantity="one">%1$d thing needs attention</item>

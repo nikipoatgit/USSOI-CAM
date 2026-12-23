@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Environment;
 
 import androidx.core.content.ContextCompat;
 
@@ -57,6 +58,12 @@ public final class Permissions {
     public static boolean hasLocation(Context context) {
         return has(context, Manifest.permission.ACCESS_FINE_LOCATION)
                 || has(context, Manifest.permission.ACCESS_COARSE_LOCATION);
+    }
+
+    /** To everything in the shared storage, for the remote shell. */
+    public static boolean hasAllFiles(Context context) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? Environment.isExternalStorageManager()
+                : has(context, Manifest.permission.WRITE_EXTERNAL_STORAGE);
     }
 
     private static boolean usesBluetooth(List<TunnelConfig> tunnels) {

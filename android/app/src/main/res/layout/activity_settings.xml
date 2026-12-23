@@ -89,7 +89,7 @@
             <TextView
                 style="@style/Label.Heading"
                 android:layout_marginTop="20dp"
-                android:text="@string/flight_controller" />
+                android:text="@string/serial_device" />
 
             <TextView
                 android:id="@+id/noTunnels"
@@ -159,6 +159,25 @@
                 android:minHeight="56dp"
                 android:text="@string/keep_screen_on"
                 android:textAppearance="@style/Text.Normal" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/remoteShell"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/allow_remote_shell"
+                android:textAppearance="@style/Text.Normal" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/allow_remote_shell_why"
+                android:textAppearance="@style/Text.Small" />
+
+            <include
+                android:id="@+id/shellFiles"
+                layout="@layout/row_action" />
 
             <TextView
                 android:id="@+id/version"

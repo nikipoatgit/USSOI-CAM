@@ -12,10 +12,12 @@ Generated code: `android/` and `server/` generate at build time. `web/` commits 
 | `/ws/user?deviceId=` | browser | session cookie | binary frames, one `Envelope` each |
 | `/ws/device/data?tunnelId=` | phone | Bearer | raw serial bytes |
 | `/ws/data?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads. Each user has their own token |
+| `/ws/device/shell?shellId=` | phone | Bearer | binary frames, one `ShellMessage` each, at most 32 KB |
+| `/ws/admin/shell?shellId=` | browser | session cookie of the admin login that opened the shell | the same |
 
 No video passes through the server. Query parameters may come in any order.
 
-Close codes: `4401` token not valid, log in again. `4404` unknown device or tunnel. `4408` heartbeat lost. `4409` replaced by a newer connection. `1012` to a browser: connect again, its rights changed. `4426` wrong protocol version. After `4401` a phone logs in again; after `4409` and `4426` nobody reconnects by themselves.
+Close codes: `4401` token not valid, log in again. `1000` a shell has ended, with the reason. `4404` unknown device, tunnel or shell. `4408` heartbeat lost. `4409` replaced by a newer connection. `1012` to a browser: connect again, its rights changed. `4426` wrong protocol version. After `4401` a phone logs in again; after `4409` and `4426` nobody reconnects by themselves.
 
 Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone socket silent for 25 s. Online means the control socket is open; it does not depend on telemetry. Telemetry is sent every 2 s; the phone skips a reading while older messages still wait for the network, so that a slow link carries the newest one.
 
@@ -43,7 +45,7 @@ The phone listens only while its setup screen is visible and builds `http://<add
 
 ## Encrypted passwords
 
-A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/device/authenticate`, `/api/user/login`, `/api/user/rooms/add`, `/api/admin/users/add`, `/api/admin/users/password` and `/api/admin/settings/turn/add`.
+A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/device/authenticate`, `/api/user/login`, `/api/admin/shell/open`, `/api/user/rooms/add`, `/api/admin/users/add`, `/api/admin/users/password` and `/api/admin/settings/turn/add`.
 
 1. `POST /api/key` returns `{publicKey, challenge}`. The key pair is new for each server process. A challenge works once, for 60 s.
 2. The body of the real call is `{sealed}`: base64 of the X-Wing ciphertext (1120 bytes) followed by the AES-256-GCM output with its 16 byte tag. The message inside is the JSON of the call's fields and `challenge`.
@@ -142,3 +144,19 @@ The browser creates one data channel, label `video`, `ordered:false, maxRetransm
 | LAN | `http://ip` or HTTPS | direct |
 | VPS | HTTPS on the server or a proxy in front | direct through STUN, or TURN on the VPS |
 | Cloudflare tunnel | tunnel to the server's HTTP port | direct through STUN only; fails if UDP is blocked |
+
+## Remote shell
+
+An admin can run commands on a phone whose user has turned on *Allow remote shell*. It is off by default. The shell has the rights of the app, not more.
+
+1. The browser calls `/api/admin/shell/open` with `{deviceId, password}`, always sealed. The password is the admin's own and is asked for each shell, because on plain HTTP a copied cookie must not be enough.
+2. The server sends `open_shell` with a new id to the phone. Only the server sends it; from a browser it gets `UNAUTHORIZED`.
+3. The phone checks its setting, starts the shell, opens `/ws/device/shell`, and only then answers `Ok`. Otherwise it answers with the reason. The call returns `{shellId}`.
+4. The browser opens `/ws/admin/shell`. Both sockets must be there within 20 s of the request.
+
+- `data` is raw terminal input and output, in UTF-8. `size` goes to the phone, `exit` comes from it as its last message.
+- An id works once, for one phone and one login. One shell at a time per phone: a new one ends the old with `4409`.
+- The shell ends, with everything it started, when either socket closes, the login ends, the phone loses its control connection, or its user turns the setting off. It cannot be resumed.
+- It has sockets of its own so that it never delays the control socket. The phone marks them as background traffic, sends at most 256 KB/s, and 8 KB/s while the link is slow. Output waits in the shell meanwhile.
+- The server logs the lines typed, not the output. It sees keys only, so lines finished with Tab or taken from the history are marked as incomplete. **A password typed into the shell is logged too.**
+- On plain HTTP the content can be read and changed on the way. Use HTTPS outside a trusted network.

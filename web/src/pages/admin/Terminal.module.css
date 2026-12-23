@@ -1,0 +1,4 @@
+.screen { height: max(280px, calc(100dvh - 330px)); overflow: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: var(--control-height); }
+.keys { display: none; }
+@media (pointer: coarse) { .keys { display: flex; } }

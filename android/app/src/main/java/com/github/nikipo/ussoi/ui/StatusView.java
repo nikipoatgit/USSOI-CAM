@@ -47,6 +47,7 @@ final class StatusView {
         addRecording(status.device.getRecording());
         addVideo(status.device.getStream());
         for (TunnelState tunnel : status.device.getTunnelsList()) addTunnel(tunnel);
+        if (status.device.getShellOpen()) add(context.getString(R.string.remote_shell), R.string.tunnel_open, R.color.attention, "");
     }
 
     private static int colorOf(State state) {

@@ -35,6 +35,8 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -207,6 +209,132 @@ class ServerIntegrationTest {
         assertEquals(forPhone, open(pageKey, "ice for browser", box));
         assertThrows(Exception.class, () -> open(phoneKey, "ice for browser", box));
         return forPhone.getServersList();
+    }
+
+    private Http openShell(String cookie, String password) throws Exception {
+        return postSealed("/api/admin/shell/open", cookie, Map.of("deviceId", DEVICE, "password", password));
+    }
+
+    private record OpenedShell(TestSocket phone, TestSocket page, String id) {}
+
+    /** What the phone does: it opens its socket first and then answers. */
+    private OpenedShell shell(TestSocket phone, String token) throws Exception {
+        CompletableFuture<Http> asked = CompletableFuture.supplyAsync(() -> {
+            try {
+                return openShell(admin, adminPassword);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Envelope request = phone.await(Envelope.BodyCase.REQUEST);
+        String id = request.getRequest().getOpenShell().getShellId();
+        TestSocket phoneShell = socket("/ws/device/shell?shellId=" + id, "Authorization", "Bearer " + token);
+        phone.send(Envelope.newBuilder().setRequestId(request.getRequestId()).setResponse(Response.newBuilder().setOk(Ok.getDefaultInstance())));
+        Http answer = asked.get(5, TimeUnit.SECONDS);
+        assertEquals(id, answer.body.get("shellId").asText());
+        return new OpenedShell(phoneShell, socket("/ws/admin/shell?shellId=" + id, "Cookie", admin), id);
+    }
+
+    private static byte[] shellData(String text) {
+        return ShellMessage.newBuilder().setData(ByteString.copyFromUtf8(text)).build().toByteArray();
+    }
+
+    @Test
+    void aShellIsOnlyForAdminsWithTheirPassword() throws Exception {
+        String operator = addUser("op", "operator");
+        assertEquals(403, openShell(operator, "password-op").status);
+        assertEquals(400, post("/api/admin/shell/open", admin, Map.of("deviceId", DEVICE, "password", adminPassword)).status, "only encrypted");
+        assertEquals(403, openShell(admin, "wrong-password").status);
+        assertEquals(404, openShell(admin, adminPassword).status, "no such phone");
+        String token = phoneToken();
+        assertEquals("The phone is offline.", openShell(admin, adminPassword).body.get("error").asText());
+
+        TestSocket phone = phone(token);
+        for (String cookie : new String[]{operator, admin}) {
+            TestSocket page = browser(cookie);
+            assertEquals(ErrorCode.ERROR_CODE_UNAUTHORIZED,
+                    refused(page, "s", Request.newBuilder().setOpenShell(OpenShell.newBuilder().setShellId("x"))).getCode());
+        }
+        assertTrue(phone.silentFor(200), "nothing of this reaches the phone");
+
+        OpenedShell open = shell(phone, token);
+        String other = login("admin", adminPassword);
+        for (String cookie : new String[]{operator, other}) {
+            assertEquals(4404, socket("/ws/admin/shell?shellId=" + open.id, "Cookie", cookie).closeCode());
+        }
+        assertEquals(4401, socket("/ws/admin/shell?shellId=" + open.id).closeCode());
+        assertEquals(4401, socket("/ws/device/shell?shellId=" + open.id, "Authorization", "Bearer x").closeCode());
+        assertEquals(4404, socket("/ws/admin/shell?shellId=" + open.id, "Cookie", admin).closeCode(), "one page only");
+        open.phone.sendBytes(shellData("$ "));
+        assertArrayEquals(shellData("$ "), open.page.nextBytes());
+    }
+
+    @Test
+    void aShellCarriesBothWaysLogsLinesAndEndsWithEitherSide() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        OpenedShell first = shell(phone, token);
+        first.page.sendBytes(ShellMessage.newBuilder().setSize(ShellSize.newBuilder().setColumns(90_000).setRows(24)).build().toByteArray());
+        assertEquals(500, ShellMessage.parseFrom(first.phone.nextBytes()).getSize().getColumns());
+        first.page.sendBytes(shellData("ls /sd"));
+        first.page.sendBytes(shellData("card\r"));
+        assertArrayEquals(shellData("ls /sd"), first.phone.nextBytes());
+        assertArrayEquals(shellData("card\r"), first.phone.nextBytes());
+        first.phone.sendBytes(shellData("DCIM"));
+        first.phone.sendBytes(ShellMessage.newBuilder().setExit(ShellExit.newBuilder().setCode(-9)).build().toByteArray());
+        first.phone.close();
+        assertArrayEquals(shellData("DCIM"), first.page.nextBytes());
+        assertEquals(-9, ShellMessage.parseFrom(first.page.nextBytes()).getExit().getCode());
+        assertEquals(1000, first.page.closeCode());
+
+        JsonNode log = post("/api/admin/logs/commands", admin,
+                Map.of("deviceId", DEVICE, "from", 0, "to", System.currentTimeMillis() + 1000)).body;
+        assertEquals("shell", log.get(0).get("command").asText());
+        assertEquals("ls /sdcard", log.get(0).get("detail").asText());
+        assertEquals("admin", log.get(0).get("userId").asText());
+        assertEquals("open_shell", log.get(1).get("command").asText());
+        assertEquals("ok", log.get(1).get("result").asText());
+
+        OpenedShell second = shell(phone, token);
+        OpenedShell third = shell(phone, token);
+        assertEquals(4409, second.page.closeCode(), "a new one takes over");
+        assertEquals(4409, second.phone.closeCode());
+        third.page.close();
+        assertEquals(1000, third.phone.closeCode());
+
+        OpenedShell last = shell(phone, token);
+        assertEquals(200, post("/api/user/logout", admin, Map.of()).status);
+        assertEquals(4401, last.page.closeCode());
+        assertEquals(1000, last.phone.closeCode());
+    }
+
+    @Test
+    void thePhoneSaysWhyThereIsNoShell() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        CompletableFuture<Void> refusing = CompletableFuture.runAsync(() -> {
+            try {
+                Envelope request = phone.await(Envelope.BodyCase.REQUEST);
+                phone.send(Envelope.newBuilder().setRequestId(request.getRequestId()).setResponse(Response.newBuilder()
+                        .setError(ussoi.v1.Error.newBuilder().setCode(ErrorCode.ERROR_CODE_PERMISSION).setMessage("It is off."))));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Http answer = openShell(admin, adminPassword);
+        refusing.join();
+        assertEquals(409, answer.status);
+        assertEquals("It is off.", answer.body.get("error").asText());
+    }
+
+    @Test
+    void answersAMalformedSocketRequest() throws Exception {
+        try (java.net.Socket raw = new java.net.Socket("127.0.0.1", server.httpPort())) {
+            raw.setSoTimeout(5000);
+            raw.getOutputStream().write("GET /ws/user?deviceId=x HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+                    .getBytes(StandardCharsets.US_ASCII));
+            byte[] start = raw.getInputStream().readNBytes(12);
+            assertEquals("HTTP/1.1 400", new String(start, StandardCharsets.US_ASCII));
+        }
     }
 
     @Test

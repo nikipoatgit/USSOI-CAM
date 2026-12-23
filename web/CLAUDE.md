@@ -27,11 +27,12 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
 | `src/core/turnAddress.js`, `iceJson.js` | STUN and TURN addresses as typed; the pasted JSON of a provider, checked and sorted by login |
 | `src/core/logs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |
+| `src/core/ShellClient.js` | The browser end of a remote shell, used once |
 | `src/core/roomAccess.js` | Which rooms a user may enter: the admin's choice as request fields, and in words |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
-| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone and draws with `Graph.jsx` |
+| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone and draws with `Graph.jsx`. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Network (TURN servers of the stream), Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
 | `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
@@ -45,6 +46,7 @@ Both use `StateMachine.js`: a transition table, illegal events ignored and logge
   - All resources of one try live in an `attempt`, closed by `#release()`. Its `MediaConnection` calls nobody after `close()`; code that awaited something must check `#current(attempt)`.
   - Each try makes a new key pair, sends the public key and the operator's TURN choice with `start_stream`, and opens the ICE servers in the `Ok`. An automatic restart keeps the choice and gets new credentials. A removed server is never replaced by another choice; the server's error says so.
   - Stop waits for a pending `start_stream` before sending `stop_stream`.
+  - An automatic restart keeps what was changed live: camera and bitrate go into the new `start_stream`, and mute, pause and rotation follow as an `update_stream` as soon as the phone is live.
   - If only the control link drops, the picture stays as long as the phone sends. When the link is back and the phone reports `OFF`, the same stream is started again.
   - The phone's state counts only while it is online. Before that the server sends the last one it knows, which may be old.
   - Lost media goes to `RECOVERING` for 10 s, because the phone's reason or the news of a dropped control link may arrive after the media closed.

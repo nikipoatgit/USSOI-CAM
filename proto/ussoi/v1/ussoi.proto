@@ -85,6 +85,7 @@ message Request {
     StartTunnel start_tunnel = 6;
     StopTunnel stop_tunnel = 7;
     GetInfo get_info = 8;
+    OpenShell open_shell = 9;  // only from the server itself, never from a browser
   }
 }
 
@@ -133,6 +134,9 @@ message StartTunnel { string tunnel_id = 1; }
 message StopTunnel { string tunnel_id = 1; }
 message GetInfo {}
 
+// The phone opens /ws/device/shell with this id, starts a shell, and answers Ok when both are ready.
+message OpenShell { string shell_id = 1; }
+
 // ---- Responses ----
 
 message Response {
@@ -175,6 +179,7 @@ message DeviceState {
   StreamState stream = 1;
   RecordingState recording = 2;
   repeated TunnelState tunnels = 3;
+  bool shell_open = 4;  // an admin has a remote shell open
 }
 
 message StreamState {
@@ -249,6 +254,21 @@ message DeviceEvent {
   string message = 4;
   string request_id = 5;  // the request that caused it, if any
 }
+
+// ---- Remote shell, on sockets of its own ----
+
+message ShellMessage {
+  oneof kind {
+    bytes data = 1;      // both ways: what was typed, and what the shell printed
+    ShellSize size = 2;  // browser -> phone
+    ShellExit exit = 3;  // phone -> browser, the last message
+  }
+}
+message ShellSize {
+  uint32 columns = 1;
+  uint32 rows = 2;
+}
+message ShellExit { sint32 code = 1; }  // negative = ended by this signal
 
 // ---- Telemetry. An absent optional field means unknown. ----
 

@@ -26,7 +26,7 @@ Then:
 |---|---|
 | viewer | See phones, telemetry and events. No video |
 | operator | Also stream, record and open tunnels |
-| admin | Also manage rooms, users, devices and TURN servers, choose which rooms each user may enter, and take over a stream |
+| admin | Also manage rooms, users, devices and TURN servers, choose which rooms each user may enter, take over a stream, and open a shell on a phone |
 
 One operator at a time can stream from a phone.
 
@@ -170,6 +170,12 @@ Press **Open** at a serial device on the page of the phone. Two addresses appear
 - **Listen**: only reads, any number of programs.
 
 Both are WebSocket addresses that carry the raw serial bytes, so the ground control program needs WebSocket support or a small bridge. Whoever knows the address can use it: treat it like a password. Every user has their own addresses. They stay the same until the phone or the user is removed, or the user gets a new password; programs that use them are then disconnected.
+
+## Remote shell
+
+Under **Admin > Phones**, **Shell** opens a terminal on a phone that is online. The user of the phone must first turn on *Allow remote shell* in the app's settings. You type your own password each time. The commands run with the rights of the app, and everything ends when you close the page.
+
+What you type is stored in the command log of the phone, the output is not. So do not type passwords there. Without HTTPS others on the network could read along.
 
 ## If something does not work
 

@@ -127,6 +127,9 @@ const NameField = () => (
 
 function TypedServer(form) {
   const [addresses, setAddresses] = useState([NEW_ADDRESS])
+  // Kept here, because the fields go away while every address is STUN.
+  const [login, setLogin] = useState({ username: '', password: '' })
+  const loginField = (name) => ({ name, value: login[name], onChange: (event) => setLogin({ ...login, [name]: event.target.value }) })
   const urls = addresses.map(urlOf)
   return (
     <ApiForm label="Add server" path={ADD} toBody={(fields) => ({ servers: [{ ...fields, urls }] })} {...form}>
@@ -135,10 +138,10 @@ function TypedServer(form) {
       {!urls.every(isStun) && (
         <>
           <Field label="User name, empty for a shared secret">
-            <input name="username" autoCapitalize="none" spellCheck="false" />
+            <input {...loginField('username')} autoCapitalize="none" spellCheck="false" />
           </Field>
           <Field label="Password or shared secret">
-            <input name="password" type="password" autoComplete="new-password" required />
+            <input {...loginField('password')} type="password" autoComplete="new-password" required />
           </Field>
         </>
       )}

@@ -56,6 +56,10 @@ public final class ServerAddress {
         return base.newBuilder().addPathSegments("ws/device/data").addQueryParameter("tunnelId", tunnelId).build();
     }
 
+    public HttpUrl shell(String shellId) {
+        return base.newBuilder().addPathSegments("ws/device/shell").addQueryParameter("shellId", shellId).build();
+    }
+
     @Override
     public String toString() {
         return base.toString();

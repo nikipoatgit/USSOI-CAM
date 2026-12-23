@@ -5,6 +5,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.QueryStringDecoder;
 import io.netty.handler.codec.http.websocketx.WebSocketFrameAggregator;
@@ -13,6 +14,7 @@ import io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory;
 import io.netty.handler.timeout.IdleStateHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ussoi.auth.Role;
 import ussoi.auth.Tokens;
 import ussoi.db.DeviceStore;
 import ussoi.db.UserStore;
@@ -20,6 +22,8 @@ import ussoi.device.Browser;
 import ussoi.device.DeviceSession;
 import ussoi.device.Devices;
 import ussoi.device.Peer;
+import ussoi.shell.ShellSocket;
+import ussoi.shell.Shells;
 import ussoi.tunnel.TunnelSocket;
 import ussoi.tunnel.Tunnels;
 import ussoi.v1.Envelope;
@@ -41,6 +45,7 @@ public final class SocketGate {
     private static final int MAX_FRAME = 1024 * 1024;
     /** Browsers send commands and SDP, which are much smaller. What a browser sends goes on to the phone's slow link. */
     private static final int MAX_BROWSER_MESSAGE = 64 * 1024;
+    private static final int MAX_SHELL_MESSAGE = 32 * 1024;
     private static final Logger log = LoggerFactory.getLogger(SocketGate.class);
 
     /** stillValid is asked again after opening: the login or the access may have ended while the socket was being set up. */
@@ -55,13 +60,15 @@ public final class SocketGate {
     private final DeviceStore store;
     private final Devices devices;
     private final Tunnels tunnels;
+    private final Shells shells;
     private final OpenLogins logins;
 
-    public SocketGate(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, OpenLogins logins) {
+    public SocketGate(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, Shells shells, OpenLogins logins) {
         this.users = users;
         this.store = store;
         this.devices = devices;
         this.tunnels = tunnels;
+        this.shells = shells;
         this.logins = logins;
     }
 
@@ -69,12 +76,20 @@ public final class SocketGate {
         CompletableFuture<Verdict> check = switch (uri.path()) {
             case "/ws/device/control" -> phoneControl(request);
             case "/ws/device/data" -> phoneData(request, parameter(uri, "tunnelId"));
+            case "/ws/device/shell" -> phoneShell(request, parameter(uri, "shellId"));
+            case "/ws/admin/shell" -> adminShell(SessionCookie.read(request, client.secure()), parameter(uri, "shellId"));
             case "/ws/user" -> browser(SessionCookie.read(request, client.secure()), parameter(uri, "deviceId"));
             case "/ws/data" -> serialTool(parameter(uri, "token"), parameter(uri, "mode"));
             default -> null;
         };
         if (check == null) {
             Http.send(ctx.channel(), request, Http.text(404, "There is no such socket."));
+            return;
+        }
+        if (!request.method().equals(HttpMethod.GET) || !request.headers().contains(HttpHeaderNames.SEC_WEBSOCKET_KEY)
+                || !request.headers().contains(HttpHeaderNames.SEC_WEBSOCKET_VERSION)) {
+            // Netty would throw at the handshake, when nothing can answer any more.
+            Http.send(ctx.channel(), request, Http.text(400, "This is not a valid WebSocket request."));
             return;
         }
         request.retain();
@@ -163,6 +178,28 @@ public final class SocketGate {
                     ? refuse(CloseCode.UNKNOWN_TARGET, "tunnelId is not valid")
                     : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE, null), false, MAX_FRAME,
                             () -> tokenWorks(tokenHash)));
+        });
+    }
+
+    private CompletableFuture<Verdict> phoneShell(HttpRequest request, String shellId) {
+        String tokenHash = bearerHash(request);
+        return store.deviceByToken(tokenHash).thenApply(device -> {
+            if (device.isEmpty()) return refuse(CloseCode.LOGIN_AGAIN, "device token is not valid");
+            return shells.ofPhone(shellId, device.get().deviceId())
+                    .map(shell -> new Verdict(ShellSocket.ofPhone(shell), true, MAX_SHELL_MESSAGE, () -> tokenWorks(tokenHash)))
+                    .orElseGet(() -> refuse(CloseCode.UNKNOWN_TARGET, "there is no such shell"));
+        });
+    }
+
+    /** Only for the login that opened the shell through the API, which has checked the password. */
+    private CompletableFuture<Verdict> adminShell(String sessionToken, String shellId) {
+        String tokenHash = Tokens.hash(sessionToken);
+        return users.findSession(tokenHash).thenApply(session -> {
+            if (session.isEmpty()) return refuse(CloseCode.LOGIN_AGAIN, "please log in");
+            return shells.ofLogin(shellId, tokenHash).filter(shell -> session.get().role() == Role.ADMIN)
+                    .map(shell -> new Verdict(ShellSocket.ofBrowser(shell, session.get(), logins), true, MAX_SHELL_MESSAGE,
+                            () -> users.findSession(tokenHash).thenApply(Optional::isPresent)))
+                    .orElseGet(() -> refuse(CloseCode.UNKNOWN_TARGET, "there is no such shell"));
         });
     }
 

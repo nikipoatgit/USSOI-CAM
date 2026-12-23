@@ -37,6 +37,7 @@ public final class Settings {
     private static final String OPEN_TUNNELS = "open_tunnels";
     private static final String KEEP_SCREEN_ON = "keep_screen_on";
     private static final String STAY_CONNECTED = "stay_connected";
+    private static final String REMOTE_SHELL = "remote_shell";
     private static final String WAS_RUNNING = "was_running";
     private static final String ASKED_PERMISSIONS = "asked_permissions";
 
@@ -205,6 +206,15 @@ public final class Settings {
 
     public void setStayConnected(boolean on) {
         prefs.edit().putBoolean(STAY_CONNECTED, on).apply();
+    }
+
+    /** Off until the user of this phone allows it. Counts at once, also for a running session. */
+    public boolean remoteShell() {
+        return prefs.getBoolean(REMOTE_SHELL, false);
+    }
+
+    public void setRemoteShell(boolean on) {
+        prefs.edit().putBoolean(REMOTE_SHELL, on).apply();
     }
 
     /** True from Start until Stop, also while the process is gone. */

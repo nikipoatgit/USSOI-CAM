@@ -110,7 +110,8 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
 
     @Override
     public void userEventTriggered(ChannelHandlerContext ctx, Object event) {
-        if (event instanceof IdleStateEvent) ctx.close();
+        // Netty does not look at a slow download that is still moving until the second event.
+        if (event instanceof IdleStateEvent idle && !idle.isFirst()) ctx.close();
     }
 
     @Override

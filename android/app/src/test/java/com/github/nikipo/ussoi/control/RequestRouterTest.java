@@ -21,6 +21,7 @@ import ussoi.v1.Envelope;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.GetInfo;
 import ussoi.v1.IceServer;
+import ussoi.v1.OpenShell;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
 import ussoi.v1.Signal;
@@ -34,6 +35,7 @@ public class RequestRouterTest {
     private final List<MediaController.Reply> mediaReplies = new ArrayList<>();
     private boolean mediaThrows;
     private String startedTunnel;
+    private String openedShell;
     private StartStream startedStream;
     private List<IceServer> startedIce;
 
@@ -48,6 +50,9 @@ public class RequestRouterTest {
         public void stop(String requestId, String tunnelId, Consumer<Response> reply) {
             reply.accept(Protocol.ok());
         }
+    }, (shellId, reply) -> {
+        openedShell = shellId;
+        reply.accept(Protocol.ok());
     }, reply -> reply.accept(Protocol.ok()), this::openIce, envelope -> sent.add(envelope.build()));
 
     private List<IceServer> openIce(String requestId, ByteString sealed) throws GeneralSecurityException {
@@ -95,11 +100,13 @@ public class RequestRouterTest {
     }
 
     @Test
-    public void routesTunnelsAndInfo() {
+    public void routesTunnelsShellAndInfo() {
         ask(Request.newBuilder().setStartTunnel(StartTunnel.newBuilder().setTunnelId("usb-0")));
         ask(Request.newBuilder().setGetInfo(GetInfo.getDefaultInstance()));
+        ask(Request.newBuilder().setOpenShell(OpenShell.newBuilder().setShellId("s1")));
         assertEquals("usb-0", startedTunnel);
-        assertEquals(2, sent.size());
+        assertEquals("s1", openedShell);
+        assertEquals(3, sent.size());
     }
 
     @Test

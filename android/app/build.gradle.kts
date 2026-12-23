@@ -62,6 +62,7 @@ dependencies {
     implementation(libs.webrtc)
     implementation(libs.material)
     implementation(libs.bouncycastle)
+    implementation(libs.termux.terminal)
     implementation(libs.androidx.activity)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core)

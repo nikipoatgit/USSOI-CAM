@@ -4,6 +4,7 @@ import io.netty.channel.EventLoopGroup;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
 import ussoi.db.TelemetryLog;
+import ussoi.shell.Shells;
 import ussoi.tunnel.Tunnels;
 
 import java.util.Map;
@@ -16,15 +17,17 @@ public final class Devices {
     private final EventLoopGroup loops;
     private final DeviceStore store;
     private final Tunnels tunnels;
+    private final Shells shells;
     private final IceServers ice;
     private final EventLog events;
     private final TelemetryLog telemetry;
 
-    public Devices(EventLoopGroup loops, DeviceStore store, Tunnels tunnels, IceServers ice, EventLog events,
-                   TelemetryLog telemetry) {
+    public Devices(EventLoopGroup loops, DeviceStore store, Tunnels tunnels, Shells shells, IceServers ice,
+                   EventLog events, TelemetryLog telemetry) {
         this.loops = loops;
         this.store = store;
         this.tunnels = tunnels;
+        this.shells = shells;
         this.ice = ice;
         this.events = events;
         this.telemetry = telemetry;
@@ -54,5 +57,6 @@ public final class Devices {
         DeviceSession session = sessions.remove(deviceId);
         if (session != null) session.remove();
         tunnels.removeDevice(deviceId);
+        shells.removeDevice(deviceId);
     }
 }

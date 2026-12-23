@@ -1,3 +1,4 @@
+import { describe as describeAddress } from '../src/core/turnAddress.js'
 import { describe as group, expect, it } from 'vitest'
 import { namesFor, parseIceServers } from '../src/core/iceJson.js'
 import { describe, urlOf } from '../src/core/turnAddress.js'
@@ -44,4 +45,8 @@ group('pasted JSON', () => {
 it('names typed addresses', () => {
   expect(urlOf({ host: ' a:443 ', kind: 'tls' })).toBe('turns:a:443?transport=tcp')
   expect(['turn:[::1]:3478', 'turn:a?transport=tcp', 'turns:a', 'stun:a:19302'].map(describe)).toEqual(['[::1]:3478 TURN UDP', 'a TURN TCP', 'a TURN TLS', 'a:19302 STUN'])
+})
+
+it('shows an odd address of the config file as it is', () => {
+  expect(describeAddress('turn:host:3478?transport=')).toBe('turn:host:3478?transport=')
 })

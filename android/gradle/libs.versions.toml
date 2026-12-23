@@ -13,6 +13,7 @@ documentfile = "1.0.0"
 lifecycle = "2.10.0"
 securityCrypto = "1.1.0-alpha06"
 bouncycastle = "1.87"
+termux = "0.118.0"
 junit = "4.13.2"
 
 [libraries]
@@ -28,6 +29,7 @@ androidx-documentfile = { group = "androidx.documentfile", name = "documentfile"
 androidx-lifecycle-livedata = { group = "androidx.lifecycle", name = "lifecycle-livedata", version.ref = "lifecycle" }
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 bouncycastle = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
+termux-terminal = { group = "com.termux.termux-app", name = "terminal-emulator", version.ref = "termux" }
 mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

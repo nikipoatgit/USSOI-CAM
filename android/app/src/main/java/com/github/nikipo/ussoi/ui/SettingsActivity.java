@@ -79,6 +79,17 @@ public final class SettingsActivity extends AppCompatActivity {
             if (StayConnected.isWanted(this)) StayConnected.watch(this);
             showNeeds();
         });
+        view.remoteShell.setSaveEnabled(false);
+        view.remoteShell.setChecked(settings.remoteShell());
+        view.remoteShell.setOnCheckedChangeListener((button, on) -> {
+            settings.setRemoteShell(on);
+            showShellFiles();
+        });
+        view.shellFiles.title.setText(R.string.all_files);
+        view.shellFiles.detail.setText(R.string.all_files_why);
+        view.shellFiles.action.setText(R.string.allow);
+        view.shellFiles.action.setContentDescription(getString(R.string.allow) + ", " + getString(R.string.all_files));
+        view.shellFiles.action.setOnClickListener(v -> askForAllFiles());
         view.autoLaunch.title.setText(R.string.auto_launch);
         view.autoLaunch.detail.setText(R.string.auto_launch_why);
         view.autoLaunch.action.setText(R.string.open);
@@ -100,6 +111,7 @@ public final class SettingsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         showNeeds();
+        showShellFiles();
         // A permission may just have been granted, and only a visible app may add it to a running service.
         if (running) UssoiService.refresh(this);
     }
@@ -200,6 +212,7 @@ public final class SettingsActivity extends AppCompatActivity {
 
     private void onPermissionsAnswered(Map<String, Boolean> answers) {
         showNeeds();
+        showShellFiles();
         for (Map.Entry<String, Boolean> answer : answers.entrySet()) {
             if (!answer.getValue() && !shouldShowRequestPermissionRationale(answer.getKey())) {
                 Snackbar.make(view.getRoot(), R.string.permission_in_settings, Snackbar.LENGTH_LONG)
@@ -215,6 +228,28 @@ public final class SettingsActivity extends AppCompatActivity {
         folder.choose(tree);
         AppLog.onFolderChanged();
         showNeeds();
+    }
+
+    private void showShellFiles() {
+        view.shellFiles.getRoot().setVisibility(
+                settings.remoteShell() && !Permissions.hasAllFiles(this) ? View.VISIBLE : View.GONE);
+    }
+
+    private void askForAllFiles() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            permissions.launch(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                    Manifest.permission.READ_EXTERNAL_STORAGE});
+            return;
+        }
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri()));
+        } catch (ActivityNotFoundException e) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            } catch (ActivityNotFoundException none) {
+                openAppDetails();
+            }
+        }
     }
 
     /** TECNO, Infinix and itel have one list for all apps; elsewhere it is somewhere in the app's own details. */

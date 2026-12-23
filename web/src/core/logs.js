@@ -23,11 +23,14 @@ const COMMANDS = {
   stop_recording: 'Stop recording',
   start_tunnel: 'Open tunnel',
   stop_tunnel: 'Close tunnel',
+  open_shell: 'Open shell',
+  shell: 'Shell',
 }
 export const commandName = (command) => COMMANDS[command] ?? command
 
-/** A command without a result got no answer that the server saw. */
-export const resultText = (result) => (result === 'ok' ? 'OK' : result || 'No answer')
+/** A command without a result got no answer that the server saw. What was typed in a shell is only sent. */
+export const resultText = (result) => ({ ok: 'OK', sent: 'Sent' })[result] ?? (result || 'No answer')
+export const isFailure = (result) => result !== 'ok' && result !== 'sent'
 
 export const TELEMETRY_COLUMNS = [
   'batteryPercent', 'batteryTempC', 'batteryCurrentMa', 'thermalStatus', 'network', 'wifiDbm', 'cellDbm', 'uploadBytesPerS',

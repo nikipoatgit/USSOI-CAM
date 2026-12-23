@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
     public static final int SILENCE_LIMIT_S = 25;
     private static final int PING_INTERVAL_S = 10;
+    private static final int PONG_INTERVAL_S = 4;
     private static final int CLOSE_GRACE_S = 3;
     private static final Logger log = LoggerFactory.getLogger("Socket");
 
@@ -46,6 +47,16 @@ public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocke
         if (!ctx.channel().isActive()) return;
         ctx.writeAndFlush(new PingWebSocketFrame());
         ctx.executor().schedule(() -> ping(ctx), PING_INTERVAL_S, TimeUnit.SECONDS);
+    }
+
+    /**
+     * For sockets that are paused or full of data: the peer's own pings then wait unread, and an OkHttp client
+     * gives up after 10 s without a pong. It accepts a pong it has not asked for.
+     */
+    protected static void answerUnreadPings(Channel channel) {
+        if (!channel.isActive() || closing(channel)) return;
+        channel.writeAndFlush(new PongWebSocketFrame());
+        channel.eventLoop().schedule(() -> answerUnreadPings(channel), PONG_INTERVAL_S, TimeUnit.SECONDS);
     }
 
     @Override

@@ -2,6 +2,7 @@ package ussoi.ws;
 
 /** WebSocket close codes from proto/README.md, and the standard ones this server uses. */
 public final class CloseCode {
+    public static final int NORMAL = 1000;
     public static final int GOING_AWAY = 1001;
     public static final int PROTOCOL_ERROR = 1002;
     /** Connect again, to be checked again. */

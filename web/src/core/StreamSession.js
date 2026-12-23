@@ -160,7 +160,30 @@ export class StreamSession {
     } else if (stream.ownerPeerId && stream.ownerPeerId !== this.peerId) {
       attempt.phoneActive = false
       this.#fail(new OperatorError(ErrorCode.BUSY, 'Another operator took over the stream.'))
+    } else if (stream.phase === Phase.LIVE) {
+      attempt.live = stream
+      if (attempt.wanted) this.#restoreLive(attempt)
     }
+  }
+
+  /** The phone starts every stream with sound, unpaused and not turned. */
+  async #restoreLive(attempt) {
+    if (attempt.restoring) return
+    attempt.restoring = true
+    const { mode, audio } = attempt.config
+    const { audioMuted, paused, rotationDegrees } = attempt.wanted
+    const update = {}
+    if (paused) update.paused = true
+    if (mode === StreamMode.WEBRTC && audio && audioMuted) update.audioMuted = true
+    if (mode === StreamMode.WEBRTC && rotationDegrees) update.rotationDegrees = rotationDegrees
+    try {
+      if (Object.keys(update).length) await this.control.request('updateStream', update)
+      attempt.wanted = null
+    } catch (error) {
+      // The link broke, which starts another attempt, or the next state of the phone tries again.
+      log('warn', COMPONENT, `the stream settings were not restored: ${error.message}`, error.requestId)
+    }
+    attempt.restoring = false
   }
 
   async signal({ kind }) {
@@ -179,13 +202,16 @@ export class StreamSession {
 
   // ---- One attempt ----
 
-  #begin(config) {
+  #begin(config, wanted = null) {
     this.error = null
     const attempt = {
       config,
       starting: null, // settles when start_stream is answered
       phoneActive: false, // the phone may be streaming for us and has to be told to stop
+      wanted, // what the operator had set live in the attempt before, until the phone has it again
       orphaned: false, // the server makes the phone stop it, so this browser does not
+      live: null, // the last state the phone reported while live, with what was changed since the start
+      restoring: false,
       restart: false, // begin again once the phone reports that it is free
       media: null, // from the phone's Ok on
       timer: null,
@@ -320,7 +346,7 @@ export class StreamSession {
     if (!this.linkUp || !this.online || !attempt?.restart || !this.#in(Session.LIVE, Session.RECOVERING)) return
     if (!this.#phoneFree()) return
     this.#release(attempt)
-    if (this.#fire('RESTART', 'the phone is free again')) this.#begin({ ...attempt.config, takeOver: false })
+    if (this.#fire('RESTART', 'the phone is free again')) this.#begin({ ...attempt.config, video: attempt.live?.video ?? attempt.config.video, takeOver: false }, attempt.wanted ?? attempt.live)
   }
 
   // ---- Leaving ----

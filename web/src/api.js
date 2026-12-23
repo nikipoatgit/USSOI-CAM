@@ -8,7 +8,7 @@ export class ApiError extends Error {
 }
 
 /** All HTTP calls: POST with JSON. Throws an ApiError with text fit for the operator. */
-export async function api(path, body = {}) {
+export async function api(path, body = {}, timeoutMs = 60_000) {
   let response
   try {
     response = await fetch(path, {
@@ -16,6 +16,7 @@ export async function api(path, body = {}) {
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs), // a dead network path gives no error by itself
     })
   } catch {
     throw new ApiError(0, 'The ground station cannot be reached.')

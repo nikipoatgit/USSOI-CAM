@@ -55,3 +55,4 @@ Decided:
 - Internal messages move to Protocol Buffers, with the schema in `proto/` as the single source for all sides.
 - Control messages, telemetry and signalling are protobuf over the WebSockets. Serial tunnel bytes stay raw; login, rooms and admin stay JSON. No compatibility with 1.x and 2.x apps.
 - One stream owner at a time per phone.
+- Remote shell on the phone: admins only, off by default in the app, on sockets of its own that give way to the control socket. File transfer comes later.

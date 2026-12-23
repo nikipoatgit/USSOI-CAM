@@ -87,6 +87,39 @@ async function live(mode) {
 }
 
 describe('StreamSession', () => {
+  it('keeps what was changed live when it starts again by itself', async () => {
+    await live()
+    const changed = { ...video, cameraId: '1', bitrateBps: 1_000_000 }
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me', video: changed, audioMuted: true, paused: true, rotationDegrees: 90 })
+    session.linkLost()
+    session.linkReady({ peerId: 'me2' })
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    expect(starts()[1].video).toEqual(changed)
+    control.answers.updateStream = () => Promise.reject(new OperatorError(ErrorCode.TIMEOUT, 'lost'))
+    const fresh = { phase: Phase.LIVE, ownerPeerId: 'me2', video: changed, audioMuted: false, paused: false, rotationDegrees: 0 }
+    session.deviceState(fresh)
+    await flush()
+    delete control.answers.updateStream
+    session.deviceState(fresh)
+    await flush()
+    session.deviceState({ ...fresh, audioMuted: true, paused: true, rotationDegrees: 90 })
+    await flush()
+    const updates = control.commands.filter(([name]) => name === 'updateStream').map(([, value]) => value)
+    expect(updates).toEqual([1, 2].map(() => ({ paused: true, audioMuted: true, rotationDegrees: 90 })))
+  })
+
+  it('sends no update after a restart when nothing was changed', async () => {
+    await live()
+    session.linkLost()
+    session.linkReady({ peerId: 'me2' })
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me2', video })
+    await flush()
+    expect(names()).not.toContain('updateStream')
+  })
+
   it('runs WebRTC from request to live to stop', async () => {
     session.start({ mode: StreamMode.WEBRTC, video, audio: true })
     expect(state()).toBe(Session.REQUESTING)

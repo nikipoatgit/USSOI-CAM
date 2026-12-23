@@ -9,6 +9,8 @@ import com.github.nikipo.ussoi.media.DefaultMediaController;
 import com.github.nikipo.ussoi.media.MediaController;
 import com.github.nikipo.ussoi.network.NetworkWatcher;
 import com.github.nikipo.ussoi.network.ServerSocket;
+import com.github.nikipo.ussoi.shell.QuietSockets;
+import com.github.nikipo.ussoi.shell.RemoteShell;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.storage.StorageFolder;
 import com.github.nikipo.ussoi.system.DeviceDetails;
@@ -54,6 +56,8 @@ public final class Session {
 
     private static final long TELEMETRY_MS = 2_000;
     private static final long RELEASE_LIMIT_MS = 8_000;
+    /** Longer, because a recording whose file is not finished cannot be played. */
+    private static final long RECORDING_RELEASE_LIMIT_MS = 30_000;
 
     private final Context context;
     private final SessionConfig config;
@@ -68,6 +72,7 @@ public final class Session {
     private final LoginClient login;
     private final MediaController media;
     private final TunnelManager tunnels;
+    private final RemoteShell shell;
     private final TelemetryReader telemetry;
     private final NetworkWatcher network;
     private final RequestRouter router;
@@ -86,6 +91,7 @@ public final class Session {
     private Scheduler.Task linkTimer;
     private int videoShare = 100;
     private boolean mediaReleased;
+    private boolean reopenTunnels;
     private boolean tunnelsReleased;
 
     /** @param reopenTunnels open the tunnels that were open when Android ended the last process */
@@ -104,8 +110,12 @@ public final class Session {
         tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,
                 new TunnelEvents());
         state = state.toBuilder().addAllTunnels(tunnels.states()).build();
-        router = new RequestRouter(media, tunnels, this::readInfo, this::openIceServers, outbox::send);
-        if (reopenTunnels) control.post(tunnels::reopen);
+        OkHttpClient quietClient = client.newBuilder().socketFactory(new QuietSockets()).build();
+        shell = new RemoteShell(this.context, control, settings::remoteShell,
+                (id, events) -> new ServerSocket(quietClient, config.server.shell(id), fsm.token(), events),
+                this::onShellChanged);
+        router = new RequestRouter(media, tunnels, shell, this::readInfo, this::openIceServers, outbox::send);
+        this.reopenTunnels = reopenTunnels;
     }
 
     public void start() {
@@ -134,6 +144,10 @@ public final class Session {
     private void onNetworkChanged() {
         fsm.networkChanged();
         tunnels.networkChanged();
+    }
+
+    private void onShellChanged() {
+        updateState(state.toBuilder().setShellOpen(shell.isOpen()).build());
     }
 
     private void readInfo(Consumer<Response> reply) {
@@ -212,6 +226,11 @@ public final class Session {
         linkGuard.connected();
         watchLink();
         tunnels.serverReachable();
+        if (reopenTunnels) {
+            // Not before, because their sockets need the token of the login.
+            reopenTunnels = false;
+            tunnels.reopen();
+        }
     }
 
     private void watchLink() {
@@ -222,6 +241,7 @@ public final class Session {
             videoShare = share;
             media.setVideoShare(share);
         }
+        shell.check(linkGuard.isSlow(now));
         if (linkGuard.wantsProbe()) {
             outbox.send(Envelope.newBuilder().setLinkProbe(LinkProbe.newBuilder().setId(linkGuard.nextProbe(now))));
         }
@@ -270,25 +290,35 @@ public final class Session {
 
     private void releaseAll() {
         network.stop();
+        shell.close();
         telemetry.stop();
-        Scheduler.Task limit = control.after(RELEASE_LIMIT_MS, () -> {
-            AppLog.w("session", "Release took too long: media=" + mediaReleased + " tunnels=" + tunnelsReleased);
-            finish();
+        control.after(RELEASE_LIMIT_MS, () -> {
+            if (!mediaReleased && isRecording()) control.after(RECORDING_RELEASE_LIMIT_MS - RELEASE_LIMIT_MS, this::giveUp);
+            else giveUp();
         });
         tunnels.shutdown(() -> {
             tunnelsReleased = true;
-            finishIfReleased(limit);
+            finishIfReleased();
         });
         media.shutdown(() -> {
             mediaReleased = true;
-            finishIfReleased(limit);
+            finishIfReleased();
         });
     }
 
-    private void finishIfReleased(Scheduler.Task limit) {
-        if (!mediaReleased || !tunnelsReleased) return;
-        limit.cancel();
+    private boolean isRecording() {
+        RecordingState.Phase phase = state.getRecording().getPhase();
+        return phase == RecordingState.Phase.PHASE_STARTING || phase == RecordingState.Phase.PHASE_ON
+                || phase == RecordingState.Phase.PHASE_STOPPING;
+    }
+
+    private void giveUp() {
+        AppLog.w("session", "Release took too long: media=" + mediaReleased + " tunnels=" + tunnelsReleased);
         finish();
+    }
+
+    private void finishIfReleased() {
+        if (mediaReleased && tunnelsReleased) finish();
     }
 
     private void finish() {
@@ -389,6 +419,8 @@ public final class Session {
             if (linkTimer != null) linkTimer.cancel();
             if (socket != null) socket.close();
             socket = null;
+            // Nobody could see or stop it any more.
+            shell.close();
             iceKey = null;
         }
 

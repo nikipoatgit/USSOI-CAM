@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../api.js'
 import { phoneName } from '../../core/format.js'
-import { commandName, commandsCsv, dayOf, resultText, spanOf, telemetryCsv } from '../../core/logs.js'
+import { commandName, commandsCsv, dayOf, isFailure, resultText, spanOf, telemetryCsv } from '../../core/logs.js'
 import { useApi } from '../../hooks.js'
 import { Button, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
@@ -35,8 +35,8 @@ export default function Logs({ device, onClose }) {
       </div>
       {span ? (
         <>
-          <Telemetry deviceId={device.deviceId} span={span} days={`${first}_${last}`} />
-          <Commands deviceId={device.deviceId} span={span} days={`${first}_${last}`} />
+          <Telemetry key={`t${first}_${last}`} deviceId={device.deviceId} span={span} days={`${first}_${last}`} />
+          <Commands key={`c${first}_${last}`} deviceId={device.deviceId} span={span} days={`${first}_${last}`} />
         </>
       ) : (
         <ErrorText>The first day must not be after the last.</ErrorText>
@@ -83,7 +83,7 @@ function Commands({ deviceId, span, days }) {
                 {new Date(c.at).toLocaleString([], { hour12: false })}, {c.userId}
               </small>
             </span>
-            <span className={c.result === 'ok' ? ui.muted : css.failed}>{resultText(c.result)}</span>
+            <span className={isFailure(c.result) ? css.failed : ui.muted}>{resultText(c.result)}</span>
           </li>
         ))}
       </ul>

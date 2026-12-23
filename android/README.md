@@ -37,6 +37,10 @@ Use either USB or Bluetooth. The picture shows the wiring; the phone screen in i
 
 If the cable or the network fails, the tunnel closes and the phone keeps trying to open it again.
 
+## Remote shell
+
+With **Allow remote shell** in Settings, an admin of the ground station can run commands on this phone from the browser. It is off until you turn it on, and turning it off ends an open shell. While one is open, the main screen shows it. The commands have the rights of this app: they cannot change Android itself or read the data of other apps. For Downloads and photos, also allow **Access to all files**.
+
 ## If something does not work
 
 | What you see | What to do |

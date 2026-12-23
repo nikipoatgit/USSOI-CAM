@@ -25,6 +25,10 @@ public final class RequestRouter {
         void stop(String requestId, String tunnelId, Consumer<Response> reply);
     }
 
+    public interface Shell {
+        void open(String shellId, Consumer<Response> reply);
+    }
+
     interface Info {
         void read(Consumer<Response> reply);
     }
@@ -36,14 +40,16 @@ public final class RequestRouter {
 
     private final MediaController media;
     private final Tunnels tunnels;
+    private final Shell shell;
     private final Info info;
     private final IceBox iceBox;
     private final Consumer<Envelope.Builder> sender;
 
-    RequestRouter(MediaController media, Tunnels tunnels, Info info, IceBox iceBox,
+    RequestRouter(MediaController media, Tunnels tunnels, Shell shell, Info info, IceBox iceBox,
                   Consumer<Envelope.Builder> sender) {
         this.media = media;
         this.tunnels = tunnels;
+        this.shell = shell;
         this.info = info;
         this.iceBox = iceBox;
         this.sender = sender;
@@ -70,6 +76,9 @@ public final class RequestRouter {
                     break;
                 case STOP_TUNNEL:
                     tunnels.stop(id, request.getStopTunnel().getTunnelId(), reply);
+                    break;
+                case OPEN_SHELL:
+                    shell.open(request.getOpenShell().getShellId(), reply);
                     break;
                 case GET_INFO:
                     info.read(reply);

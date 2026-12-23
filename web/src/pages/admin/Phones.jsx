@@ -5,6 +5,7 @@ import { useApi, useRemove } from '../../hooks.js'
 import { Button, ErrorText, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import Logs from './Logs.jsx'
+import Shell from './Shell.jsx'
 
 export default function Phones() {
   const { data: rooms, error, reload } = useApi('/api/user/devices', { everyMs: 5000 })
@@ -12,7 +13,9 @@ export default function Phones() {
   const devices = rooms?.flatMap((room) => room.devices.map((device) => ({ ...device, roomName: room.roomName })))
 
   const [logsOf, setLogsOf] = useState(null)
+  const [shellOn, setShellOn] = useState(null)
   if (logsOf) return <Logs device={logsOf} onClose={() => setLogsOf(null)} />
+  if (shellOn) return <Shell device={shellOn} onClose={() => setShellOn(null)} />
 
   return (
     <>
@@ -30,18 +33,25 @@ export default function Phones() {
               <small>{device.deviceId}</small>
             </Link>
             {device.online ? <State tone="good">Online</State> : <span className={ui.muted}>Offline</span>}
-            <Button kind="plain" aria-label={`Logs of ${device.name || device.deviceId}`} onClick={() => setLogsOf(device)}>
-              Logs
-            </Button>
-            <Button
-              kind="plain"
-              aria-label={`Remove ${device.name || device.deviceId}`}
-              onClick={() =>
-                remove(`Remove "${device.name || device.deviceId}"? It appears again if the phone signs in again.`, { deviceId: device.deviceId })
-              }
-            >
-              Remove
-            </Button>
+            <span className={ui.rowActions}>
+              {device.online && (
+                <Button kind="plain" aria-label={`Shell on ${device.name || device.deviceId}`} onClick={() => setShellOn(device)}>
+                  Shell
+                </Button>
+              )}
+              <Button kind="plain" aria-label={`Logs of ${device.name || device.deviceId}`} onClick={() => setLogsOf(device)}>
+                Logs
+              </Button>
+              <Button
+                kind="plain"
+                aria-label={`Remove ${device.name || device.deviceId}`}
+                onClick={() =>
+                  remove(`Remove "${device.name || device.deviceId}"? It appears again if the phone signs in again.`, { deviceId: device.deviceId })
+                }
+              >
+                Remove
+              </Button>
+            </span>
           </li>
         ))}
       </ul>

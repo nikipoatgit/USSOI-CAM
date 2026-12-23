@@ -38,6 +38,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 | `media/stream/` | `StreamFsm`, `StreamService`, `PeerSession`, one `VideoPath` per mode (`WebRtcPath`, `H264UdpPath`), encoder and packets |
 | `media/record/` | `RecordingFsm`, `RecordingService`, `Recorder` (MediaRecorder, MP4 parts) |
 | `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink` |
+| `shell/` | Remote shell: `RemoteShell` (one at a time, only if allowed), `ShellRun` (joins shell and socket), `ShellProcess` (the terminal), `QuietSockets` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
 | `system/` | telemetry readers, device details, runtime permissions |
 | `storage/` | `Settings` (encrypted preferences), `StorageFolder` (folder the user chose) |
 | `logging/` | `AppLog` to logcat and rotating files |
@@ -49,7 +50,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 3. On `ONLINE` the session makes a new key pair, which lives in memory until the connection ends, and sends `DeviceHello` with the public key, the full `DeviceState`, events kept while offline (at most 20) and telemetry every 2 s. A reading is left out while older messages still wait in the queue.
 4. `RequestRouter` passes each request to media or tunnels and sends exactly one answer. For `start_stream` it first opens `sealed_ice` with that key and the request id. If this fails, it answers with an error and nothing opens.
 5. Every change of stream, recording or tunnels sends a complete new `DeviceState`.
-6. Stop: `STOPPING`, release media and tunnels (limit 8 s), `STOPPED`, then the service ends. A start during a stop runs afterwards.
+6. Stop: `STOPPING`, release media and tunnels (limit 8 s, or 30 s while a recording is being finished), `STOPPED`, then the service ends. A start during a stop runs afterwards.
 
 A lost connection does not stop recording, tunnels or a running stream. Streams end through ICE or `PeerGone`. ICE candidates of the running stream are sent again after a reconnect (`KeptSignals`), because a network change makes new ones just when the control socket breaks.
 
@@ -109,6 +110,13 @@ any -> CLOSED                                        stop
 
 **Stale callbacks:** connection and tunnel attempts have a generation number, and each camera change is an attempt object. A callback of an older one is ignored. Keep this when adding asynchronous work.
 
+**Remote shell** (`shell/`)
+- `Settings.remoteShell` is off by default, asked at every open and every 500 ms while a shell is open.
+- Output is read from the terminal only while the socket has little queued, and slowly while `LinkGuard` sees a queue on the link. So it waits in the shell and not in front of commands.
+- Everything a shell starts has a mark in its environment. At the end all of it gets SIGHUP, then SIGKILL, also what left the session with `setsid`.
+- It ends with the control connection, because then nobody could see or stop it.
+- The native library is built for 4 KB memory pages. On a phone with 16 KB pages the shell may refuse to start, with an error; everything else works.
+
 ## Threads
 
 | Thread | Owns |
@@ -121,6 +129,7 @@ any -> CLOSED                                        stop
 | `ussoi-recorder` | MediaRecorder and its files |
 | `FrameRelay`'s GL thread | textures, `EncoderSink` |
 | `<tunnel id>-read`, `-write` | blocking serial I/O of one attempt |
+| `shell`, `shell-write`, `shell-wait` | one remote shell: output and lifetime, input, waiting for its end |
 | `device-info`, `log-writer` | slow reads for `get_info`, cells before Android 10; log files |
 | OkHttp, libwebrtc | their callbacks, which only post to `control` or `ussoi-media` |
 

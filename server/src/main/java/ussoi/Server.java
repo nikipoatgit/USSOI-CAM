@@ -24,6 +24,7 @@ import ussoi.api.DeviceLoginApi;
 import ussoi.api.LogsApi;
 import ussoi.api.SealedRequests;
 import ussoi.api.SettingsApi;
+import ussoi.api.ShellApi;
 import ussoi.api.UserApi;
 import ussoi.auth.Passwords;
 import ussoi.auth.Role;
@@ -44,6 +45,7 @@ import ussoi.http.SocketGate;
 import ussoi.http.StaticFiles;
 import ussoi.lan.LanAddresses;
 import ussoi.lan.LanAnnouncer;
+import ussoi.shell.Shells;
 import ussoi.tunnel.Tunnels;
 import ussoi.ws.CloseCode;
 import ussoi.ws.OpenLogins;
@@ -97,9 +99,10 @@ public final class Server implements AutoCloseable {
         createFirstAdmin(users);
 
         Tunnels tunnels = new Tunnels(loops, store);
+        Shells shells = new Shells(loops, events);
         IceServers ice = new IceServers(config.stunUrls(), config.turnUrls(), config.turnSecret(), System::currentTimeMillis);
         ice.setAdded(settings.turnServers().join());
-        Devices devices = new Devices(loops, store, tunnels, ice, events, telemetry);
+        Devices devices = new Devices(loops, store, tunnels, shells, ice, events, telemetry);
         OpenLogins logins = new OpenLogins();
         Routes routes = new Routes(users);
         SealedRequests sealed = new SealedRequests(passwords);
@@ -108,13 +111,14 @@ public final class Server implements AutoCloseable {
         new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
         new DeviceLoginApi(store, passwords, events, sealed).register(routes);
         new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
+        new ShellApi(users, store, devices, shells, passwords, events, sealed).register(routes);
         new LogsApi(telemetry, events).register(routes);
 
         scheduleUpkeep(events, telemetry, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
             log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
         }
-        SocketGate sockets = new SocketGate(users, store, devices, tunnels, logins);
+        SocketGate sockets = new SocketGate(users, store, devices, tunnels, shells, logins);
         StaticFiles site = new StaticFiles(config.webRoot(), fileReader);
         int tlsPort = 0;
         if (tls != null) {
@@ -189,7 +193,7 @@ public final class Server implements AutoCloseable {
                         }
                         connections.add(channel);
                         ChannelPipeline p = channel.pipeline();
-                        p.addLast(HttpHandler.IDLE, new IdleStateHandler(0, 0, HTTP_IDLE_S));
+                        p.addLast(HttpHandler.IDLE, new IdleStateHandler(true, 0, 0, HTTP_IDLE_S / 2, TimeUnit.SECONDS));
                         if (tls != null) p.addLast(tls.newHandler(channel.alloc()));
                         p.addLast(new RequestDeadline(RequestDeadline.LIMIT_MS));
                         p.addLast(new HttpServerCodec(), new HttpObjectAggregator(MAX_HTTP_BODY), new HttpHandler(shared));

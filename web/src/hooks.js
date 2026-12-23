@@ -5,20 +5,29 @@ import { api } from './api.js'
 export const UserContext = createContext(null)
 export const useUser = () => useContext(UserContext)
 
+const TIMEOUT_MS = 15_000
+
 /** Calls an API path now, every `everyMs`, and on reload(). Keeps the last good data on errors. */
 export function useApi(path, { body, everyMs = 0 } = {}) {
   const [result, setResult] = useState({ data: null, error: null })
   const { recheck } = useUser()
   const bodyJson = JSON.stringify(body ?? {})
   const newest = useRef(0)
+  const shown = useRef(0) // a late answer counts unless a newer one is already shown
 
   const reload = useCallback(async () => {
     const call = ++newest.current
     try {
-      const data = await api(path, JSON.parse(bodyJson))
-      if (call === newest.current) setResult({ data, error: null })
+      const data = await api(path, JSON.parse(bodyJson), TIMEOUT_MS)
+      if (call > shown.current) {
+        shown.current = call
+        setResult({ data, error: null })
+      }
     } catch (error) {
-      if (call === newest.current) setResult((last) => ({ data: last.data, error: error.message }))
+      if (call > shown.current) {
+        shown.current = call
+        setResult((last) => ({ data: last.data, error: error.message }))
+      }
       if (error.status === 401) recheck()
     }
   }, [path, bodyJson, recheck])

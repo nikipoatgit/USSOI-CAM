@@ -32,7 +32,7 @@ Java root: `src/main/java/ussoi/`
 | `http/SocketGate` | Who may open which WebSocket |
 | `http/Client` | Caller's address and whether it came over TLS, also behind a proxy |
 | `http/StaticFiles` | The web UI, kept in memory until a file changes. A path without a dot in its last part gets `index.html` |
-| `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first |
+| `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`; checks the protocol version |
@@ -40,6 +40,7 @@ Java root: `src/main/java/ussoi/`
 | `device/DeviceSession` | One phone and its browsers: requests, pushes, signalling, stream owner |
 | `device/DeviceLink`, `PendingRequests`, `IceServers` | Online state machine, unanswered requests, the STUN and TURN servers of one stream with 12 h credentials |
 | `tunnel/` | Raw serial relay with its state machine and backpressure |
+| `shell/` | Remote shells: `Shells` (one per phone, ids used once), `Shell` (relay with backpressure), `TypedLines` (lines for the command log) |
 | `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
 | `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore`, `EventLog` |
 
@@ -72,6 +73,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/logs/graph` | admin | `deviceId, from, to` | `[{at, batteryPercent, ...}]`, at most 300 readings spread over the time |
 | `/api/admin/logs/telemetry` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `at` + 1 |
 | `/api/admin/logs/commands` | admin | `deviceId, from, to, beforeId?` | `[{id, at, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
+| `/api/admin/shell/open` * | admin | `deviceId, password` | `{shellId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Remote shell" |
 | `/api/admin/connections` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
 
 - One request at a time on a connection: the next one before the answer closes it. A body may have 20 KB. Without these limits a client that never reads or never finishes could use up the memory.
@@ -148,6 +150,7 @@ JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 | `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, restart, tunnels, ended logins, removed devices, foreign origins |
 | `lan/LanTest` | Which addresses are announced, and when. It sends nothing |
 | `tunnel/TunnelTest` | Replacing, listeners, backpressure |
+| `shell/TypedLinesTest` | Typed keys to lines for the log |
 | `device/DeviceLogicTest`, `http/HttpLogicTest`, `auth/AuthTest`, `db/DatabaseTest`, `ConfigTest` | One class at a time, without a server |
 
 There is no test in this repo that joins the real web UI with the server. After changing either side of the contract, try both together in a browser.

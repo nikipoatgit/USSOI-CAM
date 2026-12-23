@@ -10,6 +10,7 @@ import ussoi.Text;
 import ussoi.Version;
 import ussoi.auth.Role;
 import ussoi.auth.SealedBox;
+import ussoi.auth.Tokens;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
 import ussoi.db.TelemetryLog;
@@ -23,6 +24,7 @@ import ussoi.v1.Envelope;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.GetInfo;
+import ussoi.v1.OpenShell;
 import ussoi.v1.PeerGone;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
@@ -38,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -72,6 +75,8 @@ public final class DeviceSession {
 
     private final DeviceLink link = new DeviceLink();
     private final PendingRequests pending = new PendingRequests();
+    /** Remote shells that the phone was asked to open, by request id. */
+    private final Map<String, CompletableFuture<Optional<String>>> openingShells = new HashMap<>();
     private final Map<String, Browser> browsers = new LinkedHashMap<>();
     private final Map<String, String> tunnelNames = new HashMap<>();
     private Peer phone;
@@ -233,6 +238,11 @@ public final class DeviceSession {
             events.setResult(deviceId, PendingRequests.originalId(phoneId), envelope.getResponse().hasError()
                     ? envelope.getResponse().getError().getMessage() : "ok");
         }
+        if (openingShells.containsKey(phoneId)) {
+            shellAnswered(phoneId, envelope.getResponse().hasError()
+                    ? Optional.of(envelope.getResponse().getError().getMessage()) : Optional.empty());
+            return;
+        }
         List<Pending> waiting = pending.take(phoneId);
         if (waiting == null) {
             log.warn("{}: answer nobody waits for, dropped rid={}", deviceId, Text.clean(phoneId, 80));
@@ -255,6 +265,42 @@ public final class DeviceSession {
         Browser browser = browsers.get(envelope.getPeerId());
         if (browser != null) browser.peer().send(envelope);
         else log.debug("{}: signal for a browser that left, dropped", deviceId);
+    }
+
+    /**
+     * Asks the phone to open a remote shell. Gives why it did not, or empty once it is ready.
+     *
+     * @param register makes the shell known to the server, just before the phone hears of it
+     */
+    public CompletableFuture<Optional<String>> openShell(String userId, String shellId, Runnable register) {
+        CompletableFuture<Optional<String>> answer = new CompletableFuture<>();
+        loop.execute(() -> {
+            if (phone == null) {
+                answer.complete(Optional.of("The phone is offline."));
+                return;
+            }
+            register.run();
+            String rid = "shell-" + Tokens.random(6);
+            openingShells.put(rid, answer);
+            log.info("{}: open_shell user={} rid={}", deviceId, userId, rid);
+            events.addCommand("open_shell", "", deviceId, userId, rid);
+            loop.schedule(() -> shellFailed(rid, "The phone did not answer within " + REQUEST_TIMEOUT_S + " seconds."),
+                    REQUEST_TIMEOUT_S, TimeUnit.SECONDS);
+            phone.send(envelope().setRequestId(rid)
+                    .setRequest(Request.newBuilder().setOpenShell(OpenShell.newBuilder().setShellId(shellId))).build());
+        });
+        return answer;
+    }
+
+    private void shellFailed(String rid, String problem) {
+        if (!openingShells.containsKey(rid)) return;
+        events.setResult(deviceId, rid, problem);
+        shellAnswered(rid, Optional.of(problem));
+    }
+
+    private void shellAnswered(String rid, Optional<String> problem) {
+        log.info("{}: open_shell answered {} rid={}", deviceId, problem.isEmpty() ? "ok" : "with an error", rid);
+        openingShells.remove(rid).complete(problem);
     }
 
     // ---- Browsers ----
@@ -332,6 +378,9 @@ public final class DeviceSession {
         }
         if (request.getCmdCase() == Request.CmdCase.CMD_NOT_SET) {
             throw new Refusal(ErrorCode.ERROR_CODE_UNSUPPORTED, "This server does not know that command.");
+        }
+        if (request.hasOpenShell()) {
+            throw new Refusal(ErrorCode.ERROR_CODE_UNAUTHORIZED, "A shell can only be opened on the admin page.");
         }
         if (!request.hasGetInfo() && !browser.role().atLeast(Role.OPERATOR)) {
             throw new Refusal(ErrorCode.ERROR_CODE_UNAUTHORIZED, "Viewers cannot control the phone. Ask an admin for the operator role.");
@@ -464,6 +513,7 @@ public final class DeviceSession {
 
     private void failAllPending(String message) {
         for (Pending p : pending.takeAll()) answerError(p, ErrorCode.ERROR_CODE_DEVICE_OFFLINE, message);
+        for (String rid : List.copyOf(openingShells.keySet())) shellFailed(rid, message);
     }
 
     private void answerError(Pending p, ErrorCode code, String message) {
