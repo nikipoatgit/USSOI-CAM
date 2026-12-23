@@ -2,7 +2,7 @@ package ussoi.ws;
 
 import com.google.protobuf.InvalidProtocolBufferException;
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.ByteBufInputStream;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.WriteBufferWaterMark;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
@@ -12,7 +12,6 @@ import ussoi.Version;
 import ussoi.device.Peer;
 import ussoi.v1.Envelope;
 
-import java.io.IOException;
 
 /** Turns frames into envelopes for a phone or a browser. */
 public final class ControlSocket extends SocketHandler {
@@ -33,7 +32,7 @@ public final class ControlSocket extends SocketHandler {
                 close(CloseCode.TOO_SLOW, "connection too slow");
                 return;
             }
-            channel.writeAndFlush(new BinaryWebSocketFrame(wrap(envelope.toByteArray())));
+            channel.writeAndFlush(new BinaryWebSocketFrame(Unpooled.wrappedBuffer(envelope.toByteArray())));
         }
 
         @Override
@@ -62,13 +61,11 @@ public final class ControlSocket extends SocketHandler {
     protected void received(Channel channel, ByteBuf payload) {
         Envelope envelope;
         try {
-            envelope = Envelope.parseFrom(new ByteBufInputStream(payload));
+            envelope = Envelope.parseFrom(payload.nioBuffer());
         } catch (InvalidProtocolBufferException e) {
             log.warn("closing a control socket that sent something other than an Envelope");
             peer.close(CloseCode.PROTOCOL_ERROR, "not a valid message");
             return;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
         }
         if (envelope.getProtocolVersion() != Version.PROTOCOL) {
             log.warn("closing a control socket with protocol version {}", envelope.getProtocolVersion());

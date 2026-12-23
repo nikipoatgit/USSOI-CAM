@@ -106,11 +106,12 @@ public final class Tunnel {
         loop.execute(this::applyBackpressure);
     }
 
-    void closeAll(int code, String reason) {
+    void deviceRemoved() {
+        String reason = "this device was removed";
         loop.execute(() -> {
             if (phone != null) SocketHandler.close(phone, CloseCode.LOGIN_AGAIN, reason);
-            if (controller != null) SocketHandler.close(controller, code, reason);
-            for (Channel listener : listeners) SocketHandler.close(listener, code, reason);
+            if (controller != null) SocketHandler.close(controller, CloseCode.UNKNOWN_TARGET, reason);
+            for (Channel listener : listeners) SocketHandler.close(listener, CloseCode.UNKNOWN_TARGET, reason);
         });
     }
 
