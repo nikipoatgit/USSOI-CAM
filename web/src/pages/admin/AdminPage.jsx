@@ -1,23 +1,24 @@
 import { useState } from 'react'
 import { TopBar } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
-import css from './AdminPage.module.css'
 import Connections from './Connections.jsx'
-import Devices from './Devices.jsx'
+import Phones from './Phones.jsx'
 import Users from './Users.jsx'
 
-const TABS = { Users, Devices, Connections }
+const TABS = { Users, Phones, Connections }
 
 export default function AdminPage() {
   const [tab, setTab] = useState('Users')
   const Tab = TABS[tab]
   return (
     <>
-      <TopBar />
+      <TopBar>
+        <h1>Admin</h1>
+      </TopBar>
       <main className={ui.page}>
-        <nav className={css.tabs}>
+        <nav className={ui.tabs} aria-label="Admin">
           {Object.keys(TABS).map((name) => (
-            <button key={name} type="button" className={css.tab} aria-pressed={name === tab} onClick={() => setTab(name)}>
+            <button key={name} type="button" className={ui.tab} aria-pressed={name === tab} onClick={() => setTab(name)}>
               {name}
             </button>
           ))}

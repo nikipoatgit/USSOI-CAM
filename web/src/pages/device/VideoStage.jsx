@@ -1,47 +1,65 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { StreamMode, StreamState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { megabits } from '../../core/format.js'
 import { Session } from '../../core/StreamSession.js'
-import { summarise } from '../../core/streamStats.js'
-import { Button } from '../../ui/ui.jsx'
+import { Button, State } from '../../ui/ui.jsx'
+import ui from '../../ui/ui.module.css'
 import css from './VideoStage.module.css'
 
 const STATE_TEXT = {
-  [Session.IDLE]: 'No video. Press Start in the Stream panel.',
-  [Session.REQUESTING]: 'Asking the phone to open its camera…',
-  [Session.NEGOTIATING]: 'Looking for a direct UDP path to the phone…',
+  [Session.REQUESTING]: 'Opening the camera on the phone…',
+  [Session.NEGOTIATING]: 'Connecting to the phone…',
   [Session.RECOVERING]: 'Connection interrupted, trying to recover…',
   [Session.STOPPING]: 'Stopping…',
 }
 
-export default function VideoStage({ model, view, reasons }) {
-  const stage = useRef(null)
-  const { session } = view
-  const stream = view.state?.stream
-  const running = session.state === Session.LIVE || session.state === Session.RECOVERING
-  const stats = useStats(model, running)
+// The whole page, so that Stop, the recording and the connection stay in view.
+const toggleFullScreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())
 
-  let message = session.state === Session.FAILED ? session.error?.message : STATE_TEXT[session.state]
-  if (session.state === Session.IDLE && reasons.foreign) message = 'Another operator is streaming from this phone.'
-  if (session.state === Session.IDLE && stream?.phase === Phase.FAILED && stream.error) message = stream.error.message
+export default function VideoStage({ view, reasons, choices, stats, muted }) {
+  const { session, online } = view
+  const stream = view.state?.stream
+  const idle = session.state === Session.IDLE || session.state === Session.FAILED
+
+  let error = session.state === Session.FAILED ? session.error?.message : null
+  if (session.state === Session.IDLE && stream?.phase === Phase.FAILED) error = stream.error?.message
+  let message = STATE_TEXT[session.state]
+  if (idle && reasons.viewer) message = `${online && reasons.foreign ? 'An operator is streaming. ' : ''}${reasons.general}`
+  else if (idle) message = reasons.startStream || choices.missing || (error ? null : 'Press Start for video.')
   if (session.state === Session.LIVE) {
     if (stream?.paused) message = 'Paused'
-    else if (stats?.waiting) message = 'Waiting for a key frame…'
+    else if (stats?.waiting) message = 'Waiting for a complete picture…'
   }
 
+  if (error?.includes(message)) message = null
+
   return (
-    <section className={css.stage} ref={stage}>
+    <section className={css.stage} aria-label="Video">
       {session.mode === StreamMode.H264_UDP && session.player && <Canvas player={session.player} />}
-      {session.mode === StreamMode.WEBRTC && session.mediaStream && <Video mediaStream={session.mediaStream} />}
-      {message && (
-        <p className={`${css.message} ${session.state === Session.FAILED ? css.failed : ''}`} role="status">
-          {message}
-        </p>
+      {session.mode === StreamMode.WEBRTC && session.mediaStream && <Video mediaStream={session.mediaStream} muted={muted} />}
+      {(error || message) && (
+        <div className={css.message} role="status" aria-label="Video state">
+          {error && <p className={ui.bad}>{error}</p>}
+          {message && <p>{message}</p>}
+        </div>
       )}
-      {running && stats && <Stats stats={stats} mode={session.mode} />}
-      <div className={css.fullscreen}>
-        <Button onClick={() => (document.fullscreenElement ? document.exitFullscreen() : stage.current.requestFullscreen())}>Full screen</Button>
-      </div>
+      {!idle && document.fullscreenEnabled && (
+        <div className={css.fullScreen}>
+          <Button onClick={toggleFullScreen}>Full screen</Button>
+        </div>
+      )}
+      {session.state === Session.LIVE && (
+        <div className={css.stats} aria-label="Stream">
+          <State tone="good">Live</State>
+          {stats && (
+            <>
+              <span>{stats.fps} fps</span>
+              <span>{megabits(stats.bitrateBps)}</span>
+              {stats.rttMs !== null && <span>{stats.rttMs} ms</span>}
+            </>
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -55,10 +73,8 @@ function Canvas({ player }) {
   return <canvas ref={canvas} className={css.picture} />
 }
 
-function Video({ mediaStream }) {
+function Video({ mediaStream, muted }) {
   const video = useRef(null)
-  const [muted, setMuted] = useState(true)
-  const [hasAudio, setHasAudio] = useState(false)
   useEffect(() => {
     const element = video.current
     element.srcObject = mediaStream
@@ -66,54 +82,6 @@ function Video({ mediaStream }) {
       element.srcObject = null
     }
   }, [mediaStream])
-  return (
-    <>
-      {/* Browsers only autoplay muted video, so sound starts with a click. */}
-      <video
-        ref={video}
-        className={css.picture}
-        autoPlay
-        playsInline
-        muted={muted}
-        onLoadedMetadata={() => setHasAudio(mediaStream.getAudioTracks().length > 0)}
-      />
-      {hasAudio && (
-        <div className={css.sound}>
-          <Button onClick={() => setMuted(!muted)}>{muted ? 'Unmute' : 'Mute here'}</Button>
-        </div>
-      )}
-    </>
-  )
-}
-
-function Stats({ stats, mode }) {
-  return (
-    <dl className={css.stats}>
-      <dt>{mode === StreamMode.H264_UDP ? 'H.264 UDP' : 'WebRTC'}</dt>
-      <dd>{stats.fps} fps</dd>
-      <dd>{megabits(stats.bitrateBps)}</dd>
-      <dd>{stats.framesLost} lost</dd>
-      <dd>{stats.path ?? 'path unknown'}</dd>
-      {stats.rttMs !== null && <dd>{stats.rttMs} ms RTT</dd>}
-    </dl>
-  )
-}
-
-function useStats(model, running) {
-  const [stats, setStats] = useState(null)
-  useEffect(() => {
-    if (!running) return undefined
-    let previous = null
-    const timer = setInterval(async () => {
-      const totals = await model.session.readTotals(performance.now())
-      if (!totals) return
-      setStats(summarise(previous, totals))
-      previous = totals
-    }, 1000)
-    return () => {
-      clearInterval(timer)
-      setStats(null)
-    }
-  }, [model, running])
-  return stats
+  // Browsers only autoplay muted video, so sound starts with a click.
+  return <video ref={video} className={css.picture} autoPlay playsInline muted={muted} />
 }

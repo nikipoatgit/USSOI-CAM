@@ -1,0 +1,11 @@
+.values { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; min-height: 28px; }
+.values dt { display: inline; margin-right: 6px; color: var(--text-muted); }
+.values dd { display: inline; color: var(--text-strong); }
+.values .alert { color: var(--red); }
+.stale > div { opacity: 0.6; }
+
+@media (max-width: 480px) {
+  .values { width: 100%; justify-content: space-between; gap: 0 12px; padding: 6px 0 2px; }
+  .values dt { display: block; margin: 0; font-size: 13px; line-height: 1.3; }
+  .stale > span { width: 100%; }
+}

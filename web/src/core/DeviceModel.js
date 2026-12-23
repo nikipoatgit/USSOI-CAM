@@ -54,10 +54,11 @@ export class DeviceModel {
 
   /** Sends a command and logs a failure for the operator. Resolves to its info, or undefined if it failed. */
   async command(label, name, value) {
+    this.#set({ events: this.view.events.map((event) => (event.command === label ? { ...event, retried: true } : event)) })
     try {
       return await this.client.request(name, value)
     } catch (error) {
-      this.#note(Level.ERROR, 'command', `${label} failed: ${error.message}`, error.requestId)
+      this.#note(Level.ERROR, 'command', `${label} failed: ${error.message}`, error.requestId, label)
       return undefined
     }
   }
@@ -122,12 +123,12 @@ export class DeviceModel {
     }
   }
 
-  #note(level, component, message, requestId = '') {
-    this.#addEvent({ atMs: BigInt(Date.now()), level, component, message, requestId })
+  #note(level, component, message, requestId = '', command = undefined) {
+    this.#addEvent({ atMs: BigInt(Date.now()), level, component, message, requestId, command })
   }
 
-  #addEvent({ atMs, level, component, message, requestId }) {
-    const event = { id: this.nextEventId++, atMs: Number(atMs), level, component, message, requestId }
+  #addEvent({ atMs, level, component, message, requestId, command }) {
+    const event = { id: this.nextEventId++, atMs: Number(atMs), level, component, message, requestId, command }
     this.#set({ events: [...this.view.events.slice(1 - MAX_EVENTS), event] })
   }
 

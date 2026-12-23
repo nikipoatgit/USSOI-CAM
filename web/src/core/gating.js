@@ -14,9 +14,10 @@ const STREAM_ACTIVE = [Phase.STARTING, Phase.WAITING_PEER, Phase.LIVE, Phase.STO
  * Drawn only from the phone's own state, never from what was last clicked.
  */
 export function controlReasons({ link, online, role, peerId, state, session }) {
+  const viewer = role === Role.VIEWER
   const general =
     (link !== Link.READY && 'Not connected to the ground station.') ||
-    (role !== Role.OPERATOR && role !== Role.ADMIN && 'Viewers can watch the data but not control the phone.') ||
+    (role !== Role.OPERATOR && role !== Role.ADMIN && 'Viewers can see the data but not the video or the controls.') ||
     (!online && 'The phone is offline.') ||
     null
 
@@ -40,17 +41,21 @@ export function controlReasons({ link, online, role, peerId, state, session }) {
   const webrtcChange = liveChange || (stream.mode !== StreamMode.WEBRTC && 'Only in WebRTC mode.') || null
 
   const recPhase = state?.recording?.phase ?? RecPhase.OFF
+  const recActive = [RecPhase.STARTING, RecPhase.ON, RecPhase.STOPPING].includes(recPhase)
   const recBusy = (recPhase === RecPhase.STARTING || recPhase === RecPhase.STOPPING) && 'The recording is changing.'
 
   return {
     general,
+    viewer,
     startStream,
     takeOver: general || (role !== Role.ADMIN && 'Only an admin can take over.') || (!idle && 'Your own stream is active.') || (!foreign && 'Nobody else is streaming.') || null,
     // Stopping needs no phone: this browser must always be able to let go of its own stream.
     stopStream: (session === Session.STOPPING && 'The stream is stopping.') || (idle && 'You have no stream running.') || null,
-    editStream: !idle ? 'Stop the stream to change this.' : null,
+    editStream: !idle ? 'Stop the video to change this.' : null,
     updateStream: liveChange,
     updateWebrtc: webrtcChange,
+    // The phone opens one camera, for the stream and the recording together.
+    changeCamera: (!idle && webrtcChange) || (recActive && 'The recording is using this camera.') || null,
     startRecording: general || recBusy || (recPhase === RecPhase.ON && 'Already recording.') || null,
     stopRecording: general || recBusy || (recPhase !== RecPhase.ON && 'Not recording.') || null,
     foreign,

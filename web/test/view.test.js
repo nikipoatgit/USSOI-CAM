@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { Link } from '../src/core/ControlClient.js'
 import { explainNoUdpPath, h264Unavailable } from '../src/core/errors.js'
 import { controlReasons } from '../src/core/gating.js'
+import { duration } from '../src/core/format.js'
+import { noticeOf } from '../src/core/notice.js'
 import { Session } from '../src/core/StreamSession.js'
 import { readTotals, summarise } from '../src/core/streamStats.js'
-import { fitVideo, sizesOf } from '../src/core/videoSettings.js'
-import { Role, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import { readings } from '../src/core/telemetry.js'
+import { fitVideo, recordingVideo, sizesOf } from '../src/core/videoSettings.js'
+import { DeviceEvent_Level as Level, RecordingState_Phase as RecPhase, Role, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
 
 const camera = {
   cameraId: '0',
@@ -24,6 +27,13 @@ describe('video settings', () => {
     expect(fitVideo([camera], wanted, false).fps).toBe(60)
     expect(fitVideo([], wanted, false)).toBeNull()
   })
+  it('records like the stream, or with its own size but the same camera', () => {
+    const stream = { cameraId: '0', width: 1280, height: 720, fps: 30, bitrateBps: 0 }
+    const record = { cameraId: 'other', width: 1920, height: 1080, fps: 30 }
+    expect(recordingVideo([camera], { recordOwn: false, record }, stream)).toBe(stream)
+    expect(recordingVideo([camera], { recordOwn: true, record }, stream)).toMatchObject({ cameraId: '0', width: 1920 })
+    expect(recordingVideo([], { recordOwn: true, record }, null)).toBeNull()
+  })
 })
 
 describe('controlReasons', () => {
@@ -34,6 +44,7 @@ describe('controlReasons', () => {
   })
   it('blocks viewers, offline phones and a missing link', () => {
     expect(controlReasons({ ...base, role: Role.VIEWER }).startStream).toMatch(/Viewers/)
+    expect(controlReasons({ ...base, role: Role.UNSPECIFIED }).startStream).toMatch(/Viewers/)
     expect(controlReasons({ ...base, online: false }).startStream).toMatch(/offline/)
     expect(controlReasons({ ...base, link: Link.WAITING_RETRY }).startStream).toMatch(/Not connected/)
   })
@@ -46,6 +57,60 @@ describe('controlReasons', () => {
     const mine = { ...base, session: Session.LIVE }
     expect(controlReasons({ ...mine, state: stream(Phase.LIVE, 'me') })).toMatchObject({ updateStream: null, updateWebrtc: null, stopStream: null })
     expect(controlReasons({ ...mine, state: stream(Phase.LIVE, 'me', StreamMode.H264_UDP) })).toMatchObject({ updateStream: null, updateWebrtc: 'Only in WebRTC mode.' })
+  })
+})
+
+describe('camera choice', () => {
+  const base = { link: Link.READY, online: true, role: Role.OPERATOR, peerId: 'me', state: null, session: Session.IDLE }
+  const reason = (session, mode, recording = RecPhase.OFF) =>
+    controlReasons({ ...base, session, state: { stream: { phase: Phase.LIVE, ownerPeerId: 'me', mode }, recording: { phase: recording } } }).changeCamera
+  it('is free before the start, and while live in WebRTC only', () => {
+    expect(controlReasons(base).changeCamera).toBeNull()
+    expect(reason(Session.LIVE, StreamMode.WEBRTC)).toBeNull()
+    expect(reason(Session.LIVE, StreamMode.H264_UDP)).toMatch(/WebRTC/)
+  })
+  it('is fixed while recording, because the phone opens one camera', () => {
+    expect(reason(Session.LIVE, StreamMode.WEBRTC, RecPhase.ON)).toMatch(/recording/)
+  })
+})
+
+describe('notice', () => {
+  const event = (id, level, message = `m${id}`, component = 'x') => ({ id, level, message, component })
+  it('prefers the newest error over a later warning', () => {
+    const events = [event(1, Level.ERROR), event(2, Level.ERROR), event(3, Level.WARN), event(4, Level.INFO)]
+    expect(noticeOf(events, 0, []).id).toBe(2)
+    expect(noticeOf(events, 2, []).id).toBe(3)
+    expect(noticeOf(events, 4, [])).toBeNull()
+  })
+  it('leaves out what is shown elsewhere', () => {
+    expect(noticeOf([event(1, Level.ERROR, 'Record failed: Full.'), event(2, Level.WARN, 'Offline.', 'phone')], 0, ['Full.'])).toBeNull()
+  })
+  it('forgets a failed command once it is tried again', () => {
+    expect(noticeOf([{ ...event(1, Level.ERROR), retried: true }], 0, [])).toBeNull()
+  })
+})
+
+describe('telemetry', () => {
+  const rates = { networkLabel: 'LTE', uploadBytesPerS: 0, downloadBytesPerS: 0, sessionBytes: 0n }
+  const find = (t, label) => readings({ ...rates, ...t }).find((row) => row.label === label)
+  it('leaves out unknown values', () => {
+    expect(readings(rates).filter((row) => row.key).map((row) => row.value)).toEqual(['LTE'])
+    expect(find({}, 'GPS').value).toBe('no fix')
+  })
+  it('shows the signal of the network in use', () => {
+    expect(find({ cellDbm: -91, wifiDbm: -50 }, 'Signal').value).toBe('LTE -91 dBm')
+    expect(find({ networkLabel: 'Wi-Fi', cellDbm: -91, wifiDbm: -50 }, 'Signal').value).toBe('Wi-Fi -50 dBm')
+  })
+  it('says in words what is wrong', () => {
+    expect(find({ batteryPercent: 15 }, 'Battery')).toMatchObject({ value: '15%, low', alert: true })
+    expect(find({ batteryTempC: 50 }, 'Battery temperature')).toMatchObject({ value: '50.0 °C, hot', alert: true })
+    expect(find({ batteryPercent: 80 }, 'Battery').alert).toBe(false)
+  })
+})
+
+describe('duration', () => {
+  it('counts up like a clock', () => {
+    expect([-5, 7000, 725_000, 3_725_000].map(duration)).toEqual(['0:00', '0:07', '12:05', '1:02:05'])
   })
 })
 

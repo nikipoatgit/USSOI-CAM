@@ -1,0 +1,6 @@
+.notices { grid-area: notices; }
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 16px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .notice { padding: 4px 12px; }
+}

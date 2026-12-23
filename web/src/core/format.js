@@ -15,6 +15,13 @@ export const megabits = (bps) => `${(bps / 1e6).toFixed(1)} Mbps`
 
 export const clock = (ms) => new Date(Number(ms)).toLocaleTimeString([], { hour12: false })
 
+/** 0:07, 12:05 or 1:02:05 */
+export function duration(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, String(seconds % 60).padStart(2, '0')]
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
+}
+
 export function ago(ms, now = Date.now()) {
   if (!ms) return 'never'
   const seconds = Math.max(0, Math.round((now - ms) / 1000))

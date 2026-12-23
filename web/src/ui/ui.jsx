@@ -5,10 +5,10 @@ import { useUser } from '../hooks.js'
 import css from './ui.module.css'
 
 /**
- * `reason` disables the button and says why on hover. An async onClick keeps it disabled until done,
- * so nothing can be sent twice.
+ * `kind` is primary or plain. `reason` disables the button and says why on hover.
+ * An async onClick keeps it disabled until done, so nothing can be sent twice.
  */
-export function Button({ kind, reason, onClick, children, ...rest }) {
+export function Button({ kind, reason, onClick, disabled, children, ...rest }) {
   const [busy, setBusy] = useState(false)
   const click = async () => {
     setBusy(true)
@@ -23,25 +23,14 @@ export function Button({ kind, reason, onClick, children, ...rest }) {
       <button
         type="button"
         className={`${css.button} ${kind ? css[kind] : ''}`}
-        disabled={Boolean(reason) || busy}
+        disabled={Boolean(reason) || disabled || busy}
+        aria-description={reason || undefined}
         onClick={onClick && click}
         {...rest}
       >
         {children}
       </button>
     </span>
-  )
-}
-
-export function Card({ title, extra, children }) {
-  return (
-    <section className={css.card}>
-      <header className={css.cardHead}>
-        <h2>{title}</h2>
-        {extra}
-      </header>
-      <div className={css.cardBody}>{children}</div>
-    </section>
   )
 }
 
@@ -54,9 +43,18 @@ export function Field({ label, children }) {
   )
 }
 
-/** `tone` is good, warn, bad or neutral. */
-export function Badge({ tone = 'neutral', children }) {
-  return <span className={`${css.badge} ${css[tone]}`}>{children}</span>
+export function Check({ label, checked, disabled, onChange }) {
+  return (
+    <label className={css.check}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+      {label}
+    </label>
+  )
+}
+
+/** A dot and a word. `tone` is good, warn, bad or muted. */
+export function State({ tone = 'muted', children }) {
+  return <span className={`${css.state} ${css[tone]}`}>{children}</span>
 }
 
 export function ErrorText({ children }) {
@@ -67,7 +65,36 @@ export function ErrorText({ children }) {
   ) : null
 }
 
+export function Brand() {
+  return (
+    <span className={css.brand}>
+      <img src="/ussoilogo.png" alt="" />
+      USSOI
+    </span>
+  )
+}
+
+/** Without children it shows the brand; a page below home passes its own title and gets a way back. */
 export function TopBar({ children }) {
+  return (
+    <header className={css.topbar}>
+      {children ? (
+        <Link to="/home" className={css.back}>
+          ‹ Phones
+        </Link>
+      ) : (
+        <Link to="/home">
+          <Brand />
+        </Link>
+      )}
+      {children}
+      <span className={css.spacer} />
+      <AccountMenu />
+    </header>
+  )
+}
+
+function AccountMenu() {
   const { user } = useUser()
   const navigate = useNavigate()
   const [error, setError] = useState(null)
@@ -81,19 +108,20 @@ export function TopBar({ children }) {
     }
   }
   return (
-    <header className={css.topbar}>
-      <Link to="/home" className={css.brand}>
-        <img src="/ussoilogo.png" alt="" />
-        USSOI
-      </Link>
-      {children}
-      <span className={css.spacer} />
-      {error && <span className={css.bad}>{error}</span>}
-      {user.role === 'admin' && <Link to="/admin">Admin</Link>}
-      <span className={css.muted}>
-        {user.name} ({user.role})
-      </span>
-      <Button onClick={signOut}>Sign out</Button>
-    </header>
+    <>
+      <button type="button" className={`${css.button} ${css.plain}`} popoverTarget="account">
+        Account
+      </button>
+      <div id="account" popover="auto" className={css.menu}>
+        <p className={css.muted}>
+          {user.name}, {user.role}
+        </p>
+        {user.role === 'admin' && <Link to="/admin">Admin</Link>}
+        <button type="button" onClick={signOut}>
+          Sign out
+        </button>
+        <ErrorText>{error}</ErrorText>
+      </div>
+    </>
   )
 }
