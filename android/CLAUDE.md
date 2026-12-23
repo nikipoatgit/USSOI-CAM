@@ -134,7 +134,7 @@ Rules:
 - `WEBRTC`: library encoder and congestion control, optional audio, at most 60 fps, camera and rotation can change while live.
 - `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio, camera change or rotation. When the channel fills up, `FrameSender` skips to the next keyframe.
 - Stream and recording may run together on one camera. The camera runs at the recording's rate, which must be at least the stream's; the stream drops frames through `FrameRelay`. High-speed sessions use one size for all outputs.
-- Recordings continue in a new file before the 4 GB limit of MP4 (Android 8 and later can switch without a gap, older versions cannot).
+- Recordings continue in a new file before the 4 GB limit of MP4 on Android 8 and later. On Android 7 the recording stops there with an error.
 
 ## Errors and logs
 
