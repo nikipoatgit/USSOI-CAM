@@ -56,6 +56,12 @@ class ConfigTest {
         String message = assertThrows(Config.InvalidConfig.class, () -> Config.parse(p, Map.of())).getMessage();
         assertTrue(message.contains("must not contain data.dir"));
 
+        Path link = Files.createSymbolicLink(dir.resolve("link"), Files.createDirectory(dir.resolve("site")));
+        p.setProperty("web.root", link.toString());
+        p.setProperty("data.dir", link.resolve("new/data").toString());
+        message = assertThrows(Config.InvalidConfig.class, () -> Config.parse(p, Map.of())).getMessage();
+        assertTrue(message.contains("must not contain data.dir"));
+
         Path file = Files.writeString(dir.resolve("server.properties"), "web.root=" + dir);
         message = assertThrows(Config.InvalidConfig.class,
                 () -> Config.load(new String[]{"--config=" + file}, Map.of())).getMessage();

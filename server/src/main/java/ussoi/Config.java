@@ -107,11 +107,13 @@ public record Config(
         return real(path).startsWith(real(folder));
     }
 
+    /** Follows links also when the end of the path does not exist yet, like data.dir at the first start. */
     private static Path real(Path path) {
         try {
             return path.toRealPath();
         } catch (IOException e) {
-            return path.toAbsolutePath().normalize();  // does not exist yet
+            Path full = path.toAbsolutePath().normalize();
+            return full.getParent() == null ? full : real(full.getParent()).resolve(full.getFileName());
         }
     }
 
