@@ -119,10 +119,7 @@ public final class UssoiService extends Service {
 
                     @Override
                     public void onDeviceState(DeviceState next) {
-                        main.post(() -> {
-                            device = next;
-                            SessionStatus.publish(state, problem, device);
-                        });
+                        main.post(() -> onDeviceStateChanged(next));
                     }
                 });
         session.start();
@@ -133,6 +130,7 @@ public final class UssoiService extends Service {
     }
 
     private void onSessionState(State next, String reason) {
+        if (session == null) return; // the service was destroyed
         state = next;
         switch (next) {
             case BACKOFF:
@@ -156,6 +154,12 @@ public final class UssoiService extends Service {
         }
         SessionStatus.publish(state, problem, device);
         notification.update(state, problem);
+    }
+
+    private void onDeviceStateChanged(DeviceState next) {
+        if (session == null) return;
+        device = next;
+        SessionStatus.publish(state, problem, device);
     }
 
     private void requestStop() {
@@ -237,9 +241,10 @@ public final class UssoiService extends Service {
         // Normally the session has ended already; otherwise Android is removing the service.
         if (session != null) {
             session.stop();
+            // What it still reports must not bring back the notification.
+            session = null;
             SessionStatus.publish(State.STOPPED, problem, device);
         }
-        main.removeCallbacksAndMessages(null);
         if (wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();
     }
