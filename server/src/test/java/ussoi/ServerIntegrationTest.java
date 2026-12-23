@@ -571,7 +571,7 @@ class ServerIntegrationTest {
     }
 
     private Http addTurn(String cookie, String name, String url, String username, String password) throws Exception {
-        return postSealed("/api/admin/settings/turn/add", cookie, Map.of("name", name, "url", url, "username", username, "password", password));
+        return postSealed("/api/admin/settings/turn/add", cookie, Map.of("name", name, "urls", List.of(url.split(" ")), "username", username, "password", password));
     }
 
     @Test
@@ -589,14 +589,15 @@ class ServerIntegrationTest {
                 page.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersList());
         assertEquals(0, watcher.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersCount());
 
-        Map<String, String> turn = Map.of("name", "Home", "url", "turn.example.com:3478", "username", "joe", "password", "relay-password");
+        Map<String, Object> turn = Map.of("name", "Home", "urls", List.of("turn.example.com:3478"), "username", "joe", "password", "relay-password");
         assertEquals(400, post("/api/admin/settings/turn/add", admin, turn).status, "only encrypted");
         for (String cookie : new String[]{operator, viewer}) {
             assertEquals(403, addTurn(cookie, "Mine", "turn:mine", "", "x").status);
             assertEquals(403, post("/api/admin/settings/turn/remove", cookie, Map.of("id", 1)).status);
             assertEquals(403, post("/api/admin/settings", cookie, Map.of()).status);
         }
-        assertEquals(400, addTurn(admin, "A", "turn:a b", "", "x").status);
+        assertEquals(400, addTurn(admin, "A", "turn:a/b", "", "x").status, "not an address");
+        assertEquals(400, addTurn(admin, "A", "turn:a turn:b/c", "", "x").status, "every address is checked");
         assertEquals(400, addTurn(admin, "A", "turn:host:99999", "", "x").status);
         assertEquals(400, addTurn(admin, " ", "turn:host", "", "x").status);
         assertEquals(400, addTurn(admin, "x".repeat(33), "turn:host", "", "x").status);
@@ -608,15 +609,16 @@ class ServerIntegrationTest {
         assertEquals(List.of("Config file", "Home"), hello.getTurnServersList().stream().map(TurnServer::getName).toList());
         assertEquals(0, watcher.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getTurnServersCount());
         assertTrue(phone.silentFor(200), "the phone need not know");
-        assertEquals(200, addTurn(admin, "Office", "turns:[::1]:5349", "", "office-secret").status);
+        assertEquals(200, addTurn(admin, "Office", "turns:[::1]:5349?transport=tcp turn:office:80?transport=tcp office:3478", "", "office-secret").status);
 
         JsonNode shown = post("/api/admin/settings", admin, Map.of()).body;
         JsonNode turns = shown.get("turnServers");
         assertEquals(3, turns.size());
-        assertEquals("{\"id\":null,\"name\":\"Config file\",\"url\":\"turn:config.example.com:3478, "
-                + "turns:config.example.com:5349\",\"sharedSecret\":true}", turns.get(0).toString());
+        assertEquals("{\"id\":null,\"name\":\"Config file\",\"sharedSecret\":true,"
+                + "\"urls\":[\"turn:config.example.com:3478\",\"turns:config.example.com:5349\"]}", turns.get(0).toString());
         assertFalse(turns.get(1).get("sharedSecret").asBoolean());
         assertTrue(turns.get(2).get("sharedSecret").asBoolean());
+        assertEquals("[\"turns:[::1]:5349?transport=tcp\",\"turn:office:80?transport=tcp\",\"turn:office:3478\"]", turns.get(2).get("urls").toString());
         for (String secret : List.of("joe", "relay-password", "office-secret", "config-secret")) assertFalse(shown.toString().contains(secret));
 
         for (int i = 3; i <= 5; i++) assertEquals(200, addTurn(admin, "T" + i, "turn:host", "", "x").status);

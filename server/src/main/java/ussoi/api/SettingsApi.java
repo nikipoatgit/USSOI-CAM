@@ -19,6 +19,7 @@ import ussoi.http.Call;
 import ussoi.http.Reply;
 import ussoi.http.Routes;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
@@ -31,6 +32,7 @@ public final class SettingsApi {
     private static final int MAX_KEEP_DAYS = 365;
     /** Browsers get slow with more. */
     private static final int MAX_TURN_SERVERS = 5;
+    private static final int MAX_ADDRESSES = 10;
     private static final int MAX_TURN_NAME = 32;
     /** Other entries of the same menu. */
     private static final List<String> RESERVED_NAMES = List.of(IceServers.CONFIG_NAME, "Automatic", "None");
@@ -69,12 +71,12 @@ public final class SettingsApi {
             ObjectNode result = Reply.object().put("logTelemetry", logs.telemetry()).put("keepDays", logs.keepDays());
             ArrayNode turn = result.putArray("turnServers");
             if (!ice.turnUrlsOfConfig().isEmpty()) {
-                turn.addObject().putNull("id").put("name", IceServers.CONFIG_NAME)
-                        .put("url", String.join(", ", ice.turnUrlsOfConfig())).put("sharedSecret", true);
+                ice.turnUrlsOfConfig().forEach(turn.addObject().putNull("id").put("name", IceServers.CONFIG_NAME)
+                        .put("sharedSecret", true).putArray("urls")::add);
             }
             for (Turn t : added) {
-                turn.addObject().put("id", t.id()).put("name", t.name()).put("url", t.url())
-                        .put("sharedSecret", t.username().isEmpty());
+                t.urls().forEach(turn.addObject().put("id", t.id()).put("name", t.name())
+                        .put("sharedSecret", t.username().isEmpty()).putArray("urls")::add);
             }
             return Reply.of(result);
         });
@@ -97,12 +99,12 @@ public final class SettingsApi {
 
     private CompletableFuture<Reply> addTurn(Call call) {
         String name = call.text("name", MAX_TURN_NAME);
-        String url = turnUrl(call.text("url", 255));
+        List<String> urls = turnUrls(call.body().path("urls"));
         String username = call.body().path("username").asText("").strip();
         if (!username.equals(Text.clean(username, 256))) throw new ApiException(400, "The user name is not valid.");
         String password = call.raw("password", UserApi.MAX_PASSWORD);
         if (RESERVED_NAMES.stream().anyMatch(name::equalsIgnoreCase)) throw nameTaken();
-        return settings.addTurnServer(name, url, username, password, MAX_TURN_SERVERS).thenCompose(result -> switch (result) {
+        return settings.addTurnServer(name, urls, username, password, MAX_TURN_SERVERS).thenCompose(result -> switch (result) {
             case NAME_TAKEN -> throw nameTaken();
             case TOO_MANY -> throw new ApiException(409, "There can be at most " + MAX_TURN_SERVERS + " TURN servers.");
             case DONE -> {
@@ -133,8 +135,18 @@ public final class SettingsApi {
         });
     }
 
+    private static List<String> turnUrls(JsonNode typed) {
+        if (!typed.isArray() || typed.isEmpty() || typed.size() > MAX_ADDRESSES) {
+            throw new ApiException(400, "A TURN server needs 1 to " + MAX_ADDRESSES + " addresses.");
+        }
+        List<String> urls = new ArrayList<>();
+        typed.forEach(url -> urls.add(turnUrl(url.asText().strip())));
+        return urls.stream().distinct().toList();
+    }
+
     /** Also accepts an address without "turn:". */
     static String turnUrl(String typed) {
+        if (typed.length() > 255) throw new ApiException(400, "An address is too long.");
         String url = typed.matches("(?i)turns?:.*") ? typed : "turn:" + typed;
         url = url.replaceFirst("(?i)^(turns?):(//)?", "$1:");
         url = url.substring(0, url.indexOf(':')).toLowerCase(java.util.Locale.ROOT) + url.substring(url.indexOf(':'));

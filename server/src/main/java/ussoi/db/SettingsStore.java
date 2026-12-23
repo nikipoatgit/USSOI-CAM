@@ -11,8 +11,8 @@ public final class SettingsStore {
     /** For all phones. keepDays counts for telemetry and events alike. */
     public record Logs(boolean telemetry, int keepDays) {}
 
-    /** Without a username the password is the shared secret of a coturn server. */
-    public record Turn(long id, String name, String url, String username, String password) {
+    /** One server, which may have several addresses. Without a username the password is the shared secret of a coturn server. */
+    public record Turn(long id, String name, List<String> urls, String username, String password) {
         /** The generated one would print the password. */
         @Override
         public String toString() {
@@ -62,19 +62,19 @@ public final class SettingsStore {
     }
 
     public CompletableFuture<List<Turn>> turnServers() {
-        return db.call(c -> Sql.list(c, rs -> new Turn(rs.getLong("id"), rs.getString("name"), rs.getString("url"),
+        return db.call(c -> Sql.list(c, rs -> new Turn(rs.getLong("id"), rs.getString("name"), rs.getString("url").lines().toList(),
                         rs.getString("username"), rs.getString("password")),
                 "SELECT * FROM turn_servers WHERE workspace_id=? ORDER BY id", workspace));
     }
 
-    public CompletableFuture<Adding> addTurnServer(String name, String url, String username, String password, int max) {
+    public CompletableFuture<Adding> addTurnServer(String name, List<String> urls, String username, String password, int max) {
         return db.call(c -> {
             if (count(c, "SELECT count(*) FROM turn_servers WHERE workspace_id=? AND name=?", workspace, name) > 0) {
                 return Adding.NAME_TAKEN;
             }
             if (count(c, "SELECT count(*) FROM turn_servers WHERE workspace_id=?", workspace) >= max) return Adding.TOO_MANY;
             Sql.update(c, "INSERT INTO turn_servers(workspace_id,name,url,username,password) VALUES(?,?,?,?,?)",
-                    workspace, name, url, username, password);
+                    workspace, name, String.join("\n", urls), username, password); // a url has no line break
             return Adding.DONE;
         });
     }

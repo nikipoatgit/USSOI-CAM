@@ -25,6 +25,7 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/core/gating.js` | Why each control is disabled, as operator text |
 | `src/core/notice.js` | Which event shows by itself above the controls |
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
+| `src/core/turnAddress.js` | TURN addresses with their transport (UDP, TCP, TLS), also out of a pasted text |
 | `src/core/logs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |
 | `src/core/roomAccess.js` | Which rooms a user may enter: the admin's choice as request fields, and in words |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |

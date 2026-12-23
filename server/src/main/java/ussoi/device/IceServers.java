@@ -91,8 +91,8 @@ public final class IceServers {
     }
 
     private IceServer credentials(Turn turn, String peerId) {
-        if (turn.username().isEmpty()) return withSecret(List.of(turn.url()), turn.password(), peerId);
-        return IceServer.newBuilder().addUrls(turn.url()).setUsername(turn.username()).setCredential(turn.password()).build();
+        if (turn.username().isEmpty()) return withSecret(turn.urls(), turn.password(), peerId);
+        return IceServer.newBuilder().addAllUrls(turn.urls()).setUsername(turn.username()).setCredential(turn.password()).build();
     }
 
     private IceServer withSecret(List<String> urls, String secret, String peerId) {

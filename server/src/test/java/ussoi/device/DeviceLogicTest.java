@@ -108,7 +108,7 @@ class DeviceLogicTest {
     @Test
     void everyChoiceGivesItsOwnServersAndNoOther() {
         IceServers ice = new IceServers(List.of("stun:s"), List.of("turn:c1", "turn:c2"), "secret", () -> 0);
-        ice.setAdded(List.of(new Turn(3, "Home", "turn:h", "joe", "fixed"), new Turn(12, "Office", "turn:o", "", "other")));
+        ice.setAdded(List.of(new Turn(3, "Home", List.of("turn:h"), "joe", "fixed"), new Turn(12, "Office", List.of("turn:o"), "", "other")));
         assertEquals(List.of("stun:s", "turn:c1", "turn:c2", "turn:h", "turn:o"), urls(ice, "auto"));
         assertEquals(List.of("stun:s"), urls(ice, "none"));
         assertEquals(List.of("stun:s", "turn:c1", "turn:c2"), urls(ice, "config"));

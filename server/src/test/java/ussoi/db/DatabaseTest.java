@@ -137,10 +137,10 @@ class DatabaseTest {
             SettingsStore settings = settings(db);
             settings.load();
             assertEquals(new SettingsStore.Logs(false, 30), settings.logs());
-            assertEquals(List.of(new Turn(2, "TURN 2", "turn:a", "joe", "p"), new Turn(7, "TURN 7", "turn:b", "", "s")),
+            assertEquals(List.of(new Turn(2, "TURN 2", List.of("turn:a"), "joe", "p"), new Turn(7, "TURN 7", List.of("turn:b"), "", "s")),
                     settings.turnServers().join());
             assertEquals("TURN 7", settings.removeTurnServer(7).join().orElseThrow());
-            assertEquals(Adding.DONE, settings.addTurnServer("new", "turn:c", "", "s", 5).join());
+            assertEquals(Adding.DONE, settings.addTurnServer("new", List.of("turn:c"), "", "s", 5).join());
             assertEquals(8, settings.turnServers().join().getLast().id(), "a removed id is not used again");
         }
     }
@@ -154,11 +154,11 @@ class DatabaseTest {
             SettingsStore other = new SettingsStore(db, 2);
             assertEquals(1, db.currentWorkspace().join());
 
-            assertEquals(Adding.DONE, mine.addTurnServer("Home", "turn:a", "", "s", 1).join());
-            assertEquals(Adding.NAME_TAKEN, mine.addTurnServer("hOME", "turn:b", "", "s", 5).join());
-            assertEquals(Adding.TOO_MANY, mine.addTurnServer("Two", "turn:b", "", "s", 1).join());
+            assertEquals(Adding.DONE, mine.addTurnServer("Home", List.of("turn:a"), "", "s", 1).join());
+            assertEquals(Adding.NAME_TAKEN, mine.addTurnServer("hOME", List.of("turn:b"), "", "s", 5).join());
+            assertEquals(Adding.TOO_MANY, mine.addTurnServer("Two", List.of("turn:b"), "", "s", 1).join());
             assertTrue(other.turnServers().join().isEmpty());
-            assertEquals(Adding.DONE, other.addTurnServer("Home", "turn:c", "", "s", 1).join());
+            assertEquals(Adding.DONE, other.addTurnServer("Home", List.of("turn:c"), "", "s", 1).join());
             assertTrue(other.removeTurnServer(mine.turnServers().join().getFirst().id()).join().isEmpty());
             assertEquals(1, mine.turnServers().join().size());
 
@@ -178,7 +178,7 @@ class DatabaseTest {
         try (Database db = new Database()) {
             db.open(dir);
             SettingsStore settings = settings(db);
-            settings.addTurnServer("a", "turn:a", "joe", "relay-password-1", 5).join();
+            settings.addTurnServer("a", List.of("turn:a"), "joe", "relay-password-1", 5).join();
             assertTrue(anyFileContains(dir, "relay-password-1"));
             settings.removeTurnServer(settings.turnServers().join().getFirst().id()).join();
             assertFalse(anyFileContains(dir, "relay-password-1"));

@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { api } from '../../api.js'
+import { MAX_ADDRESSES, TRANSPORTS, addressesIn, describe, urlOf } from '../../core/turnAddress.js'
 import { useApi, useRemove } from '../../hooks.js'
 import ApiForm from '../../ui/ApiForm.jsx'
 import { Button, Check, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
+import css from './Settings.module.css'
 
 const DAYS = [7, 14, 30, 90, 365]
 
@@ -72,9 +74,8 @@ function TurnServers({ servers, reload }) {
           <li key={server.id ?? 'config'} className={ui.row}>
             <span className={ui.rowMain}>
               <strong>{server.name}</strong>
-              <small>
-                {server.url.replace(/\bturn:/g, '')} · {loginOf(server)}
-              </small>
+              <small>{server.urls.map(describe).join(', ')}</small>
+              <small>{loginOf(server)}</small>
             </span>
             {server.id !== null && (
               <Button kind="plain" aria-label={`Remove ${server.name}`} onClick={() => remove(`Remove "${server.name}"?`, { id: server.id })}>
@@ -85,25 +86,74 @@ function TurnServers({ servers, reload }) {
         ))}
       </ul>
       {adding ? (
-        <ApiForm label="Add TURN server" path="/api/admin/settings/turn/add" onDone={reload} onClose={() => setAdding(false)}>
-          <Field label="Name">
-            <input name="name" maxLength={32} required autoFocus />
-          </Field>
-          <Field label="Address, like turn.example.com:3478">
-            <input name="url" autoCapitalize="none" spellCheck="false" required />
-          </Field>
-          <Field label="User name, empty for a shared secret">
-            <input name="username" autoCapitalize="none" spellCheck="false" />
-          </Field>
-          <Field label="Password or shared secret">
-            <input name="password" type="password" autoComplete="new-password" required />
-          </Field>
-        </ApiForm>
+        <AddTurnServer onDone={reload} onClose={() => setAdding(false)} />
       ) : (
         <div>
           <Button onClick={() => setAdding(true)}>Add TURN server</Button>
         </div>
       )}
     </section>
+  )
+}
+
+function AddTurnServer({ onDone, onClose }) {
+  const [addresses, setAddresses] = useState([{ host: '', transport: 'udp' }])
+  return (
+    <ApiForm label="Add TURN server" path="/api/admin/settings/turn/add" fixed={{ urls: addresses.map(urlOf) }} onDone={onDone} onClose={onClose}>
+      <Field label="Name">
+        <input name="name" maxLength={32} required autoFocus />
+      </Field>
+      <Addresses addresses={addresses} onChange={setAddresses} />
+      <Field label="User name, empty for a shared secret">
+        <input name="username" autoCapitalize="none" spellCheck="false" />
+      </Field>
+      <Field label="Password or shared secret">
+        <input name="password" type="password" autoComplete="new-password" required />
+      </Field>
+    </ApiForm>
+  )
+}
+
+/** All with the same login. Pasting a text with several TURN addresses fills a row for each. */
+function Addresses({ addresses, onChange }) {
+  const change = (index, part) => onChange(addresses.map((address, i) => (i === index ? { ...address, ...part } : address)))
+  const paste = (index) => (event) => {
+    const found = addressesIn(event.clipboardData.getData('text'))
+    if (!found.length) return
+    event.preventDefault()
+    onChange(addresses.toSpliced(index, 1, ...found).slice(0, MAX_ADDRESSES))
+  }
+  return (
+    <div className={css.addresses} role="group" aria-label="Addresses">
+      <span>Addresses, like turn.example.com:3478</span>
+      {addresses.map(({ host, transport }, i) => (
+        <div key={i}>
+          <input
+            aria-label={`Address ${i + 1}`}
+            value={host}
+            autoCapitalize="none"
+            spellCheck="false"
+            required
+            onChange={(event) => change(i, { host: event.target.value })}
+            onPaste={paste(i)}
+          />
+          <select aria-label={`Transport ${i + 1}`} value={transport} onChange={(event) => change(i, { transport: event.target.value })}>
+            {Object.entries(TRANSPORTS).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </select>
+          {addresses.length > 1 && (
+            <Button kind="plain" aria-label={`Remove address ${i + 1}`} onClick={() => onChange(addresses.toSpliced(i, 1))}>
+              ×
+            </Button>
+          )}
+        </div>
+      ))}
+      {addresses.length < MAX_ADDRESSES && (
+        <Button onClick={() => onChange([...addresses, { host: '', transport: 'udp' }])}>+ Add address</Button>
+      )}
+    </div>
   )
 }
