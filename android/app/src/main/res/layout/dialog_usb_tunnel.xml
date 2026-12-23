@@ -1,34 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:paddingHorizontal="24dp"
-    android:paddingTop="16dp">
+    android:layout_height="wrap_content">
 
-    <Spinner
-        android:id="@+id/device"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:contentDescription="@string/usb_device" />
-
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:labelFor="@id/baudRate"
-        android:text="@string/baud_rate" />
+        android:orientation="vertical"
+        android:paddingHorizontal="24dp">
 
-    <Spinner
-        android:id="@+id/baudRate"
-        android:layout_width="match_parent"
-        android:layout_height="48dp" />
+        <TextView
+            style="@style/Label"
+            android:labelFor="@id/device"
+            android:text="@string/usb_device" />
 
-    <EditText
-        android:id="@+id/name"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:hint="@string/tunnel_name"
-        android:importantForAutofill="no"
-        android:inputType="text" />
-</LinearLayout>
+        <Spinner
+            android:id="@+id/device"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp" />
+
+        <TextView
+            style="@style/Label"
+            android:layout_marginTop="8dp"
+            android:labelFor="@id/baudRate"
+            android:text="@string/baud_rate" />
+
+        <Spinner
+            android:id="@+id/baudRate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp" />
+
+        <TextView
+            style="@style/Label"
+            android:layout_marginTop="8dp"
+            android:labelFor="@id/name"
+            android:text="@string/tunnel_name" />
+
+        <EditText
+            android:id="@+id/name"
+            style="@style/Field"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:saveEnabled="true" />
+    </LinearLayout>
+</ScrollView>

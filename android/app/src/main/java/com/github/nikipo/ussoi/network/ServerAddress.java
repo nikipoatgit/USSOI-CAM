@@ -1,9 +1,16 @@
 package com.github.nikipo.ussoi.network;
 
+import java.util.regex.Pattern;
+
 import okhttp3.HttpUrl;
 
 /** The server address as typed by the user, made usable. */
 public final class ServerAddress {
+
+    /** Hosts that only the local network can reach: private IPv4 and IPv6 addresses and mDNS names. */
+    private static final Pattern LOCAL_HOST = Pattern.compile(
+            "localhost|.+\\.local|(10|127)(\\.\\d+){3}|(192\\.168|169\\.254|172\\.(1[6-9]|2\\d|3[01]))(\\.\\d+){2}"
+                    + "|::1|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*");
 
     private final HttpUrl base;
 
@@ -21,8 +28,16 @@ public final class ServerAddress {
         return new ServerAddress(url.newBuilder().query(null).fragment(null).username("").password("").build());
     }
 
-    public boolean isEncrypted() {
-        return base.isHttps();
+    /** Whether both texts lead to the same server. */
+    public static boolean same(String one, String other) {
+        ServerAddress a = parse(one);
+        ServerAddress b = parse(other);
+        return a != null && b != null && a.base.equals(b.base);
+    }
+
+    /** True if the traffic is readable for others and leaves the local network. */
+    public boolean isExposed() {
+        return !base.isHttps() && !LOCAL_HOST.matcher(base.host()).matches();
     }
 
     public HttpUrl login() {

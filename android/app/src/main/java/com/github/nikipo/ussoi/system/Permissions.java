@@ -8,9 +8,12 @@ import android.os.Build;
 import androidx.core.content.ContextCompat;
 
 import com.github.nikipo.ussoi.R;
+import com.github.nikipo.ussoi.tunnel.TunnelConfig;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import ussoi.v1.TunnelState;
 
 /** The runtime permissions the app uses, and what is lost without each. */
 public final class Permissions {
@@ -30,9 +33,10 @@ public final class Permissions {
     private Permissions() {
     }
 
-    public static List<Need> missing(Context context) {
+    /** @param tunnels the selected ones: Bluetooth matters only if one of them uses it */
+    public static List<Need> missing(Context context, List<TunnelConfig> tunnels) {
         List<Need> missing = new ArrayList<>();
-        for (Need need : all()) {
+        for (Need need : all(usesBluetooth(tunnels))) {
             boolean granted = false;
             // For location, approximate access already helps and is handled below; the other groups have one name.
             for (String name : need.names) granted |= has(context, name);
@@ -55,13 +59,18 @@ public final class Permissions {
                 || has(context, Manifest.permission.ACCESS_COARSE_LOCATION);
     }
 
-    private static List<Need> all() {
+    private static boolean usesBluetooth(List<TunnelConfig> tunnels) {
+        for (TunnelConfig tunnel : tunnels) if (tunnel.kind == TunnelState.Kind.KIND_BLUETOOTH) return true;
+        return false;
+    }
+
+    private static List<Need> all(boolean bluetooth) {
         List<Need> needs = new ArrayList<>();
         needs.add(new Need(R.string.perm_camera, R.string.perm_camera_why, Manifest.permission.CAMERA));
         needs.add(new Need(R.string.perm_microphone, R.string.perm_microphone_why, Manifest.permission.RECORD_AUDIO));
         needs.add(new Need(R.string.perm_location, R.string.perm_location_why,
                 Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (bluetooth && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             needs.add(new Need(R.string.perm_bluetooth, R.string.perm_bluetooth_why,
                     Manifest.permission.BLUETOOTH_CONNECT));
         }

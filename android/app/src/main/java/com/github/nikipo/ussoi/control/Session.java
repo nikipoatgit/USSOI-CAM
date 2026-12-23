@@ -42,6 +42,9 @@ public final class Session {
     public interface Listener {
         /** Called on the control thread. After STOPPED there are no more calls. */
         void onState(ConnectionFsm.State state, String reason);
+
+        /** Called on the control thread at the start and on every change of stream, recording or tunnels. */
+        void onDeviceState(DeviceState state);
     }
 
     private static final long TELEMETRY_MS = 2_000;
@@ -109,6 +112,7 @@ public final class Session {
 
     public void start() {
         control.post(() -> {
+            listener.onDeviceState(state);
             network.start();
             telemetry.start();
             fsm.start();
@@ -219,6 +223,7 @@ public final class Session {
     private void updateState(DeviceState next) {
         if (next.equals(state)) return;
         state = next;
+        listener.onDeviceState(state);
         if (fsm.state() == ConnectionFsm.State.ONLINE) send(Envelope.newBuilder().setDeviceState(state));
         else if (fsm.state() == ConnectionFsm.State.REJECTED) stopUnlessRecording();
     }

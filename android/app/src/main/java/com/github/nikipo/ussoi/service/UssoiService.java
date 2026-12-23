@@ -24,6 +24,8 @@ import com.github.nikipo.ussoi.system.Permissions;
 
 import java.util.Collections;
 
+import ussoi.v1.DeviceState;
+
 /** Keeps one {@link Session} running in the foreground. Everything here runs on the main thread. */
 public final class UssoiService extends Service {
 
@@ -41,6 +43,7 @@ public final class UssoiService extends Service {
     private boolean limited;
     private State state = State.IDLE;
     private String problem = "";
+    private DeviceState device = DeviceState.getDefaultInstance();
 
     public static void start(Context context) {
         ContextCompat.startForegroundService(context, new Intent(context, UssoiService.class).setAction(ACTION_START));
@@ -96,18 +99,32 @@ public final class UssoiService extends Service {
             return;
         }
         Settings settings = Settings.get(this);
-        String missing = SessionConfig.problem(settings);
+        SessionConfig.Missing missing = SessionConfig.missing(settings);
         if (missing != null) {
-            end(missing);
+            end(missing.message);
             return;
         }
         if (!afterProcessEnd) settings.setOpenTunnels(Collections.emptySet());
         notification.clearStopped();
         wakeLock.acquire();
+        state = State.IDLE;
         problem = "";
         refused = false;
         session = new Session(this, SessionConfig.from(settings), settings, afterProcessEnd,
-                (next, reason) -> main.post(() -> onSessionState(next, reason)));
+                new Session.Listener() {
+                    @Override
+                    public void onState(State next, String reason) {
+                        main.post(() -> onSessionState(next, reason));
+                    }
+
+                    @Override
+                    public void onDeviceState(DeviceState next) {
+                        main.post(() -> {
+                            device = next;
+                            SessionStatus.publish(state, problem, device);
+                        });
+                    }
+                });
         session.start();
         if (limited) {
             session.warn("Android restarted the app in the background. Camera, sound and location work again after "
@@ -137,7 +154,7 @@ public final class UssoiService extends Service {
                 return;
             default:
         }
-        SessionStatus.publish(state, problem);
+        SessionStatus.publish(state, problem, device);
         notification.update(state, problem);
     }
 
@@ -154,7 +171,7 @@ public final class UssoiService extends Service {
     private void onSessionEnded() {
         session = null;
         stopping = false;
-        SessionStatus.publish(State.STOPPED, problem);
+        SessionStatus.publish(State.STOPPED, problem, device);
         if (startAgain) {
             startAgain = false;
             startSession(false);
@@ -166,7 +183,7 @@ public final class UssoiService extends Service {
 
     private void end(String reason) {
         AppLog.w("service", "ended: " + reason);
-        SessionStatus.publish(State.STOPPED, reason);
+        SessionStatus.publish(State.STOPPED, reason, device);
         notification.showStopped(reason);
         leave();
     }
@@ -220,7 +237,7 @@ public final class UssoiService extends Service {
         // Normally the session has ended already; otherwise Android is removing the service.
         if (session != null) {
             session.stop();
-            SessionStatus.publish(State.STOPPED, problem);
+            SessionStatus.publish(State.STOPPED, problem, device);
         }
         main.removeCallbacksAndMessages(null);
         if (wakeLock.isHeld()) wakeLock.release();

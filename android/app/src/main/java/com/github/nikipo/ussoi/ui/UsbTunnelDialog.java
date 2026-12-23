@@ -76,7 +76,7 @@ public final class UsbTunnelDialog extends DialogFragment {
         tunnels.add(TunnelConfig.usb(tunnels, name, device.getVendorId(), device.getProductId(),
                 device.getSerialNumber(), baudRate));
         settings.setTunnels(tunnels);
-        ((MainActivity) requireActivity()).showTunnels();
+        ((SettingsActivity) requireActivity()).showTunnels();
     }
 
     private <T> ArrayAdapter<T> adapter(List<T> items) {

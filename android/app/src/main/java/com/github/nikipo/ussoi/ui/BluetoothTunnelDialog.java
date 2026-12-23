@@ -67,6 +67,6 @@ public final class BluetoothTunnelDialog extends DialogFragment {
         List<TunnelConfig> tunnels = settings.tunnels();
         tunnels.add(choice);
         settings.setTunnels(tunnels);
-        ((MainActivity) requireActivity()).showTunnels();
+        ((SettingsActivity) requireActivity()).showTunnels();
     }
 }

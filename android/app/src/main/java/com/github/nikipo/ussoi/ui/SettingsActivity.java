@@ -1,0 +1,192 @@
+package com.github.nikipo.ussoi.ui;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+
+import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.github.nikipo.ussoi.BuildConfig;
+import com.github.nikipo.ussoi.R;
+import com.github.nikipo.ussoi.databinding.ActivitySettingsBinding;
+import com.github.nikipo.ussoi.databinding.RowActionBinding;
+import com.github.nikipo.ussoi.logging.AppLog;
+import com.github.nikipo.ussoi.network.VersionChecker;
+import com.github.nikipo.ussoi.service.SessionStatus;
+import com.github.nikipo.ussoi.service.UssoiService;
+import com.github.nikipo.ussoi.storage.Settings;
+import com.github.nikipo.ussoi.storage.StorageFolder;
+import com.github.nikipo.ussoi.system.Permissions;
+import com.github.nikipo.ussoi.tunnel.TunnelConfig;
+import com.google.android.material.snackbar.Snackbar;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import ussoi.v1.TunnelState;
+
+/** What is rarely needed, and what needs attention. */
+public final class SettingsActivity extends AppCompatActivity {
+
+    private ActivitySettingsBinding view;
+    private Settings settings;
+    private StorageFolder folder;
+    private boolean running;
+
+    private final ActivityResultLauncher<String[]> permissions = registerForActivityResult(
+            new ActivityResultContracts.RequestMultiplePermissions(), this::onPermissionsAnswered);
+    private final ActivityResultLauncher<Uri> folderPicker = registerForActivityResult(
+            new ActivityResultContracts.OpenDocumentTree(), this::onFolderPicked);
+
+    @Override
+    protected void onCreate(@Nullable Bundle state) {
+        super.onCreate(state);
+        EdgeToEdge.enable(this);
+        view = ActivitySettingsBinding.inflate(getLayoutInflater());
+        setContentView(view.getRoot());
+        Screens.keepClearOfSystemBars(view.getRoot());
+        settings = Settings.get(this);
+        folder = new StorageFolder(this, settings);
+
+        view.back.setOnClickListener(v -> finish());
+        Screens.bind(view.phoneName, settings.phoneName(), settings::setPhoneName);
+        view.folder.action.setText(R.string.change);
+        view.folder.detail.setVisibility(View.GONE);
+        view.folder.action.setOnClickListener(v -> folderPicker.launch(null));
+        view.addUsb.setOnClickListener(v -> new UsbTunnelDialog().show(getSupportFragmentManager(), UsbTunnelDialog.TAG));
+        view.addBluetooth.setOnClickListener(v -> addBluetooth());
+        view.keepScreenOn.setSaveEnabled(false);
+        view.keepScreenOn.setChecked(settings.keepScreenOn());
+        view.keepScreenOn.setOnCheckedChangeListener((button, on) -> {
+            settings.setKeepScreenOn(on);
+            Screens.keepScreenOn(this, on);
+        });
+        Screens.keepScreenOn(this, settings.keepScreenOn());
+        view.version.setText(getString(R.string.version, BuildConfig.VERSION_NAME));
+        VersionChecker.check(BuildConfig.VERSION_NAME, newer -> runOnUiThread(() ->
+                view.version.setText(getString(R.string.version_update, BuildConfig.VERSION_NAME, newer))));
+        SessionStatus.current().observe(this, this::showStatus);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        showNeeds();
+        // A permission may just have been granted, and only a visible app may add it to a running service.
+        if (running) UssoiService.refresh(this);
+    }
+
+    private void showStatus(SessionStatus status) {
+        running = status.isRunning();
+        view.lockedHint.setVisibility(running ? View.VISIBLE : View.GONE);
+        for (View control : Arrays.asList(view.phoneName, view.addUsb, view.addBluetooth)) {
+            control.setEnabled(!running);
+        }
+        showTunnels();
+    }
+
+    void showTunnels() {
+        List<TunnelConfig> tunnels = settings.tunnels();
+        view.tunnels.removeAllViews();
+        view.noTunnels.setVisibility(tunnels.isEmpty() ? View.VISIBLE : View.GONE);
+        for (TunnelConfig tunnel : tunnels) {
+            String detail = tunnel.kind == TunnelState.Kind.KIND_USB
+                    ? getString(R.string.usb_detail, tunnel.baudRate)
+                    : getString(R.string.bluetooth_detail, tunnel.address);
+            RowActionBinding row = RowActionBinding.inflate(getLayoutInflater(), view.tunnels, true);
+            row.title.setText(tunnel.name);
+            row.detail.setText(detail);
+            row.action.setText(R.string.remove);
+            row.action.setEnabled(!running);
+            row.action.setOnClickListener(v -> remove(tunnel.id));
+        }
+    }
+
+    private void remove(String tunnelId) {
+        List<TunnelConfig> kept = new ArrayList<>();
+        for (TunnelConfig tunnel : settings.tunnels()) if (!tunnel.id.equals(tunnelId)) kept.add(tunnel);
+        settings.setTunnels(kept);
+        showTunnels();
+        showNeeds();
+    }
+
+    private void addBluetooth() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && !Permissions.has(this, Manifest.permission.BLUETOOTH_CONNECT)) {
+            permissions.launch(new String[]{Manifest.permission.BLUETOOTH_CONNECT});
+            return;
+        }
+        new BluetoothTunnelDialog().show(getSupportFragmentManager(), BluetoothTunnelDialog.TAG);
+    }
+
+    /** Lists everything that is missing, with what it is for and a button to fix it. */
+    private void showNeeds() {
+        Needs needs = Needs.of(this);
+        view.needs.removeAllViews();
+        if (needs.folder) {
+            addNeed(R.string.recordings_folder, R.string.need_folder_why, R.string.choose,
+                    () -> folderPicker.launch(null));
+        }
+        for (Permissions.Need need : needs.permissions) {
+            addNeed(need.title, need.reason, R.string.allow, () -> permissions.launch(need.names));
+        }
+        if (needs.backgroundUse) {
+            addNeed(R.string.need_battery, R.string.need_battery_why, R.string.allow, this::askForBackgroundUse);
+        }
+        view.needsHeading.setVisibility(needs.count() == 0 ? View.GONE : View.VISIBLE);
+        int folderShown = needs.folder ? View.GONE : View.VISIBLE;
+        view.folderHeading.setVisibility(folderShown);
+        view.folder.getRoot().setVisibility(folderShown);
+        view.folder.title.setText(folder.name());
+    }
+
+    private void addNeed(int title, int reason, int action, Runnable fix) {
+        RowActionBinding row = RowActionBinding.inflate(getLayoutInflater(), view.needs, true);
+        row.title.setText(title);
+        row.detail.setText(reason);
+        row.action.setText(action);
+        // TalkBack reads the button alone, and there are several with the same word.
+        row.action.setContentDescription(getString(action) + ", " + getString(title));
+        row.action.setOnClickListener(v -> fix.run());
+    }
+
+    // A drone link has to survive a dark screen for a whole flight, which is what this setting is for.
+    @SuppressLint("BatteryLife")
+    private void askForBackgroundUse() {
+        startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri()));
+    }
+
+    private void onPermissionsAnswered(Map<String, Boolean> answers) {
+        showNeeds();
+        for (Map.Entry<String, Boolean> answer : answers.entrySet()) {
+            if (!answer.getValue() && !shouldShowRequestPermissionRationale(answer.getKey())) {
+                Snackbar.make(view.getRoot(), R.string.permission_in_settings, Snackbar.LENGTH_LONG)
+                        .setAction(R.string.open_settings, v -> startActivity(new Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri())))
+                        .show();
+                return;
+            }
+        }
+    }
+
+    private void onFolderPicked(@Nullable Uri tree) {
+        if (tree == null) return;
+        folder.choose(tree);
+        AppLog.onFolderChanged();
+        showNeeds();
+    }
+
+    private Uri packageUri() {
+        return Uri.parse("package:" + getPackageName());
+    }
+}

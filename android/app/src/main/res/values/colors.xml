@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Greys carry the design. Focus is for keyboard focus only; live, attention and error say something about state. -->
 <resources>
-    <color name="primary">#00658F</color>
-    <color name="on_primary">#FFFFFF</color>
-    <color name="primary_container">#C7E7FF</color>
-    <color name="on_primary_container">#001E2E</color>
-    <color name="secondary_container">#D3E5F5</color>
-    <color name="on_secondary_container">#0B1D29</color>
-    <color name="background">#F8FAFD</color>
-    <color name="on_background">#191C1E</color>
-    <color name="surface_variant">#E6ECF2</color>
-    <color name="on_surface_variant">#41484D</color>
-    <color name="outline">#71787E</color>
+    <color name="background">#FFFFFF</color>
+    <color name="line">#E4E6E9</color>
+    <color name="text">#222222</color>
+    <color name="text_secondary">#666666</color>
+    <color name="control">#F3F4F6</color>
+    <color name="control_pressed">#DFE2E6</color>
+    <color name="main_action">#3C4043</color>
+    <color name="on_main_action">#FFFFFF</color>
+    <color name="focus">#2E86DE</color>
+    <color name="live">#1B7F3B</color>
+    <color name="attention">#8A5A00</color>
+    <color name="error">#B3261E</color>
 </resources>

@@ -24,8 +24,11 @@ public final class StorageFolder {
         settings.setFolderUri(tree.toString());
     }
 
-    public boolean isUsable() {
-        return root() != null;
+    /** For people. Null if no folder is chosen or it is gone. */
+    public String name() {
+        DocumentFile root = root();
+        if (root == null) return null;
+        return root.getName() == null ? "" : root.getName();
     }
 
     /** Null if no folder is chosen or it is gone. */

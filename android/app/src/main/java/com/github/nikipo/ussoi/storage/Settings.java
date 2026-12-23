@@ -22,6 +22,8 @@ public final class Settings {
 
     private static final String FILE = "UsbAppPrefs";
     private static final String SERVER = "ip";
+    private static final String SERVER_NAME = "server_name";
+    private static final String TYPED_SERVER = "typed_server";
     private static final String ROOM = "roomId";
     private static final String PASSWORD = "roomPwd";
     private static final String PHONE_NAME = "device_name";
@@ -30,6 +32,7 @@ public final class Settings {
     private static final String TUNNELS = "tunnels";
     private static final String OPEN_TUNNELS = "open_tunnels";
     private static final String KEEP_SCREEN_ON = "keep_screen_on";
+    private static final String ASKED_PERMISSIONS = "asked_permissions";
 
     private static Settings instance;
 
@@ -72,8 +75,22 @@ public final class Settings {
         return prefs.getString(SERVER, "");
     }
 
-    public void setServer(String value) {
-        put(SERVER, value);
+    /** The name of a server chosen from the list of found ones; empty if the address was typed. */
+    public String serverName() {
+        return prefs.getString(SERVER_NAME, "");
+    }
+
+    public void chooseFoundServer(String name, String url) {
+        prefs.edit().putString(TYPED_SERVER, typedServer()).putString(SERVER_NAME, name).putString(SERVER, url).apply();
+    }
+
+    /** What the user typed last, kept while a found server is chosen. */
+    public String typedServer() {
+        return prefs.getString(TYPED_SERVER, serverName().isEmpty() ? server() : "");
+    }
+
+    public void chooseTypedServer(String typed) {
+        prefs.edit().putString(TYPED_SERVER, typed).remove(SERVER_NAME).putString(SERVER, typed).apply();
     }
 
     public String room() {
@@ -98,6 +115,15 @@ public final class Settings {
 
     public void setPhoneName(String value) {
         put(PHONE_NAME, value);
+    }
+
+    /** Whether Start has asked for permissions. Before that a missing one is nothing to worry about. */
+    public boolean askedPermissions() {
+        return prefs.getBoolean(ASKED_PERMISSIONS, false);
+    }
+
+    public void setAskedPermissions() {
+        prefs.edit().putBoolean(ASKED_PERMISSIONS, true).apply();
     }
 
     public String folderUri() {

@@ -1,20 +1,112 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Dark mode uses the same names with the colours in values-night. -->
     <style name="Theme.Ussoi" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/primary</item>
-        <item name="colorOnPrimary">@color/on_primary</item>
-        <item name="colorPrimaryContainer">@color/primary_container</item>
-        <item name="colorOnPrimaryContainer">@color/on_primary_container</item>
-        <item name="colorSecondaryContainer">@color/secondary_container</item>
-        <item name="colorOnSecondaryContainer">@color/on_secondary_container</item>
+        <item name="colorPrimary">@color/main_action</item>
+        <item name="colorOnPrimary">@color/on_main_action</item>
+        <item name="colorSecondary">@color/text_secondary</item>
         <item name="android:colorBackground">@color/background</item>
-        <item name="colorOnBackground">@color/on_background</item>
+        <item name="colorOnBackground">@color/text</item>
         <item name="colorSurface">@color/background</item>
-        <item name="colorOnSurface">@color/on_background</item>
-        <item name="colorSurfaceVariant">@color/surface_variant</item>
-        <item name="colorSurfaceContainerHighest">@color/surface_variant</item>
-        <item name="colorOnSurfaceVariant">@color/on_surface_variant</item>
-        <item name="colorOutline">@color/outline</item>
+        <item name="colorOnSurface">@color/text</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorSurfaceContainerHigh">@color/background</item>
+        <item name="colorSurfaceContainerHighest">@color/control</item>
+        <item name="colorOutline">@color/text_secondary</item>
+        <item name="colorError">@color/error</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="android:textColorHighlight">@color/control_pressed</item>
+    </style>
+
+    <!-- Three text sizes: state, normal and small. -->
+    <style name="Text.State" parent="TextAppearance.AppCompat">
+        <item name="android:textSize">32sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+
+    <style name="Text.Normal" parent="TextAppearance.AppCompat">
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+
+    <style name="Text.Small" parent="TextAppearance.AppCompat">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/text_secondary</item>
+    </style>
+
+    <style name="Text.Small.Error">
+        <item name="android:textColor">@color/error</item>
+    </style>
+
+    <style name="Label">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">20dp</item>
+        <item name="android:textAppearance">@style/Text.Small</item>
+    </style>
+
+    <style name="Label.Heading">
+        <item name="android:layout_marginTop">28dp</item>
+        <item name="android:accessibilityHeading" tools:targetApi="28">true</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="FieldError">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:accessibilityLiveRegion">polite</item>
+        <item name="android:textAppearance">@style/Text.Small.Error</item>
+        <item name="android:visibility">gone</item>
+    </style>
+
+    <style name="Field" parent="Widget.AppCompat.EditText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:background">@drawable/field</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAppearance">@style/Text.Normal</item>
+        <item name="android:textColor">@color/control_text</item>
+        <item name="android:textColorHint">@color/text_secondary</item>
+        <!-- The settings hold the text; it is filled in from there. -->
+        <item name="android:saveEnabled">false</item>
+    </style>
+
+    <style name="Button" parent="Widget.Material3.Button.UnelevatedButton">
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">48dp</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textColor">@color/control_text</item>
+        <item name="backgroundTint">@color/button_background</item>
+        <item name="cornerRadius">8dp</item>
+        <item name="strokeColor">@color/focus_stroke</item>
+        <item name="strokeWidth">2dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="Button.Main">
+        <item name="android:minHeight">56dp</item>
+        <item name="android:textColor">@color/main_action_text</item>
+        <item name="backgroundTint">@color/main_action_background</item>
+        <item name="rippleColor">@color/text_secondary</item>
+    </style>
+
+    <!-- Only text, for what is rarely needed. -->
+    <style name="Button.Plain">
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="backgroundTint">@android:color/transparent</item>
     </style>
 </resources>
