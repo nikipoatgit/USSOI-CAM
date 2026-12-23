@@ -7,7 +7,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/api': SERVER,
+      // The short form would change the Host header, and the server refuses requests whose Origin differs from it.
+      '/api': { target: SERVER },
       '/ws': { target: SERVER, ws: true },
     },
   },
