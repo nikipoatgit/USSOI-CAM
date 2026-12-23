@@ -83,7 +83,8 @@ public final class Session {
         this.config = config;
         this.listener = listener;
         fsm = new ConnectionFsm(new Effects(), new Backoff(1_000, 30_000, Math::random));
-        outbox = new Outbox(this::isOnline, bytes -> socket != null && socket.send(bytes));
+        outbox = new Outbox(this::isOnline, bytes -> socket != null && socket.send(bytes),
+                () -> socket == null ? 0 : socket.queuedBytes());
         login = new LoginClient(client, config);
         media = new DefaultMediaController(this.context, control.looper(),
                 new StorageFolder(this.context, settings)::videos, new MediaEvents());
@@ -180,12 +181,14 @@ public final class Session {
                 .addAllCameras(media.cameras())));
         outbox.send(Envelope.newBuilder().setDeviceState(state));
         outbox.sendKept();
-        sendTelemetry();
+        // The first reading always goes out, although the greeting may still be in the queue.
+        outbox.send(Envelope.newBuilder().setTelemetry(telemetry.read()));
+        telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
         tunnels.serverReachable();
     }
 
     private void sendTelemetry() {
-        outbox.send(Envelope.newBuilder().setTelemetry(telemetry.read()));
+        outbox.sendTelemetry(telemetry.read());
         telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
     }
 

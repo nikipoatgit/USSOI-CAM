@@ -2,7 +2,7 @@
 
 Turns an Android phone into the camera and telemetry node of a small drone. The phone connects to a [ground station](../server/) and is operated from a browser. It offers:
 
-- **Live video** straight from the phone to the browser over UDP, in one of two modes: *WebRTC* (adapts to the network, with optional sound) or *H.264 over UDP* (for high frame rates, no sound).
+- **Live video** straight from the phone to the browser over UDP, in one of two modes: *WebRTC* (adapts to the network, with optional sound) or *H.264 over UDP* (no sound; also for high frame rates, if the camera has them).
 - **Recording** on the phone, independent of the live video and of the network.
 - **Telemetry**: position, battery, temperature, network and signal strength.
 - **Serial tunnels**: the bytes of a flight controller on USB or Bluetooth, forwarded unchanged to the ground station.

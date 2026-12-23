@@ -46,7 +46,7 @@ Decided:
 - **3.0.0 is the next version** and the first real release; everything before it (1.x, 2.x) was a prototype. Work happens on the `v3` branch and `main` stays stable until 3.0.0 is ready.
 - One version number for all parts. Change it together in `android/app/build.gradle.kts` (`versionName`, and `versionCode` = major*10000 + minor*100 + patch), `server/build.gradle` and `web/package.json` (with its lock file). The app and the server read their own version from the build; it is written nowhere else.
 - App and server releases share this repository. Server releases are tagged `server-x.y.z`, so that the app's update check skips them; app releases are tagged `x.y.z`.
-- **Two video modes, both over UDP and never through the server:** `WEBRTC` (adaptive, with audio) and `H264_UDP` (MediaCodec H.264 over an unreliable WebRTC data channel, for high frame rates). If there is no UDP path the stream fails; there is no fallback. Video over WebSocket and the JPEG mode are removed.
+- **Two video modes, both over UDP and never through the server:** `WEBRTC` (adaptive, with audio) and `H264_UDP` (MediaCodec H.264 over an unreliable WebRTC data channel, for high frame rates). If there is no UDP path the stream fails; there is no fallback. The web UI offers three choices: WebRTC, H.264, and H.264 at a high frame rate, the last only when the phone has a high speed camera. The last two are both `H264_UDP`. Video over WebSocket and the JPEG mode are removed.
 - **State machines** drive the connection, stream, recording and tunnels; state is pushed as snapshots, never guessed from replies.
 - Must work on a LAN, on a public VPS and behind a Cloudflare tunnel.
 - Proper debugging support and versioning on every side, including the messages.

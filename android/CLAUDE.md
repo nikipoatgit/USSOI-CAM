@@ -46,7 +46,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 
 1. `MainActivity` starts `UssoiService`, which creates one `Session` from a `SessionConfig`. Settings changed later apply to the next session, so the UI locks them while running.
 2. `ConnectionFsm` logs in over HTTP, then opens the control socket.
-3. On `ONLINE` the session sends `DeviceHello`, the full `DeviceState`, events kept while offline (at most 20) and telemetry every 2 s.
+3. On `ONLINE` the session sends `DeviceHello`, the full `DeviceState`, events kept while offline (at most 20) and telemetry every 2 s. A reading is left out while older messages still wait in the queue.
 4. `RequestRouter` passes each request to media or tunnels and sends exactly one answer.
 5. Every change of stream, recording or tunnels sends a complete new `DeviceState`.
 6. Stop: `STOPPING`, release media and tunnels (limit 8 s), `STOPPED`, then the service ends. A start during a stop runs afterwards.

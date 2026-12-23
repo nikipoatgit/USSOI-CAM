@@ -5,12 +5,14 @@ import com.github.nikipo.ussoi.logging.AppLog;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 import okio.ByteString;
 import ussoi.v1.DeviceEvent;
 import ussoi.v1.Envelope;
 import ussoi.v1.Signal;
+import ussoi.v1.Telemetry;
 
 /** Sends messages to the server and keeps those that must survive a lost connection. Control thread only. */
 final class Outbox {
@@ -19,13 +21,18 @@ final class Outbox {
 
     private final BooleanSupplier online;
     private final Predicate<ByteString> connection;
+    private final LongSupplier queuedBytes;
     private final Deque<DeviceEvent> unsentEvents = new ArrayDeque<>();
     private final KeptSignals keptSignals = new KeptSignals();
 
-    /** @param connection sends one message; false if there is no connection to take it */
-    Outbox(BooleanSupplier online, Predicate<ByteString> connection) {
+    /**
+     * @param connection  sends one message; false if there is no connection to take it
+     * @param queuedBytes what the network has not taken yet
+     */
+    Outbox(BooleanSupplier online, Predicate<ByteString> connection, LongSupplier queuedBytes) {
         this.online = online;
         this.connection = connection;
+        this.queuedBytes = queuedBytes;
     }
 
     void send(Envelope.Builder envelope) {
@@ -33,6 +40,14 @@ final class Outbox {
         if (!connection.test(ByteString.of(bytes))) {
             AppLog.w("session", envelope.getRequestId(), envelope.getBodyCase() + " not sent: no connection");
         }
+    }
+
+    /**
+     * Leaves the reading out while older messages still wait. On a very slow network old readings would otherwise
+     * pile up, delay everything behind them and arrive late; the next reading is newer anyway.
+     */
+    void sendTelemetry(Telemetry telemetry) {
+        if (queuedBytes.getAsLong() == 0) send(Envelope.newBuilder().setTelemetry(telemetry));
     }
 
     /** Sends the event now or after the next connect. Only the newest ones are kept. */

@@ -13,12 +13,14 @@ import java.util.List;
 import okio.ByteString;
 import ussoi.v1.Envelope;
 import ussoi.v1.Signal;
+import ussoi.v1.Telemetry;
 
 public class OutboxTest {
 
     private final List<Envelope> sent = new ArrayList<>();
     private boolean online;
-    private final Outbox outbox = new Outbox(() -> online, this::take);
+    private long queuedBytes;
+    private final Outbox outbox = new Outbox(() -> online, this::take, () -> queuedBytes);
 
     private boolean take(ByteString bytes) {
         try {
@@ -48,6 +50,17 @@ public class OutboxTest {
         outbox.sendKept();
         assertEquals(1, sent.size());
         assertEquals("p1", sent.get(0).getPeerId());
+    }
+
+    @Test
+    public void telemetryDoesNotPileUpOnASlowNetwork() {
+        queuedBytes = 90;
+        outbox.sendTelemetry(Telemetry.newBuilder().setSentAtMs(1).build());
+        assertTrue(sent.isEmpty());
+        queuedBytes = 0;
+        outbox.sendTelemetry(Telemetry.newBuilder().setSentAtMs(2).build());
+        assertEquals(1, sent.size());
+        assertEquals(2, sent.get(0).getTelemetry().getSentAtMs());
     }
 
     @Test
