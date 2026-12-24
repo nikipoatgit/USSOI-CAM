@@ -35,8 +35,10 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -324,6 +326,291 @@ class ServerIntegrationTest {
         refusing.join();
         assertEquals(409, answer.status);
         assertEquals("It is off.", answer.body.get("error").asText());
+    }
+
+    /** Runs a call that is answered only after the phone has done something. */
+    private CompletableFuture<Http> later(Callable<Http> call) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return call.call();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private static void answer(TestSocket phone, Envelope request, Response.Builder response) {
+        phone.send(Envelope.newBuilder().setRequestId(request.getRequestId()).setResponse(response));
+    }
+
+    private static Response.Builder ok() {
+        return Response.newBuilder().setOk(Ok.getDefaultInstance());
+    }
+
+    private Http openBrowse(String cookie, String password) throws Exception {
+        return postSealed("/api/admin/browse/open", cookie, Map.of("deviceId", DEVICE, "password", password));
+    }
+
+    private record Opened(TestSocket phone, TestSocket page, String id) {}
+
+    private Opened browse(TestSocket phone, String token) throws Exception {
+        CompletableFuture<Http> asked = later(() -> openBrowse(admin, adminPassword));
+        Envelope request = phone.await(Envelope.BodyCase.REQUEST);
+        String id = request.getRequest().getOpenBrowse().getBrowseId();
+        TestSocket phoneSide = socket("/ws/device/browse?browseId=" + id, "Authorization", "Bearer " + token);
+        answer(phone, request, ok());
+        assertEquals(id, asked.get(5, TimeUnit.SECONDS).body.get("browseId").asText());
+        return new Opened(phoneSide, socket("/ws/admin/browse?browseId=" + id, "Cookie", admin), id);
+    }
+
+    private static byte[] asks(int id, BrowseRequest.Builder what) {
+        return BrowseMessage.newBuilder().setRequest(what.setId(id)).build().toByteArray();
+    }
+
+    private record Sending(TestSocket phone, String id) {}
+
+    /** The phone has sent the head and answered. */
+    private Sending download(TestSocket phone, String token, String browseId, DownloadHead.Builder head) throws Exception {
+        CompletableFuture<Http> asked = later(() -> post("/api/admin/browse/download", admin, Map.of("browseId", browseId, "path", "/sdcard/x")));
+        Envelope request = phone.await(Envelope.BodyCase.REQUEST);
+        assertEquals("/sdcard/x", request.getRequest().getOpenDownload().getPath());
+        String id = request.getRequest().getOpenDownload().getDownloadId();
+        TestSocket data = socket("/ws/device/download?downloadId=" + id, "Authorization", "Bearer " + token);
+        data.sendBytes(head.build().toByteArray());
+        answer(phone, request, ok());
+        assertEquals(id, asked.get(5, TimeUnit.SECONDS).body.get("downloadId").asText());
+        return new Sending(data, id);
+    }
+
+    private HttpRequest.Builder file(String id, String cookie) {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.httpPort()
+                + "/api/admin/browse/file?downloadId=" + id));
+        return cookie == null ? b : b.header("Cookie", cookie);
+    }
+
+    private int fileStatus(String id, String cookie) throws Exception {
+        return client.send(file(id, cookie).build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
+    private CompletableFuture<HttpResponse<byte[]>> fetch(String id) {
+        return client.sendAsync(file(id, admin).build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private static byte[] random(int size) {
+        byte[] bytes = new byte[size];
+        new Random(1).nextBytes(bytes);
+        return bytes;
+    }
+
+    @Test
+    void browsingIsOnlyForAdminsWithTheirPassword() throws Exception {
+        String operator = addUser("op", "operator");
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        assertEquals(403, openBrowse(operator, "password-op").status);
+        assertEquals(400, post("/api/admin/browse/open", admin, Map.of("deviceId", DEVICE, "password", adminPassword)).status, "only encrypted");
+        assertEquals(403, openBrowse(admin, "wrong-password").status);
+        TestSocket page = browser(admin);
+        assertEquals(ErrorCode.ERROR_CODE_UNAUTHORIZED,
+                refused(page, "b", Request.newBuilder().setOpenBrowse(OpenBrowse.newBuilder().setBrowseId("x"))).getCode());
+        assertEquals(ErrorCode.ERROR_CODE_UNAUTHORIZED,
+                refused(page, "d", Request.newBuilder().setOpenDownload(OpenDownload.newBuilder().setPath("/x"))).getCode());
+        assertTrue(phone.silentFor(200), "nothing of this reaches the phone");
+
+        CompletableFuture<Http> asked = later(() -> openBrowse(admin, adminPassword));
+        answer(phone, phone.await(Envelope.BodyCase.REQUEST), Response.newBuilder().setError(ussoi.v1.Error.newBuilder().setMessage("All are off.")));
+        Http refused = asked.get(5, TimeUnit.SECONDS);
+        assertEquals(409, refused.status);
+        assertEquals("All are off.", refused.body.get("error").asText());
+
+        Opened open = browse(phone, token);
+        String other = login("admin", adminPassword);
+        assertEquals(4404, socket("/ws/admin/browse?browseId=" + open.id, "Cookie", other).closeCode());
+        assertEquals(4404, socket("/ws/admin/browse?browseId=" + open.id, "Cookie", admin).closeCode(), "one page only");
+        assertEquals(4404, socket("/ws/admin/shell?shellId=" + open.id, "Cookie", admin).closeCode());
+        assertEquals(4401, socket("/ws/device/browse?browseId=" + open.id, "Authorization", "Bearer x").closeCode());
+        Map<String, String> wanted = Map.of("browseId", open.id, "path", "/x");
+        assertEquals(404, post("/api/admin/browse/download", other, wanted).status);
+        assertEquals(403, post("/api/admin/browse/download", operator, wanted).status);
+
+        // The shell and this share one limit, so that nobody gets twice the guesses.
+        int status = 0;
+        for (int i = 0; i < 11; i++) status = (i % 2 == 0 ? openBrowse(admin, "guess") : openShell(admin, "guess")).status;
+        assertEquals(429, status);
+    }
+
+    @Test
+    void browsingPassesBothWaysAndIsLogged() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        Opened first = browse(phone, token);
+        byte[] list = asks(1, BrowseRequest.newBuilder().setListFolder(ListFolder.newBuilder().setPath("/sdcard")));
+        first.page.sendBytes(BrowseMessage.newBuilder().setAccess(BrowseAccess.getDefaultInstance()).build().toByteArray());
+        first.page.sendBytes(list);
+        first.page.sendBytes(list);
+        byte[] contacts = asks(2, BrowseRequest.newBuilder().setListContacts(ListContacts.getDefaultInstance()));
+        first.page.sendBytes(contacts);
+        assertArrayEquals(list, first.phone.nextBytes(), "only requests pass");
+        assertArrayEquals(list, first.phone.nextBytes());
+        assertArrayEquals(contacts, first.phone.nextBytes());
+        byte[] large = random(250_000);
+        first.phone.sendBytes(large);
+        assertArrayEquals(large, first.page.nextBytes(), "passed on as it is");
+
+        JsonNode log = post("/api/admin/logs/commands", admin,
+                Map.of("deviceId", DEVICE, "from", 0, "to", System.currentTimeMillis() + 1000)).body;
+        assertEquals(3, log.size());
+        assertEquals("contacts", log.get(0).get("detail").asText());
+        assertEquals("browse", log.get(1).get("command").asText());
+        assertEquals("files", log.get(1).get("detail").asText());
+        assertEquals("open_browse", log.get(2).get("command").asText());
+
+        Opened second = browse(phone, token);
+        assertEquals(4409, first.page.closeCode(), "a new one takes over");
+        assertEquals(4409, first.phone.closeCode());
+        second.page.close();
+        assertEquals(1000, second.phone.closeCode());
+        Opened third = browse(phone, token);
+        assertEquals(200, post("/api/user/logout", admin, Map.of()).status);
+        assertEquals(4401, third.page.closeCode());
+        assertEquals(1000, third.phone.closeCode());
+    }
+
+    @Test
+    void downloadsAFileAndAFolder() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        Opened open = browse(phone, token);
+        byte[] content = random(300_000);
+        Sending file = download(phone, token, open.id, DownloadHead.newBuilder().setName("Grüße \"1\".jpg").setSizeBytes(content.length));
+        assertEquals(405, client.send(file(file.id, admin).method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode());
+        assertEquals(401, fileStatus(file.id, null));
+        assertEquals(404, fileStatus(file.id, login("admin", adminPassword)), "only the login that asked for it");
+        assertEquals(403, client.send(file(file.id, admin).header("Origin", "https://evil.example").build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode());
+        CompletableFuture<HttpResponse<byte[]>> got = fetch(file.id);
+        for (int at = 0; at < content.length; at += 65_536) {
+            file.phone.sendBytes(Arrays.copyOfRange(content, at, Math.min(content.length, at + 65_536)));
+        }
+        file.phone.sendBytes(new byte[0]);
+        HttpResponse<byte[]> answer = got.get(5, TimeUnit.SECONDS);
+        assertArrayEquals(content, answer.body());
+        assertEquals("300000", answer.headers().firstValue("Content-Length").orElseThrow());
+        assertEquals("application/octet-stream", answer.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("nosniff", answer.headers().firstValue("X-Content-Type-Options").orElseThrow());
+        assertEquals("attachment; filename=\"Gr__e _1_.jpg\"; filename*=UTF-8''Gr%C3%BC%C3%9Fe%20%221%22.jpg",
+                answer.headers().firstValue("Content-Disposition").orElseThrow());
+        assertEquals(1000, file.phone.closeCode());
+        assertEquals(404, fileStatus(file.id, admin), "an id works once");
+
+        // It goes on when the page is closed.
+        Sending folder = download(phone, token, open.id, DownloadHead.newBuilder().setName("DCIM.zip"));
+        open.page.close();
+        assertEquals(1000, open.phone.closeCode());
+        got = fetch(folder.id);
+        folder.phone.sendBytes(random(50));
+        folder.phone.sendBytes(new byte[0]);
+        answer = got.get(5, TimeUnit.SECONDS);
+        assertArrayEquals(random(50), answer.body());
+        assertTrue(answer.headers().firstValue("Content-Length").isEmpty());
+
+        Sending empty = download(phone, token, browse(phone, token).id, DownloadHead.newBuilder().setName("a").setSizeBytes(0));
+        got = fetch(empty.id);
+        empty.phone.sendBytes(new byte[0]);
+        assertEquals(0, got.get(5, TimeUnit.SECONDS).body().length);
+    }
+
+    @Test
+    void aDownloadThatFailsIsNeverTakenForComplete() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        Opened open = browse(phone, token);
+        DownloadHead.Builder folder = DownloadHead.newBuilder().setName("a.zip");
+        DownloadHead.Builder file = DownloadHead.newBuilder().setName("a").setSizeBytes(100);
+
+        Sending lost = download(phone, token, open.id, folder);
+        CompletableFuture<HttpResponse<byte[]>> got = fetch(lost.id);
+        lost.phone.sendBytes(random(50));
+        lost.phone.close();
+        assertBroken(got);
+        for (int size : new int[]{50, 150}) {
+            Sending wrong = download(phone, token, open.id, file);
+            got = fetch(wrong.id);
+            wrong.phone.sendBytes(random(size));
+            wrong.phone.sendBytes(new byte[0]);
+            assertBroken(got);
+            assertEquals(1000, wrong.phone.closeCode());
+        }
+
+        // The browser gives up, the login ends, the phone is removed.
+        Sending left = download(phone, token, open.id, folder);
+        HttpResponse<java.io.InputStream> half = client.send(file(left.id, admin).build(), HttpResponse.BodyHandlers.ofInputStream());
+        half.body().close();
+        assertEquals(1000, left.phone.closeCode());
+        Sending removed = download(phone, token, open.id, folder);
+        got = fetch(removed.id);
+        String other = login("admin", adminPassword);
+        Sending loggedOut = download(phone, token, open.id, folder);
+        assertEquals(200, post("/api/admin/devices/remove", other, Map.of("deviceId", DEVICE)).status);
+        assertEquals(1000, removed.phone.closeCode());
+        assertBroken(got);
+        assertEquals(1000, loggedOut.phone.closeCode());
+    }
+
+    @Test
+    void aDownloadEndsWithTheLogin() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        Sending running = download(phone, token, browse(phone, token).id, DownloadHead.newBuilder().setName("a.zip"));
+        CompletableFuture<HttpResponse<byte[]>> got = fetch(running.id);
+        running.phone.sendBytes(random(50));
+        assertEquals(200, post("/api/user/logout", admin, Map.of()).status);
+        assertEquals(1000, running.phone.closeCode());
+        assertBroken(got);
+        assertEquals(401, fileStatus(running.id, admin));
+    }
+
+    /** Refused before it began, or cut off in the middle. */
+    private static void assertBroken(CompletableFuture<HttpResponse<byte[]>> got) throws Exception {
+        try {
+            assertNotEquals(200, got.get(5, TimeUnit.SECONDS).statusCode());
+        } catch (java.util.concurrent.ExecutionException e) {
+            assertInstanceOf(java.io.IOException.class, e.getCause());
+        }
+    }
+
+    @Test
+    void aSlowBrowserHoldsThePhoneBack() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        int frames = 1000;
+        byte[] frame = random(64 * 1024);
+        Sending big = download(phone, token, browse(phone, token).id, DownloadHead.newBuilder().setName("a").setSizeBytes((long) frames * frame.length));
+        AtomicInteger sent = new AtomicInteger();
+        CompletableFuture<Void> sending = CompletableFuture.runAsync(() -> {
+            for (int i = 0; i < frames; i++) {
+                big.phone.sendBytes(frame);
+                sent.incrementAndGet();
+            }
+            big.phone.sendBytes(new byte[0]);
+        });
+        Thread.sleep(500);
+        int before = sent.get();
+        assertTrue(before < frames / 2, "nobody has come for it yet, sent " + before);
+        try (Socket raw = new Socket("127.0.0.1", server.httpPort())) {
+            raw.setSoTimeout(5000);
+            raw.getOutputStream().write(("GET /api/admin/browse/file?downloadId=" + big.id + " HTTP/1.1\r\nHost: x\r\nCookie: " + admin
+                    + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            Thread.sleep(1000);
+            int stalled = sent.get();
+            assertTrue(stalled < frames / 2, "it waits in the phone, sent " + stalled);
+            byte[] all = raw.getInputStream().readAllBytes();
+            assertArrayEquals(frame, Arrays.copyOfRange(all, all.length - frame.length, all.length));
+            assertTrue(all.length > frames * frame.length);
+        }
+        sending.get(5, TimeUnit.SECONDS);
+        assertEquals(1000, big.phone.closeCode());
     }
 
     @Test

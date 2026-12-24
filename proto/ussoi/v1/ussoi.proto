@@ -86,6 +86,8 @@ message Request {
     StopTunnel stop_tunnel = 7;
     GetInfo get_info = 8;
     OpenShell open_shell = 9;  // only from the server itself, never from a browser
+    OpenBrowse open_browse = 10;      // the same
+    OpenDownload open_download = 11;  // the same
   }
 }
 
@@ -137,6 +139,15 @@ message GetInfo {}
 // The phone opens /ws/device/shell with this id, starts a shell, and answers Ok when both are ready.
 message OpenShell { string shell_id = 1; }
 
+// The phone opens /ws/device/browse with this id and answers Ok when the socket is open.
+message OpenBrowse { string browse_id = 1; }
+
+// The phone opens /ws/device/download with this id, sends DownloadHead, and answers Ok.
+message OpenDownload {
+  string download_id = 1;
+  string path = 2;  // a file or a folder, as in FolderEntry
+}
+
 // ---- Responses ----
 
 message Response {
@@ -180,6 +191,7 @@ message DeviceState {
   RecordingState recording = 2;
   repeated TunnelState tunnels = 3;
   bool shell_open = 4;  // an admin has a remote shell open
+  bool browse_open = 5;  // an admin looks at files, messages, notifications or contacts, or downloads
 }
 
 message StreamState {
@@ -269,6 +281,121 @@ message ShellSize {
   uint32 rows = 2;
 }
 message ShellExit { sint32 code = 1; }  // negative = ended by this signal
+
+// ---- Files, messages, notifications and contacts, on sockets of their own. Read only. ----
+
+message BrowseMessage {
+  oneof kind {
+    BrowseRequest request = 1;      // browser -> phone
+    BrowseReply reply = 2;          // phone -> browser
+    BrowseAccess access = 3;        // phone -> browser, first message, and again on every change
+    Notification notification = 4;  // phone -> browser after list_notifications: a new or changed one, matched by id
+  }
+}
+
+message BrowseAccess {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OFF = 1;            // the user of the phone has not turned it on in the app
+    STATE_NO_PERMISSION = 2;  // turned on, but Android does not allow it yet
+    STATE_READY = 3;
+  }
+  State files = 1;
+  State messages = 2;
+  State notifications = 3;
+  State contacts = 4;
+}
+
+message BrowseRequest {
+  uint32 id = 1;  // chosen by the browser, new for each request
+  oneof what {
+    ListFolder list_folder = 2;
+    ListConversations list_conversations = 3;
+    ListMessages list_messages = 4;
+    ListNotifications list_notifications = 5;
+    ListContacts list_contacts = 6;
+  }
+}
+message ListFolder { string path = 1; }  // empty = the storages of the phone
+message ListConversations {}
+message ListMessages {
+  int64 conversation_id = 1;
+  int64 before_id = 2;  // 0 = the newest ones, else older than this message
+}
+message ListNotifications {}
+message ListContacts {}
+
+// One or more for each request. An error is always the last one.
+message BrowseReply {
+  uint32 id = 1;
+  bool last = 2;
+  oneof what {
+    Error error = 3;
+    Folder folder = 4;
+    ConversationList conversations = 5;
+    MessageList messages = 6;
+    NotificationList notifications = 7;
+    ContactList contacts = 8;
+  }
+}
+
+message Folder { repeated FolderEntry entries = 1; }  // in no order
+message FolderEntry {
+  string name = 1;  // for people
+  string path = 2;  // for list_folder and downloads. Never build one from names
+  bool is_folder = 3;
+  uint64 size_bytes = 4;  // files only
+  int64 modified_at_ms = 5;
+}
+
+message ConversationList { repeated Conversation conversations = 1; }  // newest first
+message Conversation {
+  int64 id = 1;
+  repeated Person people = 2;
+  string snippet = 3;
+  int64 at_ms = 4;
+  bool unread = 5;
+}
+message Person {
+  string number = 1;
+  string name = 2;  // empty if unknown, or if contacts are not allowed
+}
+
+message MessageList {
+  repeated TextMessage messages = 1;  // newest first
+  bool more = 2;                      // there are older ones, ask with before_id
+}
+message TextMessage {
+  int64 id = 1;
+  int64 at_ms = 2;
+  bool sent = 3;  // by this phone, else received
+  string text = 4;
+  string number = 5;  // of the sender, for received ones
+}
+
+message NotificationList { repeated Notification notifications = 1; }  // newest first
+message Notification {
+  int64 id = 1;
+  string app = 2;  // its name
+  string title = 3;
+  string text = 4;
+  int64 at_ms = 5;
+  bool showing = 6;  // still on the phone, else dismissed
+}
+
+message ContactList { repeated Contact contacts = 1; }  // by name
+message Contact {
+  int64 id = 1;
+  string name = 2;
+  repeated string numbers = 3;
+  repeated string emails = 4;
+}
+
+// First frame on /ws/device/download. The frames after it are raw bytes.
+message DownloadHead {
+  string name = 1;                  // of the file to save, "Camera.zip" for a folder
+  optional uint64 size_bytes = 2;   // exact. Absent for a folder, whose size is not known before
+}
 
 // ---- Telemetry. An absent optional field means unknown. ----
 

@@ -1,7 +1,6 @@
-package ussoi.shell;
+package ussoi.relay;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.ByteBufUtil;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import ussoi.db.UserStore.Session;
@@ -10,8 +9,20 @@ import ussoi.v1.Envelope;
 import ussoi.ws.OpenLogins;
 import ussoi.ws.SocketHandler;
 
-/** One end of a remote shell. */
-public final class ShellSocket extends SocketHandler {
+/** One socket of a shell, of browsing, or of a download. */
+public final class RelaySocket extends SocketHandler {
+    /** What the socket belongs to. Called on the event loop of the socket. */
+    public interface Target {
+        void attach(Channel channel, boolean isPhone);
+
+        /** The bytes are released after the call. */
+        void received(Channel from, ByteBuf payload);
+
+        void writabilityChanged();
+
+        void detach(Channel channel);
+    }
+
     /** Lets the end of a login close the socket. */
     private record Browser(Channel channel) implements Peer {
         @Override
@@ -23,45 +34,45 @@ public final class ShellSocket extends SocketHandler {
         }
     }
 
-    private final Shell shell;
+    private final Target target;
     private final Session login;
     private final OpenLogins logins;
 
-    private ShellSocket(Shell shell, Session login, OpenLogins logins) {
-        this.shell = shell;
+    private RelaySocket(Target target, Session login, OpenLogins logins) {
+        this.target = target;
         this.login = login;
         this.logins = logins;
     }
 
-    public static ShellSocket ofPhone(Shell shell) {
-        return new ShellSocket(shell, null, null);
+    public static RelaySocket ofPhone(Target target) {
+        return new RelaySocket(target, null, null);
     }
 
-    public static ShellSocket ofBrowser(Shell shell, Session login, OpenLogins logins) {
-        return new ShellSocket(shell, login, logins);
+    public static RelaySocket ofBrowser(Target target, Session login, OpenLogins logins) {
+        return new RelaySocket(target, login, logins);
     }
 
     @Override
     protected void opened(Channel channel) {
         answerUnreadPings(channel);
         if (login != null) logins.add(new Browser(channel), login);
-        shell.attach(channel, login == null);
+        target.attach(channel, login == null);
     }
 
     @Override
     protected void received(Channel channel, ByteBuf payload) {
-        shell.received(channel, ByteBufUtil.getBytes(payload));
+        target.received(channel, payload);
     }
 
     @Override
     public void channelWritabilityChanged(ChannelHandlerContext ctx) {
-        shell.writabilityChanged();
+        target.writabilityChanged();
         ctx.fireChannelWritabilityChanged();
     }
 
     @Override
     protected void closed(Channel channel) {
         if (login != null) logins.remove(new Browser(channel));
-        shell.detach(channel);
+        target.detach(channel);
     }
 }

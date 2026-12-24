@@ -16,14 +16,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ussoi.auth.Role;
 import ussoi.auth.Tokens;
+import ussoi.browse.Browse;
+import ussoi.browse.Downloads;
 import ussoi.db.DeviceStore;
 import ussoi.db.UserStore;
 import ussoi.device.Browser;
 import ussoi.device.DeviceSession;
 import ussoi.device.Devices;
 import ussoi.device.Peer;
-import ussoi.shell.ShellSocket;
-import ussoi.shell.Shells;
+import ussoi.relay.RelaySocket;
+import ussoi.relay.Relays;
+import ussoi.shell.Shell;
 import ussoi.tunnel.TunnelSocket;
 import ussoi.tunnel.Tunnels;
 import ussoi.v1.Envelope;
@@ -35,6 +38,7 @@ import ussoi.ws.SocketHandler;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -45,7 +49,10 @@ public final class SocketGate {
     private static final int MAX_FRAME = 1024 * 1024;
     /** Browsers send commands and SDP, which are much smaller. What a browser sends goes on to the phone's slow link. */
     private static final int MAX_BROWSER_MESSAGE = 64 * 1024;
-    private static final int MAX_SHELL_MESSAGE = 32 * 1024;
+    /** Of a shell, and of a browser that looks at the data of a phone. */
+    private static final int MAX_SMALL_MESSAGE = 32 * 1024;
+    private static final int MAX_LIST = 256 * 1024;
+    private static final int MAX_DOWNLOAD_FRAME = 64 * 1024;
     private static final Logger log = LoggerFactory.getLogger(SocketGate.class);
 
     /** stillValid is asked again after opening: the login or the access may have ended while the socket was being set up. */
@@ -60,15 +67,20 @@ public final class SocketGate {
     private final DeviceStore store;
     private final Devices devices;
     private final Tunnels tunnels;
-    private final Shells shells;
+    private final Relays<Shell> shells;
+    private final Relays<Browse> browses;
+    private final Downloads downloads;
     private final OpenLogins logins;
 
-    public SocketGate(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, Shells shells, OpenLogins logins) {
+    public SocketGate(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, Relays<Shell> shells,
+                      Relays<Browse> browses, Downloads downloads, OpenLogins logins) {
         this.users = users;
         this.store = store;
         this.devices = devices;
         this.tunnels = tunnels;
         this.shells = shells;
+        this.browses = browses;
+        this.downloads = downloads;
         this.logins = logins;
     }
 
@@ -76,8 +88,14 @@ public final class SocketGate {
         CompletableFuture<Verdict> check = switch (uri.path()) {
             case "/ws/device/control" -> phoneControl(request);
             case "/ws/device/data" -> phoneData(request, parameter(uri, "tunnelId"));
-            case "/ws/device/shell" -> phoneShell(request, parameter(uri, "shellId"));
-            case "/ws/admin/shell" -> adminShell(SessionCookie.read(request, client.secure()), parameter(uri, "shellId"));
+            case "/ws/device/shell" -> phoneRelay(request, MAX_SMALL_MESSAGE,
+                    device -> shells.ofPhone(parameter(uri, "shellId"), device));
+            case "/ws/device/browse" -> phoneRelay(request, MAX_LIST,
+                    device -> browses.ofPhone(parameter(uri, "browseId"), device));
+            case "/ws/device/download" -> phoneRelay(request, MAX_DOWNLOAD_FRAME,
+                    device -> downloads.ofPhone(parameter(uri, "downloadId"), device));
+            case "/ws/admin/shell" -> adminRelay(SessionCookie.read(request, client.secure()), shells, parameter(uri, "shellId"));
+            case "/ws/admin/browse" -> adminRelay(SessionCookie.read(request, client.secure()), browses, parameter(uri, "browseId"));
             case "/ws/user" -> browser(SessionCookie.read(request, client.secure()), parameter(uri, "deviceId"));
             case "/ws/data" -> serialTool(parameter(uri, "token"), parameter(uri, "mode"));
             default -> null;
@@ -181,25 +199,28 @@ public final class SocketGate {
         });
     }
 
-    private CompletableFuture<Verdict> phoneShell(HttpRequest request, String shellId) {
+    /** For what the phone was asked to open. find gives it if it belongs to this phone. */
+    private CompletableFuture<Verdict> phoneRelay(HttpRequest request, int maxMessage, Function<String, Optional<? extends RelaySocket.Target>> find) {
         String tokenHash = bearerHash(request);
         return store.deviceByToken(tokenHash).thenApply(device -> {
             if (device.isEmpty()) return refuse(CloseCode.LOGIN_AGAIN, "device token is not valid");
-            return shells.ofPhone(shellId, device.get().deviceId())
-                    .map(shell -> new Verdict(ShellSocket.ofPhone(shell), true, MAX_SHELL_MESSAGE, () -> tokenWorks(tokenHash)))
-                    .orElseGet(() -> refuse(CloseCode.UNKNOWN_TARGET, "there is no such shell"));
+            Optional<? extends RelaySocket.Target> target = find.apply(device.get().deviceId());
+            if (target.isEmpty()) return refuse(CloseCode.UNKNOWN_TARGET, "this id is not valid or has ended");
+            return new Verdict(RelaySocket.ofPhone(target.get()), true, maxMessage, () -> tokenWorks(tokenHash));
         });
     }
 
-    /** Only for the login that opened the shell through the API, which has checked the password. */
-    private CompletableFuture<Verdict> adminShell(String sessionToken, String shellId) {
+    /** Only for the login that opened it through the API, which has checked the password. */
+    private CompletableFuture<Verdict> adminRelay(String sessionToken, Relays<?> relays, String id) {
         String tokenHash = Tokens.hash(sessionToken);
         return users.findSession(tokenHash).thenApply(session -> {
             if (session.isEmpty()) return refuse(CloseCode.LOGIN_AGAIN, "please log in");
-            return shells.ofLogin(shellId, tokenHash).filter(shell -> session.get().role() == Role.ADMIN)
-                    .map(shell -> new Verdict(ShellSocket.ofBrowser(shell, session.get(), logins), true, MAX_SHELL_MESSAGE,
-                            () -> users.findSession(tokenHash).thenApply(Optional::isPresent)))
-                    .orElseGet(() -> refuse(CloseCode.UNKNOWN_TARGET, "there is no such shell"));
+            Optional<? extends RelaySocket.Target> target = relays.ofLogin(id, tokenHash);
+            if (target.isEmpty() || session.get().role() != Role.ADMIN) {
+                return refuse(CloseCode.UNKNOWN_TARGET, "this id is not valid or has ended");
+            }
+            return new Verdict(RelaySocket.ofBrowser(target.get(), session.get(), logins), true, MAX_SMALL_MESSAGE,
+                    () -> users.findSession(tokenHash).thenApply(Optional::isPresent));
         });
     }
 

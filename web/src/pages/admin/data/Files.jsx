@@ -1,0 +1,120 @@
+import { useMemo, useState } from 'react'
+import { api } from '../../../api.js'
+import { enter, sortEntries } from '../../../core/browse.js'
+import { bytes, dateTime } from '../../../core/format.js'
+import { Button, ErrorText } from '../../../ui/ui.jsx'
+import ui from '../../../ui/ui.module.css'
+import css from './data.module.css'
+import LongList from './LongList.jsx'
+import RowMenu from './RowMenu.jsx'
+import { useList } from './useList.js'
+
+const STORAGES = { name: 'Storages', path: '' }
+
+/** The browser saves it like any download, so nothing is held in this page. An error does not leave the page. */
+function save(downloadId) {
+  const link = document.createElement('a')
+  link.href = `/api/admin/browse/file?downloadId=${encodeURIComponent(downloadId)}`
+  link.download = ''
+  document.body.append(link)
+  link.click()
+  link.remove()
+}
+
+export default function Files({ client, browseId }) {
+  const [trail, setTrail] = useState([STORAGES])
+  const { path } = trail.at(-1)
+  const { entries, error, reload } = useList(client, 'listFolder', 'path', path)
+  const sorted = useMemo(() => entries && sortEntries(entries), [entries])
+  const [menu, setMenu] = useState(null)
+  const [asking, setAsking] = useState(null)
+  const [failed, setFailed] = useState(null)
+
+  const go = (step) => {
+    setMenu(null)
+    setFailed(null)
+    setTrail(enter(trail, step))
+  }
+  const download = async (entry) => {
+    setFailed(null)
+    setAsking(entry.name)
+    try {
+      save((await api('/api/admin/browse/download', { browseId, path: entry.path })).downloadId)
+    } catch (failure) {
+      setFailed(`"${entry.name}" was not downloaded. ${failure.message}`)
+    } finally {
+      setAsking(null)
+    }
+  }
+  const openMenu = (event, entry) => {
+    event.preventDefault()
+    const returnTo = event.currentTarget.querySelector('button')
+    const at = returnTo.getBoundingClientRect()
+    // The menu key gives no useful place.
+    const byMouse = event.clientX > 0 || event.clientY > 0
+    setMenu({ entry, returnTo, x: byMouse ? event.clientX : at.left, y: byMouse ? event.clientY : at.bottom })
+  }
+
+  return (
+    <>
+      <div className={ui.pageHead}>
+        <nav className={css.trail} aria-label="Folder">
+          {trail.map((step, i) =>
+            i === trail.length - 1 ? (
+              <strong key={step.path} aria-current="location">
+                {step.name}
+              </strong>
+            ) : (
+              <span key={step.path}>
+                <button type="button" onClick={() => go(step)}>
+                  {step.name}
+                </button>
+                ›
+              </span>
+            ),
+          )}
+        </nav>
+        <Button kind="plain" onClick={reload}>
+          Reload
+        </Button>
+      </div>
+      <ErrorText>{failed}</ErrorText>
+      <p role="status" className={ui.muted} hidden={!asking}>
+        {asking && `Asking the phone for "${asking}"…`}
+      </p>
+      <LongList key={path} entries={sorted} error={error} empty="This folder is empty.">
+        {(entry) => (
+          <li key={entry.path} className={ui.row} onContextMenu={path ? (event) => openMenu(event, entry) : undefined}>
+            {entry.isFolder ? (
+              <button type="button" className={`${ui.rowMain} ${css.open}`} onClick={() => go(entry)}>
+                <strong>{entry.name}</strong>
+                <small>Folder{entry.modifiedAtMs > 0 && `, ${dateTime(entry.modifiedAtMs)}`}</small>
+              </button>
+            ) : (
+              <span className={ui.rowMain}>
+                <strong>{entry.name}</strong>
+                <small>
+                  {bytes(entry.sizeBytes)}, {dateTime(entry.modifiedAtMs)}
+                </small>
+              </span>
+            )}
+            {path && (
+              <Button kind="plain" aria-label={`Download ${entry.name}`} onClick={() => download(entry)}>
+                Download
+              </Button>
+            )}
+          </li>
+        )}
+      </LongList>
+      {menu && (
+        <RowMenu
+          key={`${menu.entry.path} ${menu.x} ${menu.y}`}
+          {...menu}
+          label={menu.entry.name}
+          items={{ Download: () => download(menu.entry) }}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </>
+  )
+}

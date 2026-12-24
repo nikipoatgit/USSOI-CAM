@@ -180,6 +180,27 @@
                 layout="@layout/row_action" />
 
             <TextView
+                style="@style/Label.Heading"
+                android:layout_marginTop="20dp"
+                android:text="@string/phone_data" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/phone_data_why"
+                android:textAppearance="@style/Text.Small" />
+
+            <LinearLayout
+                android:id="@+id/shares"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <include
+                android:id="@+id/restricted"
+                layout="@layout/row_action" />
+
+            <TextView
                 android:id="@+id/version"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

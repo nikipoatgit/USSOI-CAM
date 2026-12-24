@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.SystemClock;
 
 import com.github.nikipo.ussoi.BuildConfig;
+import com.github.nikipo.ussoi.browse.RemoteBrowse;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.media.DefaultMediaController;
 import com.github.nikipo.ussoi.media.MediaController;
@@ -59,6 +60,8 @@ public final class Session {
     /** Longer, because a recording whose file is not finished cannot be played. */
     private static final long RECORDING_RELEASE_LIMIT_MS = 30_000;
 
+    private static final int DOWNLOAD_SEND_BUFFER = 256 * 1024;
+
     private final Context context;
     private final SessionConfig config;
     private final Listener listener;
@@ -73,6 +76,7 @@ public final class Session {
     private final MediaController media;
     private final TunnelManager tunnels;
     private final RemoteShell shell;
+    private final RemoteBrowse browse;
     private final TelemetryReader telemetry;
     private final NetworkWatcher network;
     private final RequestRouter router;
@@ -114,7 +118,12 @@ public final class Session {
         shell = new RemoteShell(this.context, control, settings::remoteShell,
                 (id, events) -> new ServerSocket(quietClient, config.server.shell(id), fsm.token(), events),
                 this::onShellChanged);
-        router = new RequestRouter(media, tunnels, shell, this::readInfo, this::openIceServers, outbox::send);
+        OkHttpClient downloadClient = client.newBuilder().socketFactory(new QuietSockets(DOWNLOAD_SEND_BUFFER)).build();
+        browse = new RemoteBrowse(this.context, settings, control, this::isLinkSlow,
+                (id, events) -> new ServerSocket(quietClient, config.server.browse(id), fsm.token(), events),
+                (id, events) -> new ServerSocket(downloadClient, config.server.download(id), fsm.token(), events),
+                this::onBrowseChanged);
+        router = new RequestRouter(media, tunnels, shell, browse, this::readInfo, this::openIceServers, outbox::send);
         this.reopenTunnels = reopenTunnels;
     }
 
@@ -148,6 +157,15 @@ public final class Session {
 
     private void onShellChanged() {
         updateState(state.toBuilder().setShellOpen(shell.isOpen()).build());
+    }
+
+    private void onBrowseChanged() {
+        updateState(state.toBuilder().setBrowseOpen(browse.isOpen()).build());
+    }
+
+    /** Without a control connection too, so that a download does not stand in the way of the next one. */
+    private boolean isLinkSlow() {
+        return !isOnline() || linkGuard.isSlow(SystemClock.elapsedRealtime());
     }
 
     private void readInfo(Consumer<Response> reply) {
@@ -265,6 +283,7 @@ public final class Session {
     private void onRejected() {
         if (stopUnlessRecording()) return;
         tunnels.shutdown(() -> { });
+        browse.close();
         // Nobody can control the stream any more, as if its owner had left.
         media.onPeerGone(state.getStream().getOwnerPeerId());
     }
@@ -291,6 +310,7 @@ public final class Session {
     private void releaseAll() {
         network.stop();
         shell.close();
+        browse.close();
         telemetry.stop();
         control.after(RELEASE_LIMIT_MS, () -> {
             if (!mediaReleased && isRecording()) control.after(RECORDING_RELEASE_LIMIT_MS - RELEASE_LIMIT_MS, this::giveUp);
@@ -421,6 +441,7 @@ public final class Session {
             socket = null;
             // Nobody could see or stop it any more.
             shell.close();
+            browse.closeSession();
             iceKey = null;
         }
 

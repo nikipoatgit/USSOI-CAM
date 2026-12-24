@@ -60,6 +60,14 @@ public final class ServerAddress {
         return base.newBuilder().addPathSegments("ws/device/shell").addQueryParameter("shellId", shellId).build();
     }
 
+    public HttpUrl browse(String browseId) {
+        return base.newBuilder().addPathSegments("ws/device/browse").addQueryParameter("browseId", browseId).build();
+    }
+
+    public HttpUrl download(String downloadId) {
+        return base.newBuilder().addPathSegments("ws/device/download").addQueryParameter("downloadId", downloadId).build();
+    }
+
     @Override
     public String toString() {
         return base.toString();

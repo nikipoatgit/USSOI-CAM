@@ -20,8 +20,10 @@ import io.netty.util.concurrent.GlobalEventExecutor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ussoi.api.AdminApi;
+import ussoi.api.BrowseApi;
 import ussoi.api.DeviceLoginApi;
 import ussoi.api.LogsApi;
+import ussoi.api.PasswordCheck;
 import ussoi.api.SealedRequests;
 import ussoi.api.SettingsApi;
 import ussoi.api.ShellApi;
@@ -29,6 +31,8 @@ import ussoi.api.UserApi;
 import ussoi.auth.Passwords;
 import ussoi.auth.Role;
 import ussoi.auth.Tokens;
+import ussoi.browse.Browse;
+import ussoi.browse.Downloads;
 import ussoi.db.Database;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
@@ -45,7 +49,8 @@ import ussoi.http.SocketGate;
 import ussoi.http.StaticFiles;
 import ussoi.lan.LanAddresses;
 import ussoi.lan.LanAnnouncer;
-import ussoi.shell.Shells;
+import ussoi.relay.Relays;
+import ussoi.shell.Shell;
 import ussoi.tunnel.Tunnels;
 import ussoi.ws.CloseCode;
 import ussoi.ws.OpenLogins;
@@ -99,11 +104,15 @@ public final class Server implements AutoCloseable {
         createFirstAdmin(users);
 
         Tunnels tunnels = new Tunnels(loops, store);
-        Shells shells = new Shells(loops, events);
+        OpenLogins logins = new OpenLogins();
+        Relays<Shell> shells = new Relays<>(loops, "Another shell was opened on this phone.",
+                (owner, loop, onEnd) -> new Shell(owner, loop, events, onEnd));
+        Relays<Browse> browses = new Relays<>(loops, "The data of this phone was opened on another page.",
+                (owner, loop, onEnd) -> new Browse(owner, loop, events, onEnd));
+        Downloads downloads = new Downloads(loops, logins);
         IceServers ice = new IceServers(config.stunUrls(), config.turnUrls(), config.turnSecret(), System::currentTimeMillis);
         ice.setAdded(settings.turnServers().join());
-        Devices devices = new Devices(loops, store, tunnels, shells, ice, events, telemetry);
-        OpenLogins logins = new OpenLogins();
+        Devices devices = new Devices(loops, store, tunnels, shells, browses, downloads, ice, events, telemetry);
         Routes routes = new Routes(users);
         SealedRequests sealed = new SealedRequests(passwords);
         sealed.register(routes);
@@ -111,21 +120,23 @@ public final class Server implements AutoCloseable {
         new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
         new DeviceLoginApi(store, passwords, events, sealed).register(routes);
         new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
-        new ShellApi(users, store, devices, shells, passwords, events, sealed).register(routes);
+        PasswordCheck check = new PasswordCheck(users, store, passwords, events);
+        new ShellApi(check, devices, shells, sealed).register(routes);
+        new BrowseApi(check, devices, browses, downloads, sealed).register(routes);
         new LogsApi(telemetry, events).register(routes);
 
         scheduleUpkeep(events, telemetry, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
             log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
         }
-        SocketGate sockets = new SocketGate(users, store, devices, tunnels, shells, logins);
+        SocketGate sockets = new SocketGate(users, store, devices, tunnels, shells, browses, downloads, logins);
         StaticFiles site = new StaticFiles(config.webRoot(), fileReader);
         int tlsPort = 0;
         if (tls != null) {
             tlsPort = listen("https", config.tlsPort(), tls,
-                    new HttpHandler.Shared(routes, sockets, site, config.proxy(), 0));
+                    new HttpHandler.Shared(routes, sockets, downloads, site, config.proxy(), 0));
         }
-        httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, site,
+        httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, downloads, site,
                 config.proxy(), config.tlsRedirectHttp() ? tlsPort : 0));
         if (!config.tlsRedirectHttp()) openToLan();
     }

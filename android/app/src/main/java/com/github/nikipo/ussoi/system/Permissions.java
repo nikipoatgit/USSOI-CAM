@@ -6,9 +6,11 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Environment;
 
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import com.github.nikipo.ussoi.R;
+import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.tunnel.TunnelConfig;
 
 import java.util.ArrayList;
@@ -60,10 +62,24 @@ public final class Permissions {
                 || has(context, Manifest.permission.ACCESS_COARSE_LOCATION);
     }
 
-    /** To everything in the shared storage, for the remote shell. */
+    /** To everything in the shared storage, for the remote shell and for downloads. */
     public static boolean hasAllFiles(Context context) {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? Environment.isExternalStorageManager()
                 : has(context, Manifest.permission.WRITE_EXTERNAL_STORAGE);
+    }
+
+    /** Whether Android lets this app read what the user wants to share. */
+    public static boolean has(Context context, Settings.Shared what) {
+        switch (what) {
+            case FILES:
+                return hasAllFiles(context);
+            case MESSAGES:
+                return has(context, Manifest.permission.READ_SMS);
+            case NOTIFICATIONS:
+                return NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.getPackageName());
+            default:
+                return has(context, Manifest.permission.READ_CONTACTS);
+        }
     }
 
     private static boolean usesBluetooth(List<TunnelConfig> tunnels) {

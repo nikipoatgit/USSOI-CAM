@@ -56,7 +56,7 @@ public final class Routes {
         return result.exceptionally(e -> failure(path, e));
     }
 
-    private CompletableFuture<UserStore.Session> authorize(Role needs, String token) {
+    CompletableFuture<UserStore.Session> authorize(Role needs, String token) {
         return users.findSession(Tokens.hash(token)).thenApply(found -> {
             UserStore.Session session = found.orElseThrow(() -> new ApiException(401, "Please log in."));
             if (!session.role().atLeast(needs)) {
@@ -75,7 +75,7 @@ public final class Routes {
         }
     }
 
-    private static Reply failure(String path, Throwable e) {
+    static Reply failure(String path, Throwable e) {
         Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
         if (cause instanceof ApiException api) return Reply.error(api.status(), api.getMessage());
         if (cause instanceof RejectedExecutionException) {

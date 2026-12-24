@@ -30,6 +30,7 @@ final class CommandText {
             }
             case START_TUNNEL -> parts.add(request.getStartTunnel().getTunnelId());
             case STOP_TUNNEL -> parts.add(request.getStopTunnel().getTunnelId());
+            case OPEN_DOWNLOAD -> parts.add(request.getOpenDownload().getPath());
             default -> { }
         }
         return String.join(", ", parts);

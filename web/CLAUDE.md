@@ -28,12 +28,16 @@ Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
 | `src/core/turnAddress.js`, `iceJson.js` | STUN and TURN addresses as typed; the pasted JSON of a provider, checked and sorted by login |
 | `src/core/logs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |
-| `src/core/ShellClient.js` | The browser end of a remote shell, used once |
+| `src/core/SideSocket.js` | A socket beside the control socket, used once: open, send, one reason for its end |
+| `src/core/ShellClient.js` | The browser end of a remote shell |
+| `src/core/BrowseClient.js` | Files, messages, notifications and contacts of a phone: requests matched by id, access, live notifications |
+| `src/core/browse.js` | Pure parts of that page: sorting, the way to a folder, menu keys, search, why something is off |
 | `src/core/roomAccess.js` | Which rooms a user may enter: the admin's choice as request fields, and in words |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
 | `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone and draws with `Graph.jsx`. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
+| `src/pages/admin/data/` | "Data" of a phone. `Data.jsx` asks for the password, then loads `Browser.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu |
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Network (TURN servers of the stream), Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
 | `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
@@ -71,5 +75,6 @@ The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here
 - H264_UDP decoding runs on the main thread. A frame is lost when a packet more than 2 frames newer arrives; the decoder skips to a keyframe when it is more than 8 frames behind.
 - Styles are CSS modules. `global.css` holds only tokens and bare elements.
 - No third-party hosts except map tiles (Esri, OpenStreetMap), and the map loads only when its tab is opened and the phone sent a location.
-- Never log SDP, ICE servers, their keys and boxes, or tunnel tokens.
+- Data of a phone: paths come from the phone, never build one from names. Long lists go through `LongList`. A download is an ordinary link to the server, so no file is held in the page.
+- Never log what a phone's data page shows, SDP, ICE servers, their keys and boxes, or tunnel tokens.
 - 64-bit proto fields are `bigint`; convert before arithmetic.

@@ -17,8 +17,11 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.github.nikipo.ussoi.BuildConfig;
 import com.github.nikipo.ussoi.R;
+import com.github.nikipo.ussoi.browse.NotificationHistory;
+import com.github.nikipo.ussoi.browse.NotificationListener;
 import com.github.nikipo.ussoi.databinding.ActivitySettingsBinding;
 import com.github.nikipo.ussoi.databinding.RowActionBinding;
+import com.github.nikipo.ussoi.databinding.RowShareBinding;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.network.VersionChecker;
 import com.github.nikipo.ussoi.service.SessionStatus;
@@ -32,6 +35,7 @@ import com.google.android.material.snackbar.Snackbar;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,6 +52,7 @@ public final class SettingsActivity extends AppCompatActivity {
     private ActivitySettingsBinding view;
     private Settings settings;
     private StorageFolder folder;
+    private final Map<Settings.Shared, RowShareBinding> shares = new EnumMap<>(Settings.Shared.class);
     private boolean running;
 
     private final ActivityResultLauncher<String[]> permissions = registerForActivityResult(
@@ -90,6 +95,18 @@ public final class SettingsActivity extends AppCompatActivity {
         view.shellFiles.action.setText(R.string.allow);
         view.shellFiles.action.setContentDescription(getString(R.string.allow) + ", " + getString(R.string.all_files));
         view.shellFiles.action.setOnClickListener(v -> askForAllFiles());
+        addShare(Settings.Shared.FILES, R.string.share_files, R.string.all_files, R.string.share_files_why, this::askForAllFiles);
+        addShare(Settings.Shared.MESSAGES, R.string.share_messages, R.string.share_messages_need, R.string.share_messages_why,
+                () -> permissions.launch(new String[]{Manifest.permission.READ_SMS}));
+        addShare(Settings.Shared.NOTIFICATIONS, R.string.share_notifications, R.string.share_notifications_need,
+                R.string.share_notifications_why, this::askForNotificationAccess);
+        addShare(Settings.Shared.CONTACTS, R.string.share_contacts, R.string.share_contacts_need, R.string.share_contacts_why,
+                () -> permissions.launch(new String[]{Manifest.permission.READ_CONTACTS}));
+        view.restricted.title.setText(R.string.restricted);
+        view.restricted.detail.setText(R.string.restricted_why);
+        view.restricted.action.setText(R.string.open);
+        view.restricted.action.setContentDescription(getString(R.string.open) + ", " + getString(R.string.restricted));
+        view.restricted.action.setOnClickListener(v -> openAppDetails());
         view.autoLaunch.title.setText(R.string.auto_launch);
         view.autoLaunch.detail.setText(R.string.auto_launch_why);
         view.autoLaunch.action.setText(R.string.open);
@@ -112,6 +129,7 @@ public final class SettingsActivity extends AppCompatActivity {
         super.onResume();
         showNeeds();
         showShellFiles();
+        showShares();
         // A permission may just have been granted, and only a visible app may add it to a running service.
         if (running) UssoiService.refresh(this);
     }
@@ -213,6 +231,7 @@ public final class SettingsActivity extends AppCompatActivity {
     private void onPermissionsAnswered(Map<String, Boolean> answers) {
         showNeeds();
         showShellFiles();
+        showShares();
         for (Map.Entry<String, Boolean> answer : answers.entrySet()) {
             if (!answer.getValue() && !shouldShowRequestPermissionRationale(answer.getKey())) {
                 Snackbar.make(view.getRoot(), R.string.permission_in_settings, Snackbar.LENGTH_LONG)
@@ -233,6 +252,53 @@ public final class SettingsActivity extends AppCompatActivity {
     private void showShellFiles() {
         view.shellFiles.getRoot().setVisibility(
                 settings.remoteShell() && !Permissions.hasAllFiles(this) ? View.VISIBLE : View.GONE);
+    }
+
+    /** A switch, and below it what Android still has to allow. */
+    private void addShare(Settings.Shared what, int name, int need, int why, Runnable ask) {
+        RowShareBinding row = RowShareBinding.inflate(getLayoutInflater(), view.shares, true);
+        shares.put(what, row);
+        row.allow.setSaveEnabled(false);
+        row.allow.setText(name);
+        row.allow.setChecked(settings.isShared(what));
+        row.allow.setOnCheckedChangeListener((button, on) -> {
+            settings.setShared(what, on);
+            if (what == Settings.Shared.NOTIFICATIONS) {
+                if (on) NotificationListener.turnedOn(this);
+                else NotificationHistory.of(this).clear();
+            }
+            showShares();
+            // The other two open a screen of Android, which should not come as a surprise.
+            boolean isQuestion = what == Settings.Shared.MESSAGES || what == Settings.Shared.CONTACTS;
+            if (on && isQuestion && !Permissions.has(this, what)) ask.run();
+        });
+        row.need.title.setText(need);
+        row.need.detail.setText(why);
+        row.need.action.setText(R.string.allow);
+        row.need.action.setContentDescription(getString(R.string.allow) + ", " + getString(need));
+        row.need.action.setOnClickListener(v -> ask.run());
+    }
+
+    private void showShares() {
+        for (Map.Entry<Settings.Shared, RowShareBinding> share : shares.entrySet()) {
+            share.getValue().need.getRoot().setVisibility(isMissing(share.getKey()) ? View.VISIBLE : View.GONE);
+        }
+        // From Android 13 on, apps that do not come from a store need this first.
+        boolean mayBeRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && (isMissing(Settings.Shared.MESSAGES) || isMissing(Settings.Shared.NOTIFICATIONS));
+        view.restricted.getRoot().setVisibility(mayBeRestricted ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean isMissing(Settings.Shared what) {
+        return settings.isShared(what) && !Permissions.has(this, what);
+    }
+
+    private void askForNotificationAccess() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            openAppDetails();
+        }
     }
 
     private void askForAllFiles() {

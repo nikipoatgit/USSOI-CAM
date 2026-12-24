@@ -57,11 +57,12 @@ Decided:
 - Passwords and TURN credentials travel only encrypted, also without HTTPS.
 - Roles are viewer, operator and admin. Only admins add rooms, users and TURN servers, and choose which rooms a user may enter. Operators choose the TURN servers of a stream by name.
 - The phone can run unattended for a long time: *Stay connected* starts the app again after a reboot, an update or a kill.
-- Remote shell on the phone: admins only, off by default in the app, on sockets of its own that give way to the control socket. File transfer comes later.
+- Remote shell on the phone: admins only, off by default in the app, on sockets of its own that give way to the control socket.
+- Files, messages (SMS), notifications and contacts of the phone: admins only, read only, with one switch for each in the app, all off by default. The admin's password is asked once for each visit. Downloads stream through the server and are never stored there; folders come as ZIP files.
 
 ## Where 3.0.0 stands
 
-Everything under "Direction" is built, except file transfer. Before the release:
+Everything under "Direction" is built. Before the release:
 
 - Test on real phones what is listed at the end of `android/CLAUDE.md`.
 - Set up signing of the APK; release builds are unsigned.

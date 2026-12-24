@@ -4,6 +4,7 @@ import { ago, phoneName } from '../../core/format.js'
 import { useApi, useRemove } from '../../hooks.js'
 import { Button, ErrorText, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
+import Data from './data/Data.jsx'
 import Logs from './Logs.jsx'
 import Shell from './Shell.jsx'
 
@@ -14,6 +15,8 @@ export default function Phones() {
 
   const [logsOf, setLogsOf] = useState(null)
   const [shellOn, setShellOn] = useState(null)
+  const [dataOf, setDataOf] = useState(null)
+  if (dataOf) return <Data device={dataOf} onClose={() => setDataOf(null)} />
   if (logsOf) return <Logs device={logsOf} onClose={() => setLogsOf(null)} />
   if (shellOn) return <Shell device={shellOn} onClose={() => setShellOn(null)} />
 
@@ -34,6 +37,11 @@ export default function Phones() {
             </Link>
             {device.online ? <State tone="good">Online</State> : <span className={ui.muted}>Offline</span>}
             <span className={ui.rowActions}>
+              {device.online && (
+                <Button kind="plain" aria-label={`Data of ${device.name || device.deviceId}`} onClick={() => setDataOf(device)}>
+                  Data
+                </Button>
+              )}
               {device.online && (
                 <Button kind="plain" aria-label={`Shell on ${device.name || device.deviceId}`} onClick={() => setShellOn(device)}>
                   Shell

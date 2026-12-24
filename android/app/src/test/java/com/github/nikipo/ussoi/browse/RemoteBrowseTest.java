@@ -1,0 +1,462 @@
+package com.github.nikipo.ussoi.browse;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import com.github.nikipo.ussoi.control.Scheduler;
+import com.github.nikipo.ussoi.network.ServerAddress;
+import com.github.nikipo.ussoi.network.ServerSocket;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.junit.rules.Timeout;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+import mockwebserver3.MockResponse;
+import mockwebserver3.MockWebServer;
+import okhttp3.OkHttpClient;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import okio.ByteString;
+import ussoi.v1.BrowseAccess;
+import ussoi.v1.BrowseMessage;
+import ussoi.v1.BrowseReply;
+import ussoi.v1.BrowseRequest;
+import ussoi.v1.Contact;
+import ussoi.v1.ContactList;
+import ussoi.v1.DownloadHead;
+import ussoi.v1.ErrorCode;
+import ussoi.v1.FolderEntry;
+import ussoi.v1.ListContacts;
+import ussoi.v1.ListFolder;
+import ussoi.v1.ListMessages;
+import ussoi.v1.Notification;
+import ussoi.v1.Response;
+
+/** Real sockets and files on this computer; only what Android would give is a fake. */
+public class RemoteBrowseTest {
+
+    private static final int WAIT_S = 5;
+    private static final BrowseAccess.State OFF = BrowseAccess.State.STATE_OFF;
+    private static final BrowseAccess.State READY = BrowseAccess.State.STATE_READY;
+
+    @Rule
+    public final Timeout timeout = Timeout.seconds(30);
+    @Rule
+    public final TemporaryFolder temp = new TemporaryFolder();
+
+    private final MockWebServer server = new MockWebServer();
+    private final OkHttpClient client = new OkHttpClient();
+    private final ScheduledExecutorService control = Executors.newSingleThreadScheduledExecutor();
+    private final BlockingQueue<Response> answers = new LinkedBlockingQueue<>();
+    private final BlockingQueue<Boolean> changes = new LinkedBlockingQueue<>();
+    private final CountDownLatch sourceClosed = new CountDownLatch(1);
+    private final CountDownLatch slowFolder = new CountDownLatch(1);
+    private volatile BrowseAccess access = BrowseAccess.newBuilder().setFiles(READY).setMessages(OFF)
+            .setNotifications(READY).setContacts(READY).build();
+    private volatile Consumer<Notification> later;
+    private File storage;
+    private RemoteBrowse browse;
+
+    @Before
+    public void setUp() throws IOException {
+        server.start();
+        storage = temp.newFolder("storage").getCanonicalFile();
+        ServerAddress address = ServerAddress.parse(server.url("/").toString());
+        SharedFiles files = new SharedFiles(() -> Collections.singletonList(new SharedFiles.Root("Internal storage", storage)),
+                "/Android/data/own", path -> {
+            File file = new File(path);
+            return FolderEntry.newBuilder().setIsFolder(file.isDirectory()).setSizeBytes(file.length());
+        });
+        browse = new RemoteBrowse(new Direct(), () -> access, () -> false, files, notifications -> {
+            later = notifications;
+            return new FakeSource(files);
+        }, (id, events) -> new ServerSocket(client, address.browse(id), "secret", events),
+                (id, events) -> new ServerSocket(client, address.download(id), "secret", events),
+                () -> changes.add(browse.isOpen()));
+    }
+
+    @After
+    public void tearDown() {
+        slowFolder.countDown();
+        control.execute(browse::close);
+        control.shutdown();
+        client.dispatcher().executorService().shutdown();
+        server.close();
+    }
+
+    // ---- Session ----
+
+    @Test
+    public void refusesWhileEverythingIsOff() throws Exception {
+        access = BrowseAccess.newBuilder().setFiles(OFF).setMessages(OFF).setNotifications(OFF).setContacts(OFF).build();
+        open("b1");
+        assertEquals(ErrorCode.ERROR_CODE_PERMISSION, answer().getError().getCode());
+        download("/x");
+        assertEquals(ErrorCode.ERROR_CODE_PERMISSION, answer().getError().getCode());
+        assertEquals(0, server.getRequestCount());
+    }
+
+    @Test
+    public void saysWhatIsAllowedFirstAndAgainWhenItChanges() throws Exception {
+        Remote remote = opened();
+        assertEquals("/ws/device/browse?browseId=b1", server.takeRequest().getTarget());
+        assertEquals(access, remote.next().getAccess());
+        assertEquals(true, changes.poll(WAIT_S, TimeUnit.SECONDS));
+        access = access.toBuilder().setContacts(OFF).build();
+        assertEquals(OFF, remote.next().getAccess().getContacts());
+        remote.ask(BrowseRequest.newBuilder().setId(1).setListContacts(ListContacts.getDefaultInstance()));
+        assertEquals(ErrorCode.ERROR_CODE_PERMISSION, remote.next().getReply().getError().getCode());
+    }
+
+    @Test
+    public void answersInOrderInSmallParts() throws Exception {
+        for (int i = 0; i < 450; i++) assertTrue(new File(storage, "f" + i).createNewFile());
+        Remote remote = opened();
+        remote.next();
+        remote.ask(BrowseRequest.newBuilder().setId(1).setListFolder(ListFolder.newBuilder().setPath(storage.getPath())));
+        remote.ask(BrowseRequest.newBuilder().setId(2).setListMessages(ListMessages.getDefaultInstance()));
+        remote.ask(BrowseRequest.newBuilder().setId(3).setListContacts(ListContacts.getDefaultInstance()));
+        int entries = 0;
+        for (int part = 1; part <= 3; part++) {
+            BrowseReply reply = remote.next().getReply();
+            assertEquals(1, reply.getId());
+            assertEquals(part == 3, reply.getLast());
+            entries += reply.getFolder().getEntriesCount();
+        }
+        assertEquals(450, entries);
+        BrowseReply refused = remote.next().getReply();
+        assertEquals(2, refused.getId());
+        assertTrue(refused.getLast() && refused.hasError());
+        BrowseReply contacts = remote.next().getReply();
+        assertEquals(3, contacts.getId());
+        assertEquals("Ada", contacts.getContacts().getContacts(0).getName());
+    }
+
+    @Test
+    public void aNewFolderEndsTheOlderOne() throws Exception {
+        Remote remote = opened();
+        remote.next();
+        remote.ask(BrowseRequest.newBuilder().setId(1).setListFolder(ListFolder.newBuilder().setPath("slow")));
+        remote.ask(BrowseRequest.newBuilder().setId(2).setListFolder(ListFolder.getDefaultInstance()));
+        BrowseReply old = remote.next().getReply();
+        assertEquals(1, old.getId());
+        assertTrue(old.getLast());
+        assertEquals(0, old.getFolder().getEntriesCount());
+        assertEquals("Internal storage", remote.next().getReply().getFolder().getEntries(0).getName());
+    }
+
+    @Test
+    public void tooManyRequestsAreRefused() throws Exception {
+        Remote remote = opened();
+        remote.next();
+        remote.ask(BrowseRequest.newBuilder().setId(1).setListContacts(ListContacts.newBuilder()));
+        for (int id = 2; id < 60; id++) {
+            remote.ask(BrowseRequest.newBuilder().setId(id).setListFolder(ListFolder.newBuilder().setPath("wait")));
+        }
+        remote.next();
+        Thread.sleep(300);
+        slowFolder.countDown();
+        int busy = 0;
+        for (int id = 2; id < 60; id++) {
+            BrowseReply reply = remote.next().getReply();
+            if (reply.getError().getCode() == ErrorCode.ERROR_CODE_BUSY) busy++;
+        }
+        assertTrue("busy " + busy, busy >= 40);
+    }
+
+    @Test
+    public void newNotificationsFollowByThemselves() throws Exception {
+        Remote remote = opened();
+        remote.next();
+        later.accept(Notification.newBuilder().setId(7).build());
+        assertEquals(7, remote.next().getNotification().getId());
+    }
+
+    @Test
+    public void aNewSessionReplacesTheOld() throws Exception {
+        opened();
+        assertEquals(true, changes.poll(WAIT_S, TimeUnit.SECONDS));
+        expectSocket();
+        open("b2");
+        assertTrue(answer().hasOk());
+        assertTrue(sourceClosed.await(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(false, changes.poll(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(true, changes.poll(WAIT_S, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void endsWithTheSocket() throws Exception {
+        Remote remote = opened();
+        remote.socket().close(1000, "The browser left.");
+        assertTrue(sourceClosed.await(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(true, changes.poll(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(false, changes.poll(WAIT_S, TimeUnit.SECONDS));
+    }
+
+    // ---- Downloads ----
+
+    @Test
+    public void aFileArrivesExactlyAndThenAnEmptyFrame() throws Exception {
+        byte[] content = random(300_000);
+        Files.write(new File(storage, "a.bin").toPath(), content);
+        Remote remote = expectSocket();
+        download(storage + "/a.bin");
+        assertTrue(answer().hasOk());
+        DownloadHead head = DownloadHead.parseFrom(remote.frame().toByteArray());
+        assertEquals("a.bin", head.getName());
+        assertEquals(content.length, head.getSizeBytes());
+        assertArrayEquals(content, remote.rest());
+        assertEquals(true, changes.poll(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(false, changes.poll(WAIT_S, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void anEmptyFileIsOnlyAnEmptyFrame() throws Exception {
+        assertTrue(new File(storage, "empty").createNewFile());
+        Remote remote = expectSocket();
+        download(storage + "/empty");
+        assertTrue(DownloadHead.parseFrom(remote.frame().toByteArray()).hasSizeBytes());
+        assertEquals(0, remote.rest().length);
+    }
+
+    @Test
+    public void aFolderIsAZipThatNamesWhatIsMissing() throws Exception {
+        File camera = new File(storage, "Camera");
+        assertTrue(new File(camera, "old/none").mkdirs());
+        byte[] photo = random(100_000);
+        Files.write(new File(camera, "old/p.jpg").toPath(), photo);
+        Files.write(new File(camera, "ä.txt").toPath(), "hello".getBytes());
+        Files.createSymbolicLink(new File(camera, "loop").toPath(), camera.toPath());
+        Remote remote = expectSocket();
+        download(camera.getPath());
+        assertTrue(answer().hasOk());
+        DownloadHead head = DownloadHead.parseFrom(remote.frame().toByteArray());
+        assertEquals("Camera.zip", head.getName());
+        assertFalse(head.hasSizeBytes());
+        Map<String, byte[]> found = unzip(remote.rest());
+        assertEquals("[Camera/, Camera/old/, Camera/old/none/, Camera/old/p.jpg, Camera/ä.txt, not-included.txt]",
+                found.keySet().toString());
+        assertArrayEquals(photo, found.get("Camera/old/p.jpg"));
+        assertEquals("Camera/loop\n", new String(found.get("not-included.txt")));
+    }
+
+    @Test
+    public void nothingOutsideTheSharedStorage() throws Exception {
+        File secret = temp.newFile("secret").getCanonicalFile();
+        File own = new File(storage, "Android/data/own");
+        assertTrue(own.mkdirs());
+        Files.createSymbolicLink(new File(storage, "link").toPath(), secret.toPath());
+        for (String path : Arrays.asList(secret.getPath(), storage + "/../secret", storage + "/link", own.getPath(),
+                storage + "/android/DATA/own/x", storage + "x", "", "/")) {
+            download(path);
+            assertEquals(path, ErrorCode.ERROR_CODE_PERMISSION, answer().getError().getCode());
+        }
+        download(storage + "/none");
+        assertEquals(ErrorCode.ERROR_CODE_NOT_FOUND, answer().getError().getCode());
+        assertEquals(0, server.getRequestCount());
+    }
+
+    @Test
+    public void goesOnWithoutASessionButStopsUnfinishedWhenTurnedOff() throws Exception {
+        try (java.io.RandomAccessFile big = new java.io.RandomAccessFile(new File(storage, "big"), "rw")) {
+            big.setLength(2_000_000_000L);
+        }
+        Remote remote = expectSocket();
+        download(storage + "/big");
+        assertTrue(answer().hasOk());
+        control.execute(browse::closeSession);
+        assertEquals(true, changes.poll(WAIT_S, TimeUnit.SECONDS));
+        assertNull(changes.poll(700, TimeUnit.MILLISECONDS));
+        access = access.toBuilder().setFiles(OFF).build();
+        assertEquals(false, changes.poll(WAIT_S, TimeUnit.SECONDS));
+        assertTrue(remote.ended.await(WAIT_S, TimeUnit.SECONDS));
+        for (ByteString frame : remote.received) assertTrue(frame.size() > 0);
+    }
+
+    @Test
+    public void aFourthDownloadHasToWait() throws Exception {
+        try (java.io.RandomAccessFile big = new java.io.RandomAccessFile(new File(storage, "big"), "rw")) {
+            big.setLength(2_000_000_000L);
+        }
+        for (int i = 0; i < 3; i++) {
+            expectSocket();
+            download(storage + "/big");
+            assertTrue(answer().hasOk());
+        }
+        download(storage + "/big");
+        assertEquals(ErrorCode.ERROR_CODE_BUSY, answer().getError().getCode());
+    }
+
+    // ---- Helpers ----
+
+    private static byte[] random(int size) {
+        byte[] bytes = new byte[size];
+        new Random(1).nextBytes(bytes);
+        return bytes;
+    }
+
+    private static Map<String, byte[]> unzip(byte[] zip) throws IOException {
+        Map<String, byte[]> found = new TreeMap<>();
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip))) {
+            for (ZipEntry entry = in.getNextEntry(); entry != null; entry = in.getNextEntry()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                for (int count = in.read(buffer); count > 0; count = in.read(buffer)) out.write(buffer, 0, count);
+                found.put(entry.getName(), out.toByteArray());
+            }
+        }
+        return found;
+    }
+
+    private Remote opened() throws Exception {
+        Remote remote = expectSocket();
+        open("b1");
+        assertTrue(answer().hasOk());
+        return remote;
+    }
+
+    private void open(String id) {
+        control.execute(() -> browse.open(id, answers::add));
+    }
+
+    private void download(String path) {
+        control.execute(() -> browse.download("d1", path, answers::add));
+    }
+
+    private Response answer() throws InterruptedException {
+        Response answer = answers.poll(WAIT_S, TimeUnit.SECONDS);
+        assertNotNull(answer);
+        return answer;
+    }
+
+    private Remote expectSocket() {
+        Remote remote = new Remote();
+        server.enqueue(new MockResponse.Builder().webSocketUpgrade(remote).build());
+        return remote;
+    }
+
+    private final class FakeSource implements BrowseSource {
+        private final SharedFiles files;
+
+        FakeSource(SharedFiles files) {
+            this.files = files;
+        }
+
+        @Override
+        public void read(BrowseRequest request, Sink sink) throws IOException, InterruptedException {
+            if (request.hasListContacts()) {
+                sink.send(BrowseReply.newBuilder().setContacts(ContactList.newBuilder()
+                        .addContacts(Contact.newBuilder().setName("Ada"))), true);
+            } else if (request.getListFolder().getPath().equals("slow")) {
+                while (sink.isWanted()) Thread.sleep(5);
+            } else if (request.getListFolder().getPath().equals("wait")) {
+                slowFolder.await();
+            } else {
+                files.list(request.getListFolder().getPath(), sink);
+            }
+        }
+
+        @Override
+        public void close() {
+            sourceClosed.countDown();
+        }
+    }
+
+    private final class Direct implements Scheduler {
+        @Override
+        public void post(Runnable work) {
+            control.execute(work);
+        }
+
+        @Override
+        public Task after(long delayMs, Runnable work) {
+            ScheduledFuture<?> task = control.schedule(work, delayMs, TimeUnit.MILLISECONDS);
+            return () -> task.cancel(false);
+        }
+    }
+
+    private static final class Remote extends WebSocketListener {
+        final BlockingQueue<ByteString> received = new LinkedBlockingQueue<>();
+        final CountDownLatch opened = new CountDownLatch(1);
+        final CountDownLatch ended = new CountDownLatch(1);
+        private volatile WebSocket ws;
+
+        @Override
+        public void onOpen(WebSocket socket, okhttp3.Response response) {
+            ws = socket;
+            opened.countDown();
+        }
+
+        @Override
+        public void onMessage(WebSocket socket, ByteString bytes) {
+            received.add(bytes);
+        }
+
+        @Override
+        public void onClosing(WebSocket socket, int code, String reason) {
+            socket.close(1000, null);
+            ended.countDown();
+        }
+
+        @Override
+        public void onFailure(WebSocket socket, Throwable error, okhttp3.Response response) {
+            ended.countDown();
+        }
+
+        WebSocket socket() throws InterruptedException {
+            assertTrue(opened.await(WAIT_S, TimeUnit.SECONDS));
+            return ws;
+        }
+
+        void ask(BrowseRequest.Builder request) throws InterruptedException {
+            socket().send(ByteString.of(BrowseMessage.newBuilder().setRequest(request).build().toByteArray()));
+        }
+
+        ByteString frame() throws InterruptedException {
+            ByteString frame = received.poll(WAIT_S, TimeUnit.SECONDS);
+            assertNotNull(frame);
+            return frame;
+        }
+
+        BrowseMessage next() throws Exception {
+            return BrowseMessage.parseFrom(frame().toByteArray());
+        }
+
+        byte[] rest() throws Exception {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            for (ByteString frame = frame(); frame.size() > 0; frame = frame()) {
+                assertTrue(frame.size() <= 64 * 1024);
+                out.write(frame.toByteArray());
+            }
+            return out.toByteArray();
+        }
+    }
+}

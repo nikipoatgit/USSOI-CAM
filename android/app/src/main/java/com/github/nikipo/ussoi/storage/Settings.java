@@ -41,6 +41,17 @@ public final class Settings {
     private static final String WAS_RUNNING = "was_running";
     private static final String ASKED_PERMISSIONS = "asked_permissions";
 
+    /** What an admin may look at. */
+    public enum Shared {
+        FILES("share_files"), MESSAGES("share_messages"), NOTIFICATIONS("share_notifications"), CONTACTS("share_contacts");
+
+        private final String key;
+
+        Shared(String key) {
+            this.key = key;
+        }
+    }
+
     private static final long[] RETRY_AFTER_MS = {100, 300, 600, 1_000};
 
     private static Settings instance;
@@ -215,6 +226,15 @@ public final class Settings {
 
     public void setRemoteShell(boolean on) {
         prefs.edit().putBoolean(REMOTE_SHELL, on).apply();
+    }
+
+    /** Off until the user of this phone allows it. Counts at once, also for a running session. */
+    public boolean isShared(Shared what) {
+        return prefs.getBoolean(what.key, false);
+    }
+
+    public void setShared(Shared what, boolean on) {
+        prefs.edit().putBoolean(what.key, on).apply();
     }
 
     /** True from Start until Stop, also while the process is gone. */

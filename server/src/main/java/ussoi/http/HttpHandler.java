@@ -8,6 +8,7 @@ import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
 import io.netty.handler.codec.http.HttpMethod;
+import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.QueryStringDecoder;
 import io.netty.handler.timeout.IdleStateEvent;
 import org.slf4j.Logger;
@@ -15,19 +16,26 @@ import org.slf4j.LoggerFactory;
 import ussoi.Config.Proxy;
 import ussoi.Text;
 import ussoi.Version;
+import ussoi.auth.Role;
+import ussoi.browse.Download;
+import ussoi.browse.Downloads;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /** The last handler of an HTTP connection: sends each request to the sockets, the API, or the web files. */
 public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
     public static final String IDLE = "idle";
+    private static final String DOWNLOAD = "/api/admin/browse/file";
     private static final Logger log = LoggerFactory.getLogger(HttpHandler.class);
 
     /** What all connections share. redirectPort is the TLS port to send plain HTTP to, or 0. */
-    public record Shared(Routes routes, SocketGate sockets, StaticFiles site, Proxy proxy, int redirectPort) {}
+    public record Shared(Routes routes, SocketGate sockets, Downloads downloads, StaticFiles site, Proxy proxy, int redirectPort) {}
 
     private final Shared shared;
+    /** The download this connection is busy with, or null. */
+    private volatile DownloadAnswer download;
 
     public HttpHandler(Shared shared) {
         this.shared = shared;
@@ -68,6 +76,8 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
                 Http.send(channel, request, Http.json(Reply.error(403, "Requests from other sites are not allowed.")));
             } else if (upgrade) {
                 shared.sockets.upgrade(ctx, request, uri, client);
+            } else if (path.equals(DOWNLOAD)) {
+                download(channel, request, uri, client);
             } else {
                 api(channel, request, path, client);
             }
@@ -85,6 +95,43 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
         }
         respondLater(channel, request, shared.routes.dispatch(path, request.content().toString(StandardCharsets.UTF_8),
                 SessionCookie.read(request, client.secure()), client).thenApply(Http::json));
+    }
+
+    /** The only GET of the API: browsers save a file while it arrives only from an ordinary link. */
+    private void download(Channel channel, FullHttpRequest request, QueryStringDecoder uri, Client client) {
+        if (!request.method().equals(HttpMethod.GET)) {
+            Http.send(channel, request, Http.json(Reply.error(405, "Use GET.")));
+            return;
+        }
+        String id = uri.parameters().getOrDefault("downloadId", List.of("")).getFirst();
+        boolean keepAlive = HttpUtil.isKeepAlive(request);
+        shared.routes.authorize(Role.ADMIN, SessionCookie.read(request, client.secure()))
+                .thenApply(session -> shared.downloads.ofLogin(id, session.tokenHash())
+                        .orElseThrow(() -> new ApiException(404, "This download has ended. Start it again.")))
+                .whenCompleteAsync((found, error) -> {
+                    if (error != null) Http.send(channel, keepAlive, Http.json(Routes.failure(DOWNLOAD, error)));
+                    else pass(found, channel, keepAlive);
+                }, channel.eventLoop());
+    }
+
+    private void pass(Download found, Channel channel, boolean keepAlive) {
+        if (!channel.isActive()) return;  // the browser may still try again
+        download = new DownloadAnswer(found, channel, keepAlive, () -> download = null);
+        found.attach(download);
+    }
+
+    @Override
+    public void channelWritabilityChanged(ChannelHandlerContext ctx) {
+        DownloadAnswer running = download;
+        if (running != null) running.download.writabilityChanged();
+        ctx.fireChannelWritabilityChanged();
+    }
+
+    @Override
+    public void channelInactive(ChannelHandlerContext ctx) {
+        DownloadAnswer running = download;
+        if (running != null) running.browserLeft();
+        ctx.fireChannelInactive();
     }
 
     private static void respondLater(Channel channel, FullHttpRequest request, CompletableFuture<FullHttpResponse> work) {
@@ -111,7 +158,9 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
     @Override
     public void userEventTriggered(ChannelHandlerContext ctx, Object event) {
         // Netty does not look at a slow download that is still moving until the second event.
-        if (event instanceof IdleStateEvent idle && !idle.isFirst()) ctx.close();
+        if (!(event instanceof IdleStateEvent idle) || idle.isFirst()) return;
+        DownloadAnswer running = download;
+        if (running == null || !running.waitsForPhone()) ctx.close();
     }
 
     @Override

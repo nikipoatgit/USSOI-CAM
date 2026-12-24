@@ -31,17 +31,17 @@ public final class EventLog {
     public void addCommand(String command, String detail, String deviceId, String userId, String requestId) {
         db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,detail,device_id,user_id,request_id)"
                         + " VALUES(?,?,?,?,?,?,?,?)", System.currentTimeMillis(), Level.INFO.name(), COMMAND,
-                command, Text.clean(detail, 200), deviceId, userId, requestId)).whenComplete((n, e) -> {
+                command, Text.clean(detail, 1000), deviceId, userId, requestId)).whenComplete((n, e) -> {
             if (e != null) log.warn("cannot store command: {}", e.getMessage());
         });
     }
 
-    /** What was typed in a remote shell. The server cannot know what became of it. */
-    public void addShellInput(String text, String deviceId, String userId) {
+    /** What went to the phone on a socket of its own, such as lines typed in a shell. Nobody reports what became of it. */
+    public void addSent(String command, String text, String deviceId, String userId) {
         db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,detail,device_id,user_id,result)"
                         + " VALUES(?,?,?,?,?,?,?,?)", System.currentTimeMillis(), Level.INFO.name(), COMMAND,
-                "shell", Text.clean(text, 1000), deviceId, userId, "sent")).whenComplete((n, e) -> {
-            if (e != null) log.warn("cannot store shell input: {}", e.getMessage());
+                command, Text.clean(text, 1000), deviceId, userId, "sent")).whenComplete((n, e) -> {
+            if (e != null) log.warn("cannot store what was sent: {}", e.getMessage());
         });
     }
 

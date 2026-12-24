@@ -47,15 +47,31 @@ final class Http {
         return response;
     }
 
-    static void send(Channel channel, HttpRequest request, FullHttpResponse response) {
-        HttpHeaders headers = response.headers();
+    static void protect(HttpHeaders headers) {
         headers.set("X-Content-Type-Options", "nosniff").set("X-Frame-Options", "DENY")
                 .set("Referrer-Policy", "no-referrer");
+    }
+
+    static void send(Channel channel, HttpRequest request, FullHttpResponse response) {
         HttpUtil.setContentLength(response, response.content().readableBytes());
         if (request.method().equals(HttpMethod.HEAD)) response.content().clear();
-        boolean keepAlive = HttpUtil.isKeepAlive(request);
+        write(channel, HttpUtil.isKeepAlive(request), response);
+    }
+
+    /** The answer to a GET whose request is gone meanwhile. */
+    static void send(Channel channel, boolean keepAlive, FullHttpResponse response) {
+        HttpUtil.setContentLength(response, response.content().readableBytes());
+        write(channel, keepAlive, response);
+    }
+
+    private static void write(Channel channel, boolean keepAlive, FullHttpResponse response) {
+        protect(response.headers());
         HttpUtil.setKeepAlive(response, keepAlive);
-        ChannelFuture sent = channel.writeAndFlush(response);
+        finish(channel, channel.writeAndFlush(response), keepAlive);
+    }
+
+    /** @param sent the last part of the answer */
+    static void finish(Channel channel, ChannelFuture sent, boolean keepAlive) {
         sent.addListener(done -> channel.attr(ANSWERING).set(false));
         if (!keepAlive) sent.addListener(ChannelFutureListener.CLOSE);
     }

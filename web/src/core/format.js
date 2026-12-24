@@ -15,6 +15,9 @@ export const megabits = (bps) => `${(bps / 1e6).toFixed(1)} Mbps`
 
 export const clock = (ms) => new Date(Number(ms)).toLocaleTimeString([], { hour12: false })
 
+/** Date and time without seconds. */
+export const dateTime = (ms) => new Date(Number(ms)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short', hour12: false })
+
 export const phoneName = ({ name }) => name || 'Unnamed phone'
 
 /** 0:07, 12:05 or 1:02:05 */

@@ -21,6 +21,8 @@ import ussoi.v1.Envelope;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.GetInfo;
 import ussoi.v1.IceServer;
+import ussoi.v1.OpenBrowse;
+import ussoi.v1.OpenDownload;
 import ussoi.v1.OpenShell;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
@@ -36,6 +38,7 @@ public class RequestRouterTest {
     private boolean mediaThrows;
     private String startedTunnel;
     private String openedShell;
+    private String opened = "";
     private StartStream startedStream;
     private List<IceServer> startedIce;
 
@@ -53,7 +56,7 @@ public class RequestRouterTest {
     }, (shellId, reply) -> {
         openedShell = shellId;
         reply.accept(Protocol.ok());
-    }, reply -> reply.accept(Protocol.ok()), this::openIce, envelope -> sent.add(envelope.build()));
+    }, new FakeBrowse(), reply -> reply.accept(Protocol.ok()), this::openIce, envelope -> sent.add(envelope.build()));
 
     private List<IceServer> openIce(String requestId, ByteString sealed) throws GeneralSecurityException {
         if (!sealed.toStringUtf8().equals("box for " + requestId)) throw new GeneralSecurityException("secret detail");
@@ -110,6 +113,14 @@ public class RequestRouterTest {
     }
 
     @Test
+    public void routesBrowsingAndDownloads() {
+        ask(Request.newBuilder().setOpenBrowse(OpenBrowse.newBuilder().setBrowseId("b1")));
+        ask(Request.newBuilder().setOpenDownload(OpenDownload.newBuilder().setDownloadId("d1").setPath("/x")));
+        assertEquals("b1 d1/x", opened);
+        assertEquals(2, sent.size());
+    }
+
+    @Test
     public void unknownCommandIsAnswered() {
         ask(Request.newBuilder());
         assertEquals(ErrorCode.ERROR_CODE_UNSUPPORTED, sent.get(0).getResponse().getError().getCode());
@@ -121,6 +132,20 @@ public class RequestRouterTest {
         ask(Request.newBuilder().setStopStream(StopStream.getDefaultInstance()));
         assertEquals(1, sent.size());
         assertEquals(ErrorCode.ERROR_CODE_INTERNAL, sent.get(0).getResponse().getError().getCode());
+    }
+
+    private final class FakeBrowse implements RequestRouter.Browse {
+        @Override
+        public void open(String browseId, Consumer<Response> reply) {
+            opened += browseId;
+            reply.accept(Protocol.ok());
+        }
+
+        @Override
+        public void download(String downloadId, String path, Consumer<Response> reply) {
+            opened += " " + downloadId + path;
+            reply.accept(Protocol.ok());
+        }
     }
 
     private final class FakeMedia implements MediaController {

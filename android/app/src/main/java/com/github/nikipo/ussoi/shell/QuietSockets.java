@@ -13,11 +13,22 @@ public final class QuietSockets extends SocketFactory {
     private static final int BACKGROUND = 0x20;
     private static final int SEND_BUFFER = 32 * 1024;
 
+    private final int sendBuffer;
+
+    public QuietSockets() {
+        this(SEND_BUFFER);
+    }
+
+    /** @param sendBuffer more is faster over a long way, but gives way later */
+    public QuietSockets(int sendBuffer) {
+        this.sendBuffer = sendBuffer;
+    }
+
     @Override
     public Socket createSocket() throws IOException {
         Socket socket = new Socket();
         socket.setTrafficClass(BACKGROUND);
-        socket.setSendBufferSize(SEND_BUFFER);
+        socket.setSendBufferSize(sendBuffer);
         return socket;
     }
 

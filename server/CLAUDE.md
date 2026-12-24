@@ -32,7 +32,8 @@ Java root: `src/main/java/ussoi/`
 | `http/SocketGate` | Who may open which WebSocket |
 | `http/Client` | Caller's address and whether it came over TLS, also behind a proxy |
 | `http/StaticFiles` | The web UI, kept in memory until a file changes. A path without a dot in its last part gets `index.html` |
-| `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first |
+| `http/DownloadAnswer` | A download as an HTTP answer |
+| `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`; checks the protocol version |
@@ -41,12 +42,14 @@ Java root: `src/main/java/ussoi/`
 | `device/Devices`, `CommandText` | The live sessions; what a command asked for, in words for the log |
 | `device/DeviceLink`, `PendingRequests`, `IceServers` | Online state machine, unanswered requests, the STUN and TURN servers of one stream with 12 h credentials |
 | `tunnel/` | Raw serial relay with its state machine and backpressure |
-| `shell/` | Remote shells: `Shells` (one per phone, ids used once), `Shell` (relay with backpressure), `TypedLines` (lines for the command log) |
+| `relay/` | `Relay` joins a socket of a phone to one of an admin, with backpressure; `Relays` keeps those of one kind, one per phone, ids used once; `RelaySocket` is an end of one, or of a download |
+| `shell/` | Remote shells: `Shell` (a relay), `TypedLines` (lines for the command log) |
+| `browse/` | Files, messages, notifications and contacts: `Browse` (a relay that reads only what the browser asks), `Download` (from the socket of the phone to the HTTP answer), `Downloads` |
 | `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
 | `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore` (rooms, phones, tunnels), `SettingsStore`, `EventLog`, `TelemetryLog` |
 
 ## HTTP
-Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}` with text for people: 400 bad input, 401 not logged in, 403 role or foreign origin, 404, 405, 409 already exists, 426 wrong app version, 429 too many attempts, 500, 503 busy.
+Every API call but `/api/admin/browse/file` is `POST` with a JSON body and answers JSON. Errors are `{error}` with text for people: 400 bad input, 401 not logged in, 403 role or foreign origin, 404, 405, 409 already exists, 426 wrong app version, 429 too many attempts, 500, 503 busy.
 
 Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/README.md`.
 
@@ -75,6 +78,9 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/logs/telemetry` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `at` + 1 |
 | `/api/admin/logs/commands` | admin | `deviceId, from, to, beforeId?` | `[{id, at, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
 | `/api/admin/shell/open` * | admin | `deviceId, password` | `{shellId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Remote shell" |
+| `/api/admin/browse/open` * | admin | `deviceId, password` | `{browseId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Files, messages, notifications and contacts" |
+| `/api/admin/browse/download` | admin | `browseId, path` | `{downloadId}` once the phone sends, else 409 with the reason. Only for the login that opened the browsing |
+| `GET /api/admin/browse/file?downloadId=` | admin | | The file, or a ZIP of the folder. Once, for the same login. A failure in the middle closes the connection |
 | `/api/admin/connections` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
 
 - One request at a time on a connection: the next one before the answer closes it. A body may have 20 KB. Without these limits a client that never reads or never finishes could use up the memory.
@@ -91,17 +97,19 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 - Tunnel sockets send a pong every 4 s without being asked. The peer's own pings can wait unread behind serial data or while its socket is paused, and OkHttp on the phone gives up after 10 s without a pong.
 - `ServerHello` gives operators and admins the ids and names of the TURN servers, never an address. It is sent to browsers again when an admin changes them. Viewers get none, because they get no video.
 - TURN credentials leave the server only for a `start_stream`, encrypted once for the browser and once for the phone. `DeviceSession` looks the choice up, seals the same list twice on its event loop (about 2 ms each), and keeps the browser's box until the phone answers `Ok`. The phone's key comes with its `DeviceHello` and is neither stored nor passed on.
+- A download is never stored: `Download` reads the phone only while the browser takes the bytes. The rule that closes an HTTP connection after 60 s of silence does not count while it waits for the phone, whose own socket is watched.
+- What the server itself asks of a phone (`open_shell`, `open_browse`, `open_download`) goes through `DeviceSession.ask`. Browsers may not send these.
 - Close through `SocketHandler.close(...)`, never `channel.close()`: it waits up to 3 s so that the peer sees the code.
 - Phones get the request id as `original~n`, because two browsers may use the same one. The logs show the original, so one id can be followed on all three sides.
 - A stream whose owner is gone (server restart, or the phone was offline when the owner left) is ended by sending the phone `PeerGone` when it reports its state.
 
 ## Threading
 - **Never block a Netty event loop.** Anything slow returns a `CompletableFuture`.
-- Each `DeviceSession` and each `Tunnel` belongs to one event loop. Their public methods only hand over to it with `loop.execute`, so their fields need no locks. Do not touch the fields from a callback of the database.
+- Each `DeviceSession`, `Tunnel`, `Relay` and `Download` belongs to one event loop. Their public methods only hand over to it with `loop.execute`, so their fields need no locks. Do not touch the fields from a callback of the database.
 - Peers live on other loops. `Peer.send`, `Peer.close` and `SocketHandler.close` may be called from any thread.
 - One thread `db` runs all SQL (`Database.call`). Two `crypto-` threads do PBKDF2 and decryption behind a queue of 64; when that is full the caller gets 503. Two `files-` threads read web files.
 - One thread `lan` does all mDNS work, because JmDNS blocks for seconds. The goodbye runs while the server stops and may delay the exit by 3 s at most.
-- Tunnel payloads are reference counted: `Tunnel.received` takes over one reference.
+- Payloads are reference counted: `Tunnel.received`, `Relay.toPhone`, `Relay.toBrowser` and `Download.Receiver.write` take over one reference.
 - Stopping: sockets first, so the sessions can save their state, then the loops, the database last.
 
 ```mermaid
@@ -128,7 +136,7 @@ flowchart LR
 ## Data
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
 - Schema changes: append an entry to `Database.MIGRATIONS`, never edit a released one. Entries are split at `;`.
-- `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 6 MB for a phone that is online all day. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates and serial data are never stored.
+- `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 6 MB for a phone that is online all day. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates, serial data and what is seen or downloaded from a phone are never stored; that it was looked at, and the path of a download, are.
 - A room is known by its random `room_key`. `room_id` is what people type on the phone; ID and name are unique, passwords need not be.
 - Which rooms a user may enter is in `users.all_rooms` and `user_rooms`. `DeviceStore.allowed` is the only check: anything a user does with a phone gets it from `deviceOf`.
 - `workspaces` has one row, the owner's global session: settings and TURN servers belong to it. It has nothing to do with `sessions`, which are logins. `Server` reads its id once at the start and passes it to `SettingsStore`.
@@ -148,7 +156,7 @@ JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 
 | Test | Covers |
 |---|---|
-| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, rooms of a user, logs, restart, tunnels, remote shell, ended logins, removed devices, foreign origins |
+| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, rooms of a user, logs, restart, tunnels, remote shell, browsing and downloads, ended logins, removed devices, foreign origins |
 | `lan/LanTest` | Which addresses are announced, and when. It sends nothing |
 | `tunnel/TunnelTest` | Replacing, listeners, backpressure |
 | `shell/TypedLinesTest` | Typed keys to lines for the log |

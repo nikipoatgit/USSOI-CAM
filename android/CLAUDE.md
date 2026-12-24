@@ -39,6 +39,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 | `media/record/` | `RecordingFsm`, `RecordingService`, `Recorder` (MediaRecorder, MP4 parts) |
 | `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink` |
 | `shell/` | Remote shell: `RemoteShell` (one at a time, only if allowed), `ShellRun` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `QuietSockets` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
+| `browse/` | Files, messages, notifications and contacts for an admin: `RemoteBrowse` (the session and the downloads), `BrowseRun` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadRun`, `DownloadBody` (a file, or a folder as ZIP), `Pace`, `NotificationListener` and `NotificationHistory` |
 | `system/` | telemetry readers, device details, runtime permissions |
 | `storage/` | `Settings` (encrypted preferences), `StorageFolder` (folder the user chose) |
 | `logging/` | `AppLog` to logcat and rotating files |
@@ -117,6 +118,15 @@ any -> CLOSED                                        stop
 - It ends with the control connection, because then nobody could see or stop it.
 - The native library is built for 4 KB memory pages. On a phone with 16 KB pages the shell may refuse to start, with an error; everything else works.
 
+**Files, messages, notifications and contacts** (`browse/`)
+- Read only. `Settings.Shared` has one switch for each, off by default, asked every 500 ms while a session or download is open. The Android permission is asked for only when the switch is on.
+- A session ends with the control connection; downloads go on and end with the switch, the service or their own socket. An empty frame is sent only when nothing is missing: a failed download just loses its socket.
+- `SharedFiles.resolve` is the only way from a path of the browser to a file. It checks the real path, after links, and leaves out this app's own folder.
+- `Pace` starts a download gently and quarters its speed on every tick with a slow link, so that it gives way before `LinkGuard` lowers the video.
+- `NotificationHistory` keeps the last 300 in a plain file of the app, written at most every 30 s and deleted when the switch is turned off. A changed text is a new entry.
+- `NotificationListener` is started by Android, also while the service is stopped.
+- Messages come from providers that Android does not document (`content://mms-sms/`); a phone that refuses them gets a plain error.
+
 ## Threads
 
 | Thread | Owns |
@@ -130,6 +140,8 @@ any -> CLOSED                                        stop
 | `FrameRelay`'s GL thread | textures, `EncoderSink` |
 | `<tunnel id>-read`, `-write`, `tunnel-close` | blocking serial I/O of one attempt, and letting go of its device |
 | `shell`, `shell-write`, `shell-wait` | one remote shell: output and lifetime, input, waiting for its end |
+| `browse`, `download` | one session: reading and sending. One download |
+| `notifications` | `NotificationHistory` and its file |
 | `device-info`, `log-writer` | slow reads for `get_info`, cells before Android 10; log files |
 | OkHttp, libwebrtc | their callbacks, which only post to `control` or `ussoi-media` |
 
@@ -151,7 +163,7 @@ Rules:
 ## Errors and logs
 
 - Failures reach the operator as a proto `Error` in plain language, either as the answer or, if nobody waits, inside `DeviceState` and as a `DeviceEvent`. Never answer `Ok` for work that did not happen.
-- **Never log passwords, tokens, keys, sealed boxes, TURN credentials or SDP**, so never a whole `Envelope`, `Request`, `StartStream` or `IceServers`. Nor put them, or the text of an exception about them, into an `Error` or `DeviceEvent`: viewers see those.
+- **Never log passwords, tokens, keys, sealed boxes, TURN credentials or SDP**, so never a whole `Envelope`, `Request`, `StartStream` or `IceServers`. The same goes for paths, messages, notifications and contacts, and for the text of exceptions from reading them. Nor put them, or the text of an exception about them, into an `Error` or `DeviceEvent`: viewers see those.
 - `AppLog` writes to `log/` in the chosen folder, or to app storage without one. Media code logs through `MediaLog`, which `UssoiApp` connects to `AppLog`.
 
 ## Android specifics
@@ -176,7 +188,8 @@ Rules:
 - State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, link guard, outbox, request router, network errors, resolve queue, server list, camera plan, frame sender, packet layout, recording names, log rotation, byte queue, lost settings, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
 - `RemoteShellTest`: a real WebSocket against `mockwebserver3` with a fake `Terminal`.
+- `RemoteBrowseTest`: sessions and downloads over real WebSockets with real files; the Android providers are a fake. `NotificationHistoryTest`, `PaceTest`.
 
-**Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi. *Stay connected* (2026-12-24): kill, update and Stop on the same phone and the emulator, reboot on the emulator only.
+**Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi. *Stay connected* (2026-12-24): kill, update and Stop on the same phone and the emulator, reboot on the emulator only. Files, downloads, messages and contacts (2026-12-24): on the same phone and an emulator with Android 17, with control over `adb reverse`; SMS pages and live notifications on the emulator only.
 
-**Not tested on any device yet:** high-speed sessions, long recordings and file switching, USB and Bluetooth links, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.
+**Not tested on any device yet:** high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.

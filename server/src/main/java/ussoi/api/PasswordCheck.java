@@ -1,0 +1,60 @@
+package ussoi.api;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ussoi.auth.Passwords;
+import ussoi.auth.RateLimiter;
+import ussoi.db.DeviceStore;
+import ussoi.db.DeviceStore.Device;
+import ussoi.db.EventLog;
+import ussoi.db.UserStore;
+import ussoi.http.ApiException;
+import ussoi.http.Call;
+
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * Asks an admin for the password again before a shell or the data of a phone is opened: on plain HTTP a copied login
+ * cookie would otherwise be enough. All calls share one limit of attempts.
+ */
+public final class PasswordCheck {
+    private static final Logger log = LoggerFactory.getLogger("Api");
+
+    private final UserStore users;
+    private final DeviceStore store;
+    private final Passwords passwords;
+    private final EventLog events;
+    private final RateLimiter limit = new RateLimiter(10, 5 * 60_000, System::currentTimeMillis);
+
+    public PasswordCheck(UserStore users, DeviceStore store, Passwords passwords, EventLog events) {
+        this.users = users;
+        this.store = store;
+        this.passwords = passwords;
+        this.events = events;
+    }
+
+    /**
+     * Gives the phone of the call, which has the fields deviceId and password.
+     *
+     * @param what the password is for, in words for the log
+     */
+    CompletableFuture<Device> phone(Call call, String what) {
+        String deviceId = call.text("deviceId", Call.MAX_NAME);
+        String password = call.raw("password", UserApi.MAX_PASSWORD);
+        String userId = call.session().userId();
+        String address = call.client().address();
+        if (!limit.tryAcquire(address)) throw new ApiException(429, "Too many attempts. Wait 5 minutes and try again.");
+        return users.find(userId)
+                .thenCompose(user -> passwords.verify(password, user.map(UserStore.User::passwordHash).orElse(null)))
+                .thenCompose(correct -> {
+                    if (!correct) {
+                        log.warn("wrong password for {} from user {} at {}", what, userId, address);
+                        events.add(EventLog.Level.WARN, "admin", "wrong password for " + what, deviceId, userId, null);
+                        throw new ApiException(403, "Wrong password.");
+                    }
+                    limit.release(address);
+                    return store.deviceOf(userId, deviceId);
+                })
+                .thenApply(device -> device.orElseThrow(() -> new ApiException(404, "There is no such phone.")));
+    }
+}

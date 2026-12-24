@@ -1,10 +1,13 @@
 package ussoi.device;
 
 import io.netty.channel.EventLoopGroup;
+import ussoi.browse.Browse;
+import ussoi.browse.Downloads;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
 import ussoi.db.TelemetryLog;
-import ussoi.shell.Shells;
+import ussoi.relay.Relays;
+import ussoi.shell.Shell;
 import ussoi.tunnel.Tunnels;
 
 import java.util.Map;
@@ -17,17 +20,21 @@ public final class Devices {
     private final EventLoopGroup loops;
     private final DeviceStore store;
     private final Tunnels tunnels;
-    private final Shells shells;
+    private final Relays<Shell> shells;
+    private final Relays<Browse> browses;
+    private final Downloads downloads;
     private final IceServers ice;
     private final EventLog events;
     private final TelemetryLog telemetry;
 
-    public Devices(EventLoopGroup loops, DeviceStore store, Tunnels tunnels, Shells shells, IceServers ice,
-                   EventLog events, TelemetryLog telemetry) {
+    public Devices(EventLoopGroup loops, DeviceStore store, Tunnels tunnels, Relays<Shell> shells, Relays<Browse> browses,
+                   Downloads downloads, IceServers ice, EventLog events, TelemetryLog telemetry) {
         this.loops = loops;
         this.store = store;
         this.tunnels = tunnels;
         this.shells = shells;
+        this.browses = browses;
+        this.downloads = downloads;
         this.ice = ice;
         this.events = events;
         this.telemetry = telemetry;
@@ -58,5 +65,7 @@ public final class Devices {
         if (session != null) session.remove();
         tunnels.removeDevice(deviceId);
         shells.removeDevice(deviceId);
+        browses.removeDevice(deviceId);
+        downloads.removeDevice(deviceId);
     }
 }

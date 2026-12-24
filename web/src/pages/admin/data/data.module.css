@@ -1,0 +1,20 @@
+.trail { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.trail strong { color: var(--text-strong); font-weight: 600; }
+.trail button { min-height: var(--control-height); padding: 0 6px 0 0; background: none; border: 0; border-radius: var(--radius); color: var(--text-muted); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.trail button:hover { color: var(--text-strong); }
+
+/* The whole text of a row opens it. */
+.open { min-height: var(--control-height); background: none; border: 0; border-radius: var(--radius); color: inherit; cursor: pointer; text-align: left; }
+.open:hover strong { text-decoration: underline; }
+.oneLine { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unread { color: var(--text-strong); font-weight: 600; }
+.text { display: block; white-space: pre-wrap; }
+
+.rowMenu { z-index: 2; inset: auto; min-width: 140px; }
+
+.messages { display: flex; flex-direction: column; gap: 16px; }
+.messages li { max-width: 80%; overflow-wrap: anywhere; }
+.messages small { color: var(--text-muted); font-size: 13px; }
+.messages p { white-space: pre-wrap; }
+.messages .sent { align-self: flex-end; text-align: right; }
+.count { align-self: center; color: var(--text-muted); }

@@ -29,6 +29,12 @@ public final class RequestRouter {
         void open(String shellId, Consumer<Response> reply);
     }
 
+    public interface Browse {
+        void open(String browseId, Consumer<Response> reply);
+
+        void download(String downloadId, String path, Consumer<Response> reply);
+    }
+
     interface Info {
         void read(Consumer<Response> reply);
     }
@@ -41,15 +47,17 @@ public final class RequestRouter {
     private final MediaController media;
     private final Tunnels tunnels;
     private final Shell shell;
+    private final Browse browse;
     private final Info info;
     private final IceBox iceBox;
     private final Consumer<Envelope.Builder> sender;
 
-    RequestRouter(MediaController media, Tunnels tunnels, Shell shell, Info info, IceBox iceBox,
+    RequestRouter(MediaController media, Tunnels tunnels, Shell shell, Browse browse, Info info, IceBox iceBox,
                   Consumer<Envelope.Builder> sender) {
         this.media = media;
         this.tunnels = tunnels;
         this.shell = shell;
+        this.browse = browse;
         this.info = info;
         this.iceBox = iceBox;
         this.sender = sender;
@@ -79,6 +87,12 @@ public final class RequestRouter {
                     break;
                 case OPEN_SHELL:
                     shell.open(request.getOpenShell().getShellId(), reply);
+                    break;
+                case OPEN_BROWSE:
+                    browse.open(request.getOpenBrowse().getBrowseId(), reply);
+                    break;
+                case OPEN_DOWNLOAD:
+                    browse.download(request.getOpenDownload().getDownloadId(), request.getOpenDownload().getPath(), reply);
                     break;
                 case GET_INFO:
                     info.read(reply);

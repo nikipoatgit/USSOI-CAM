@@ -14,6 +14,9 @@ Generated code: `android/` and `server/` generate at build time. `web/` commits 
 | `/ws/data?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads. Each user has their own token |
 | `/ws/device/shell?shellId=` | phone | Bearer | binary frames, one `ShellMessage` each, at most 32 KB |
 | `/ws/admin/shell?shellId=` | browser | session cookie of the admin login that opened the shell | the same |
+| `/ws/device/browse?browseId=` | phone | Bearer | binary frames, one `BrowseMessage` each, at most 256 KB |
+| `/ws/admin/browse?browseId=` | browser | session cookie of the admin login that opened it | the same, at most 32 KB from a browser |
+| `/ws/device/download?downloadId=` | phone | Bearer | one `DownloadHead`, then raw bytes, see "Files, messages, notifications and contacts" |
 
 No video passes through the server. Query parameters may come in any order.
 
@@ -45,7 +48,7 @@ The phone listens only while its setup screen is visible and builds `http://<add
 
 ## Encrypted passwords
 
-A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/device/authenticate`, `/api/user/login`, `/api/admin/shell/open`, `/api/user/rooms/add`, `/api/admin/users/add`, `/api/admin/users/password` and `/api/admin/settings/turn/add`.
+A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/device/authenticate`, `/api/user/login`, `/api/admin/shell/open`, `/api/admin/browse/open`, `/api/user/rooms/add`, `/api/admin/users/add`, `/api/admin/users/password` and `/api/admin/settings/turn/add`.
 
 1. `POST /api/key` returns `{publicKey, challenge}`. The key pair is new for each server process. A challenge works once, for 60 s.
 2. The body of the real call is `{sealed}`: base64 of the X-Wing ciphertext (1120 bytes) followed by the AES-256-GCM output with its 16 byte tag. The message inside is the JSON of the call's fields and `challenge`.
@@ -160,3 +163,41 @@ An admin can run commands on a phone whose user has turned on *Allow remote shel
 - It has sockets of its own so that it never delays the control socket. The phone marks them as background traffic, sends at most 256 KB/s, and 8 KB/s while the link is slow. Output waits in the shell meanwhile.
 - The server logs the lines typed, not the output. It sees keys only, so lines finished with Tab or taken from the history are marked as incomplete. **A password typed into the shell is logged too.**
 - On plain HTTP the content can be read and changed on the way. Use HTTPS outside a trusted network.
+
+## Files, messages, notifications and contacts
+
+An admin can look at these on a phone and download files and folders. Nothing can be changed, sent or deleted. The user of the phone allows each of the four with its own switch in the app; all are off by default.
+
+**Opening**
+
+1. The browser calls `/api/admin/browse/open` with `{deviceId, password}`, always sealed, for the reason given under "Remote shell". The password is asked once and holds until the page is closed.
+2. The server sends `open_browse` with a new id to the phone. Only the server sends it; from a browser it gets `UNAUTHORIZED`, and so does `open_download`.
+3. The phone refuses with `PERMISSION` if all four switches are off. Otherwise it opens `/ws/device/browse` and only then answers `Ok`. The call returns `{browseId}`.
+4. The browser opens `/ws/admin/browse`. Both sockets must be there within 20 s of the request.
+
+- The phone's first message is `access`, which it sends again whenever a switch or an Android permission changes. A request for something not `READY` gets an error `PERMISSION`.
+- The phone answers requests one after the other. Long lists come in several replies, each with at most 200 entries, the last one marked `last`. A new `list_folder` ends an older one that is still running, whose last reply then has no entries. At most 16 requests may wait; more get `BUSY`.
+- An id works once, for one phone and one login. One at a time per phone: a new one ends the old with `4409`.
+- It ends when either socket closes, the login ends, or the phone loses its control connection.
+- The server passes on what the phone sends without reading or storing it. It logs who opened it, the first time each of the four is looked at, and every download with its path.
+
+**What there is**
+
+- Files: the shared storage and SD cards, never the app's own data. The phone checks the real path, after links, for lists and downloads.
+- Messages: SMS, 50 at a time. MMS and chat messages (RCS) are not included.
+- Notifications: those showing now and the last 300 since the switch was turned on, kept on the phone and deleted when it is turned off. After `list_notifications` new and changed ones follow by themselves. Those of this app, ongoing ones and group summaries are left out.
+- Contacts: names, numbers and e-mail addresses.
+
+**Downloads**
+
+1. The browser calls `/api/admin/browse/download` with `{browseId, path}`. The server sends `open_download` to the phone.
+2. The phone opens `/ws/device/download`, sends `DownloadHead`, and answers `Ok`, or an error. The call returns `{downloadId}`.
+3. The browser opens `GET /api/admin/browse/file?downloadId=` as an ordinary download, with the same login, within 20 s. The id works once.
+4. After the head every frame is raw bytes, at most 64 KB. **An empty frame means complete.** If the socket closes before it, the download has failed: the server then breaks off the HTTP answer, so that the browser does not take half a file for a whole one.
+
+- Nothing is stored on the server. While the browser is slow, the server does not read from the phone, and the phone does not read the file.
+- A folder comes as a ZIP file made while it is sent, without compression, so that the phone has little work. Files that could not be read are named in `not-included.txt` inside it.
+- At most 3 downloads at a time per phone; more get `BUSY`. A download goes on when the page is closed or the control connection is lost. It ends with the login, when the switch for files is turned off, or when the phone is removed or stopped.
+- A download has a socket of its own, marked as background traffic, and becomes slower while the link is slow.
+
+On plain HTTP all of this can be read on the way. Use HTTPS outside a trusted network.
