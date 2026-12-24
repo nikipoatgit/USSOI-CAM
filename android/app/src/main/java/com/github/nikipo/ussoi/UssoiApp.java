@@ -8,6 +8,10 @@ import com.github.nikipo.ussoi.media.MediaLog;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.storage.StorageFolder;
 
+/**
+ * The process of the app. It starts logging before anything else runs, and sends the log of the media code to
+ * {@link AppLog}.
+ */
 public final class UssoiApp extends Application {
 
     @Override

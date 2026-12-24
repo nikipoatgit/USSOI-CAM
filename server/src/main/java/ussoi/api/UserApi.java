@@ -30,9 +30,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
-/** Login, and what a logged-in user sees outside a device page. */
+/**
+ * Login, and what a logged-in user sees outside a device page: rooms, phones and serial tunnels. Admins also add and
+ * remove rooms here.
+ */
 public final class UserApi {
+    /** In characters, for new passwords of users and rooms. */
     static final int MIN_PASSWORD = 8;
+    /** In characters. Longer fields are refused before any work is done. */
     static final int MAX_PASSWORD = 256;
     private static final Duration SESSION_LIFETIME = Duration.ofDays(7);
     private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
@@ -59,6 +64,7 @@ public final class UserApi {
         this.sealed = sealed;
     }
 
+    /** Adds the paths of this class to the table. Called once at the start. */
     public void register(Routes routes) {
         routes.open("/api/user/login", sealed.opened("/api/user/login", this::login));
         routes.secured("/api/user/logout", Role.VIEWER, this::logout);
@@ -69,6 +75,10 @@ public final class UserApi {
         routes.secured("/api/device/tunnels", Role.OPERATOR, this::tunnels);
     }
 
+    /**
+     * Checks the password. It is also checked if there is no such user. At most 10 attempts in 5 minutes for each
+     * address; a right password does not count.
+     */
     private CompletableFuture<Reply> login(Call call) {
         String userId = call.text("userId", Call.MAX_NAME);
         String password = call.raw("password", MAX_PASSWORD);
@@ -87,6 +97,7 @@ public final class UserApi {
         });
     }
 
+    /** Stores a new session and answers with its cookie. */
     private CompletableFuture<Reply> openSession(UserStore.User user, Client client) {
         String token = Tokens.random(32);
         long expiresAt = System.currentTimeMillis() + SESSION_LIFETIME.toMillis();
@@ -99,12 +110,18 @@ public final class UserApi {
         });
     }
 
+    /**
+     * Logs a failed login.
+     *
+     * @return the error to throw, the same for a wrong user and a wrong password
+     */
     private ApiException wrongLogin(String userId, String address) {
         log.warn("failed login for \"{}\" from {}", userId, address);
         events.add(EventLog.Level.WARN, "login", "failed login from " + address, null, userId, null);
         return new ApiException(401, "Wrong user or password.");
     }
 
+    /** Ends this login and closes its sockets. Tunnel tokens stay, so that a ground control program keeps running. */
     private CompletableFuture<Reply> logout(Call call) {
         String tokenHash = call.session().tokenHash();
         return users.removeSession(tokenHash).thenApply(done -> {
@@ -114,12 +131,17 @@ public final class UserApi {
         });
     }
 
+    /** Answers with who is logged in. */
     private CompletableFuture<Reply> me(Call call) {
         UserStore.Session s = call.session();
         return CompletableFuture.completedFuture(Reply.of(Reply.object()
                 .put("userId", s.userId()).put("name", s.name()).put("role", s.role().json())));
     }
 
+    /**
+     * Answers with the rooms the user may enter and their phones. Admins also learn which entries are old ones of a
+     * phone whose app was installed again.
+     */
     private CompletableFuture<Reply> devices(Call call) {
         CompletableFuture<Map<String, String>> reinstalled = call.session().role() == Role.ADMIN
                 ? store.reinstalled() : CompletableFuture.completedFuture(Map.of());
@@ -142,6 +164,7 @@ public final class UserApi {
         });
     }
 
+    /** Adds a room. Its ID and name must be new. */
     private CompletableFuture<Reply> addRoom(Call call) {
         String roomId = call.text("roomId", Call.MAX_NAME);
         String name = call.text("roomName", Call.MAX_NAME);
@@ -155,6 +178,7 @@ public final class UserApi {
                 });
     }
 
+    /** Removes a room with its phones and ends their connections. */
     private CompletableFuture<Reply> removeRoom(Call call) {
         String roomKey = call.text("roomKey", Call.MAX_NAME);
         return store.removeRoom(roomKey).thenApply(removed -> {
@@ -165,6 +189,7 @@ public final class UserApi {
         });
     }
 
+    /** Answers with the tunnels of a phone, who is connected, and the caller's own tokens. */
     private CompletableFuture<Reply> tunnels(Call call) {
         String deviceId = call.text("deviceId", Call.MAX_NAME);
         return store.deviceOf(call.session().userId(), deviceId).thenCompose(device -> {
@@ -183,6 +208,7 @@ public final class UserApi {
         });
     }
 
+    /** Refuses a password that is too short, with status 400. */
     static void requireStrong(String password) {
         if (password.length() < MIN_PASSWORD) {
             throw new ApiException(400, "The password needs at least " + MIN_PASSWORD + " characters.");

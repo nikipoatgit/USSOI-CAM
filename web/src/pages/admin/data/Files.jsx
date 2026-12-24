@@ -9,9 +9,15 @@ import LongList, { SavedAt } from './LongList.jsx'
 import RowMenu from './RowMenu.jsx'
 import { useList } from './useList.js'
 
+/** The first step of every way: the list of the phone's storages, which has no path of its own. */
 const STORAGES = { name: 'Storages', path: '' }
 
-/** The browser saves it like any download, so nothing is held in this page. An error does not leave the page. */
+/**
+ * Starts a download. The browser saves it like any download, so nothing is held in this page. An error does not leave
+ * the page.
+ *
+ * @param {string} downloadId from `/api/admin/browse/download`
+ */
 function save(downloadId) {
   const link = document.createElement('a')
   link.href = `/api/admin/browse/file?downloadId=${encodeURIComponent(downloadId)}`
@@ -21,6 +27,13 @@ function save(downloadId) {
   link.remove()
 }
 
+/**
+ * The folders of the phone. Files and folders can be downloaded while the phone is there, a folder as a ZIP file. The
+ * list of storages offers no download.
+ *
+ * @param {object} props
+ * @param {{browseId: string, live: ?object}} props.data the visit, and the connection to the phone if there is one
+ */
 export default function Files({ data }) {
   const [trail, setTrail] = useState([STORAGES])
   const { path } = trail.at(-1)
@@ -31,6 +44,7 @@ export default function Files({ data }) {
   const [asking, setAsking] = useState(null)
   const [failed, setFailed] = useState(null)
 
+  /** Opens a folder, or goes back to one that is already on the way. */
   const go = (step) => {
     setMenu(null)
     setFailed(null)
@@ -47,6 +61,7 @@ export default function Files({ data }) {
       setAsking(null)
     }
   }
+  /** Opens the menu at the mouse, or below the first button of the row for the menu key. */
   const openMenu = (event, entry) => {
     event.preventDefault()
     const returnTo = event.currentTarget.querySelector('button')

@@ -1,8 +1,11 @@
-/** Where a phone was: from the places the server saved to what the map and its timeline draw. Speeds are in m/s. */
+/** @file Where a phone was: from the places the server saved to what the map and its timeline draw. Speeds: m/s. */
 
+/** Meters a position may always be off without a move, however exact the phone says it is. */
 const NOISE_M = 8
+/** Below this speed the phone counts as hardly moving. */
 const REST_MPS = 0.5
 const STAY_MS = 60_000 // shorter stops are part of the way
+/** After this long without a location the way between is not known. */
 const GAP_MS = 120_000
 
 /** `from` is the lowest speed of a colour, in km/h. The first is an ordinary walk. */
@@ -13,9 +16,12 @@ export const SPEEDS = [
   { from: 50, color: '#ee5a2a' },
   { from: 80, color: '#e0182d' },
 ]
+/** Meters per second to km/h. */
 export const kmh = (mps) => mps * 3.6
+/** The index in SPEEDS for a speed in m/s. */
 export const speedLevel = (mps) => SPEEDS.findLastIndex(({ from }) => kmh(mps) >= from)
 
+/** The distance between two places in meters, on a round earth. */
 function meters(a, b) {
   const rad = Math.PI / 180
   const h =
@@ -25,12 +31,19 @@ function meters(a, b) {
 }
 
 /**
- * `points` are the corners of the way. The part that ends at a point has its `speed`, and is a `stay` or a `gap` without
- * locations, or else a move. `seen` is the newest place, which may be too close to the last point to be one.
+ * A track without places. `points` are the corners of the way. The part that ends at a point has its `speed`, and is a
+ * `stay` or a `gap` without locations, or else a move. `seen` is the newest place, which may be too close to the last
+ * point to be one. A track is never changed; addPlaces() makes a new one.
  */
 export const EMPTY = { points: [], seen: null }
 
-/** Adds places as the server lists them. A phone at rest reports positions around it, which do not count as moves. */
+/**
+ * Adds places as the server lists them. A phone at rest reports positions around it, which do not count as moves.
+ * @param {{points: object[], seen: object | null}} track
+ * @param {Array[]} places in order of time, each as [at, fixAt, latitude, longitude, accuracyM, speedMps]. `at` is the
+ *   time of the server and `fixAt` that of the location, both in epoch milliseconds. Accuracy and speed may be null
+ * @returns {{points: object[], seen: object | null}} a new track, or the same one without new places
+ */
 export function addPlaces(track, places) {
   if (!places.length) return track
   const points = track.points.slice()
@@ -62,9 +75,10 @@ export function addPlaces(track, places) {
 /** How far off a position may be without a move. More when the phone itself says that it hardly moves. */
 const noise = ({ accuracyM, speed }) => Math.max(NOISE_M, accuracyM * 1.5) * (speed !== null && speed < REST_MPS ? 3 : 1)
 
+/** The end of a rest at a point: the same place with a later time. */
 const stay = (point, { at, fixAt }) => ({ ...point, at, fixAt, speed: 0, gap: false, stay: true })
 
-/** The index of the first point after a time. */
+/** The index of the first point after a time, or the number of points when there is none. */
 function after(points, at) {
   let low = 0
   let high = points.length
@@ -76,7 +90,12 @@ function after(points, at) {
   return low
 }
 
-/** Where the phone was at a time, and how fast. In a gap it is `lost`, at its last place. */
+/**
+ * Where the phone was at a time, and how fast. In a gap it is `lost`, at its last place.
+ * @param {{points: object[], seen: object}} track must have at least one point
+ * @param {number} at epoch milliseconds. Before the first point it is that point
+ * @returns {{latitude: number, longitude: number, speed: number, lost: boolean}}
+ */
 export function placeAt({ points, seen }, at) {
   const i = after(points, at)
   const a = points[Math.max(0, i - 1)]
@@ -88,14 +107,26 @@ export function placeAt({ points, seen }, at) {
   return { latitude: between('latitude'), longitude: between('longitude'), speed: b.speed, lost: false }
 }
 
-/** For playing: the same time, or the end of the stay or gap it is in. */
+/**
+ * For playing: the same time, or the end of the stay or gap it is in.
+ * @param {{points: object[]}} track
+ * @param {number} at epoch milliseconds
+ * @returns {number}
+ */
 export function skipRest({ points }, at) {
   let i = after(points, at)
   while (points[i]?.gap || points[i]?.stay) at = points[i++].at
   return at
 }
 
-/** The way between two times as lines of [latitude, longitude]: one list for each colour, and the gaps. */
+/**
+ * The way between two times as lines of [latitude, longitude].
+ * @param {{points: object[], seen: object}} track must have at least one point
+ * @param {number} from epoch milliseconds
+ * @param {number} to
+ * @returns {{levels: Array[], gaps: Array}} `levels` has one list of lines for each entry of SPEEDS, and `gaps` the
+ *   lines across times without locations
+ */
 export function pathLines(track, from, to) {
   const { points } = track
   const levels = SPEEDS.map(() => [])
@@ -118,7 +149,12 @@ export function pathLines(track, from, to) {
   return { levels, gaps }
 }
 
-/** The timeline in so many equal parts: the highest speed level of each, -1 at rest, null without locations. */
+/**
+ * The timeline in equal parts, from the first point to the newest place.
+ * @param {{points: object[], seen: object | null}} track
+ * @param {number} parts how many
+ * @returns {(number | null)[]} the highest speed level of each part, -1 at rest, null without locations
+ */
 export function timeline({ points, seen }, parts) {
   const result = Array(parts).fill(null)
   if (!points.length) return result

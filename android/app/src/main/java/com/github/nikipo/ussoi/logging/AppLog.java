@@ -17,13 +17,18 @@ import java.util.function.Supplier;
 
 /**
  * Logs to logcat and to a rotating file. Any thread may log; one thread writes.
- * Never pass passwords, tokens, TURN credentials or SDP to it.
+ * Never pass passwords, tokens, keys, TURN credentials or SDP to it, nor paths or personal data of the phone.
+ * Logging never blocks: if the queue is full, the line goes only to logcat and the file says how many are missing.
+ * The component is a short name such as {@code "service"}; the request id is the one of the browser's request.
  */
 public final class AppLog {
 
+    /** In each folder. */
     private static final int MAX_FILES = 5;
+    /** Of one file. */
     private static final long MAX_BYTES = 2L * 1024 * 1024;
 
+    /** One entry that waits to be written. */
     private static final class Line {
         final long atMs = System.currentTimeMillis();
         final char level;
@@ -40,13 +45,18 @@ public final class AppLog {
     }
 
     private static final BlockingQueue<Line> QUEUE = new ArrayBlockingQueue<>(4000);
+    /** Lines that did not fit in the queue since the last one was written. */
     private static final AtomicInteger LOST = new AtomicInteger();
     private static volatile boolean folderChanged;
 
     private AppLog() {
     }
 
-    /** Starts the writer. {@code folder} gives the chosen log folder, or null if there is none. */
+    /**
+     * Starts the writer. Call once for the process. Lines from before wait in the queue.
+     *
+     * @param folder gives the chosen log folder, or {@code null} if there is none; asked on the writer thread
+     */
     public static void start(Context context, Supplier<DocumentFile> folder) {
         Context app = context.getApplicationContext();
         Thread writer = new Thread(() -> writeForever(app, folder), "log-writer");
@@ -80,6 +90,10 @@ public final class AppLog {
         e(component, null, text, error);
     }
 
+    /**
+     * @param requestId may be {@code null} or empty
+     * @param error     its stack trace is added; may be {@code null}
+     */
     public static void e(String component, String requestId, String text, Throwable error) {
         add('E', component, requestId, error == null ? text : text + "\n" + Log.getStackTraceString(error));
     }
@@ -91,6 +105,9 @@ public final class AppLog {
         if (!QUEUE.offer(new Line(level, component, requestId, text))) LOST.incrementAndGet();
     }
 
+    /**
+     * The loop of the writer. If the chosen folder fails, it goes on in the app's own storage until a folder is chosen.
+     */
     private static void writeForever(Context app, Supplier<DocumentFile> folder) {
         SimpleDateFormat time = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US);
         RotatingLog fallback = new RotatingLog(new FileLogStore(new File(app.getFilesDir(), "log")), MAX_FILES, MAX_BYTES);
@@ -118,6 +135,7 @@ public final class AppLog {
         }
     }
 
+    /** The log in the chosen folder, or {@code null} if there is none or it cannot be read. */
     private static RotatingLog openChosen(Context app, Supplier<DocumentFile> folder) {
         DocumentFile dir;
         try {
@@ -129,6 +147,11 @@ public final class AppLog {
         return dir == null ? null : new RotatingLog(new SafLogStore(app, dir), MAX_FILES, MAX_BYTES);
     }
 
+    /**
+     * Writes one entry, and flushes when no other waits.
+     *
+     * @return false if the folder cannot be written; the log is then closed
+     */
     private static boolean write(RotatingLog log, String text, long atMs) {
         try {
             log.write(text, atMs);

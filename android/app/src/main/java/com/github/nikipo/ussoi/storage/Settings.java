@@ -24,7 +24,10 @@ import java.util.UUID;
 
 import javax.crypto.AEADBadTagException;
 
-/** Everything the app remembers, encrypted. Safe on any thread. */
+/**
+ * Everything the app remembers, encrypted. Safe on any thread. There is one object for the process.
+ * Reading decrypts the value each time, except for the switches. Changes reach a running session only where it says so.
+ */
 public final class Settings {
 
     private static final String FILE = "UsbAppPrefs";
@@ -61,6 +64,7 @@ public final class Settings {
         }
     }
 
+    /** Pauses between the attempts to open the settings, 2 s in all. */
     private static final long[] RETRY_AFTER_MS = {100, 300, 600, 1_000};
 
     /** The only one of the process: it is made again only if making it failed. The switches rely on that. */
@@ -83,7 +87,11 @@ public final class Settings {
         }
     }
 
-    /** @throws Unavailable without losing anything; for everything that runs without the user */
+    /**
+     * Opens the settings at the first call, which can take 2 s if the key store does not answer.
+     *
+     * @throws Unavailable without losing anything; for everything that runs without the user
+     */
     public static synchronized Settings get(Context context) {
         if (instance == null) instance = new Settings(openPatiently(context.getApplicationContext()));
         return instance;
@@ -100,6 +108,7 @@ public final class Settings {
         }
     }
 
+    /** Whether {@link #get} works at the moment. It waits as long as that. */
     public static boolean isAvailable(Context context) {
         try {
             get(context);
@@ -135,6 +144,7 @@ public final class Settings {
         return false;
     }
 
+    /** Deletes the settings and their key, then makes empty ones. */
     private static SharedPreferences reset(Context app) {
         try {
             app.deleteSharedPreferences(FILE);
@@ -154,6 +164,7 @@ public final class Settings {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
     }
 
+    /** The server's address as chosen or typed, or empty. */
     public String server() {
         return prefs.getString(SERVER, "");
     }
@@ -163,6 +174,7 @@ public final class Settings {
         return prefs.getString(SERVER_NAME, "");
     }
 
+    /** Takes a server from the list of found ones. The typed address is kept for later. */
     public void chooseFoundServer(String name, String url) {
         prefs.edit().putString(TYPED_SERVER, typedServer()).putString(SERVER_NAME, name).putString(SERVER, url).apply();
     }
@@ -172,6 +184,7 @@ public final class Settings {
         return prefs.getString(TYPED_SERVER, serverName().isEmpty() ? server() : "");
     }
 
+    /** Takes the address the user typed. */
     public void chooseTypedServer(String typed) {
         prefs.edit().putString(TYPED_SERVER, typed).remove(SERVER_NAME).putString(SERVER, typed).apply();
     }
@@ -192,6 +205,7 @@ public final class Settings {
         put(PASSWORD, value);
     }
 
+    /** The name admins and operators see. The phone's model until the user changes it. */
     public String phoneName() {
         return prefs.getString(PHONE_NAME, Build.MODEL);
     }
@@ -209,10 +223,12 @@ public final class Settings {
         prefs.edit().putBoolean(ASKED_PERMISSIONS, true).apply();
     }
 
+    /** Address of the folder for recordings and logs, or empty. Use it through {@link StorageFolder}. */
     public String folderUri() {
         return prefs.getString(FOLDER, "");
     }
 
+    /** Only for {@link StorageFolder#choose}, which also takes the permission. */
     void setFolderUri(String value) {
         put(FOLDER, value);
     }
@@ -225,6 +241,7 @@ public final class Settings {
         prefs.edit().putBoolean(KEEP_SCREEN_ON, on).apply();
     }
 
+    /** Whether the app starts again after a reboot, an update or a kill. On by default. */
     public boolean stayConnected() {
         return prefs.getBoolean(STAY_CONNECTED, true);
     }
@@ -260,7 +277,10 @@ public final class Settings {
         prefs.edit().putBoolean(WAS_RUNNING, running).apply();
     }
 
-    /** Created once, so the server sees the same phone after every restart. */
+    /**
+     * A random id of this installation. Created once, so the server sees the same phone after every restart.
+     * Installing the app again gives a new one.
+     */
     public synchronized String deviceId() {
         String id = prefs.getString(DEVICE_ID, "");
         if (id.isEmpty()) {
@@ -270,6 +290,7 @@ public final class Settings {
         return id;
     }
 
+    /** The serial devices the user has set up. Empty if there are none. */
     public List<TunnelConfig> tunnels() {
         return TunnelConfig.listFromJson(prefs.getString(TUNNELS, "[]"));
     }
@@ -278,7 +299,11 @@ public final class Settings {
         put(TUNNELS, TunnelConfig.listToJson(tunnels));
     }
 
-    /** Tunnels the operator opened, so that they open again if Android restarts the process. */
+    /**
+     * Ids of the tunnels the operator opened, so that they open again if Android restarts the process.
+     *
+     * @return a copy the caller may change
+     */
     public Set<String> openTunnels() {
         return new HashSet<>(prefs.getStringSet(OPEN_TUNNELS, new HashSet<>()));
     }

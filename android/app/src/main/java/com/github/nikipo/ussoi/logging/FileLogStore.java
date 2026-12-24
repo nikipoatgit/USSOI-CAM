@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+/** Log files in the app's own storage, used while no folder is chosen or the chosen one fails. */
 final class FileLogStore implements LogStore {
 
     private final File folder;

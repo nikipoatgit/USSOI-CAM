@@ -5,13 +5,19 @@ import { Check, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
 
+/** The bitrates to choose from, in bits per second. */
 const BITRATES = [0.5, 1, 2, 3, 4, 6, 8, 12, 20, 30, 50, 100].map((mbps) => mbps * 1e6)
 
+/**
+ * The Settings tab: video and recording of this phone. Camera and bitrate apply at once while live. The other video
+ * settings are locked while this browser's stream runs, and those of the recording while the phone records.
+ */
 export default function Settings({ reasons, choices }) {
   const { cameras, mine, mode, modes, stream, record, set, setStream } = choices
   if (reasons.viewer) return <p className={ui.muted}>{reasons.general}</p>
   if (!stream) return <p className={ui.muted}>{choices.missing}</p>
   const h264Problem = h264Unavailable()
+  /** Changes the recording's own settings, fitted to what the camera offers. */
   const setRecord = (changes) => set({ record: fitVideo(cameras, { ...record, ...changes }, Rates.ALL) })
 
   return (
@@ -62,7 +68,17 @@ export default function Settings({ reasons, choices }) {
   )
 }
 
-/** Size and frame rate, limited to what the phone offers for this camera. */
+/**
+ * Size and frame rate, limited to what the phone offers for this camera. A value in use that is not on offer still
+ * shows.
+ *
+ * @param {object} props
+ * @param {object[]} props.cameras the phone's cameras
+ * @param {object} props.video `{ cameraId, width, height, fps }` in use
+ * @param {string} props.rates which frame rates to offer, one of `Rates`
+ * @param {boolean} props.disabled
+ * @param {function(object): void} props.onChange gets only the changed fields
+ */
 function SizeFields({ cameras, video, rates, disabled, onChange }) {
   const sizes = sizesOf(cameras.find((camera) => camera.cameraId === video.cameraId), rates)
   const size = sizes.find((s) => sizeKey(s) === sizeKey(video))
@@ -92,6 +108,7 @@ function SizeFields({ cameras, video, rates, disabled, onChange }) {
   )
 }
 
+/** The bitrate in bits per second, where 0 lets the phone choose. `onChange` gets `{ bitrateBps }`. */
 function BitrateField({ value, disabled, onChange }) {
   return (
     <Field label="Bitrate">

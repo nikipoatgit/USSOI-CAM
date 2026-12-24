@@ -8,8 +8,12 @@ import { Button, ErrorText, Field, State, TopBar } from '../ui/ui.jsx'
 import ui from '../ui/ui.module.css'
 import css from './HomePage.module.css'
 
+/** Sort order of phones: online before offline, then by name. */
 const onlineFirst = (a, b) => b.online - a.online || (a.name ?? '').localeCompare(b.name ?? '')
 
+/**
+ * The rooms this user may enter and their phones. Each phone links to its device page. Admins can add and remove rooms.
+ */
 export default function HomePage() {
   const { user } = useUser()
   const { data: rooms, error, reload } = useApi('/api/user/devices', { everyMs: 5000 })
@@ -40,6 +44,15 @@ export default function HomePage() {
   )
 }
 
+/**
+ * One room with its phones.
+ *
+ * @param {object} props
+ * @param {object} props.room as listed by `/api/user/devices`. `roomKey` identifies it; `roomId` is only what people
+ *   type on the phone
+ * @param {boolean} props.mayEdit whether the user is an admin and may remove the room
+ * @param {function(): Promise<void>} props.onChange reloads the list after a removal
+ */
 function Room({ room, mayEdit, onChange }) {
   const { remove, removeError } = useRemove('/api/user/rooms/remove', onChange)
   const question = `Remove room "${room.roomName}"? Its ${room.devices.length} phone(s) are removed too and can no longer sign in to it.`
@@ -81,6 +94,7 @@ function Room({ room, mayEdit, onChange }) {
   )
 }
 
+/** The form for a new room, for admins only. Phones sign in with the room ID and password that are entered here. */
 function AddRoom({ onAdded, onClose }) {
   return (
     <ApiForm label="Add room" path="/api/user/rooms/add" onDone={onAdded} onClose={onClose}>

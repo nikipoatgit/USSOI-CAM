@@ -8,12 +8,22 @@ import PathMap from './PathMap.jsx'
 import { useTrack } from './useTrack.js'
 
 const MINUTE = 60_000
+/** How much of the way to draw before the chosen time, in minutes. */
 const PATHS = { 'Last 5 minutes': 5, 'Last 15 minutes': 15, 'Last hour': 60, 'Last 6 hours': 360, All: Infinity }
+/** Play speeds, as multiples of real time. */
 const RATES = [1, 10, 60, 300]
+/** How many parts the strip above the timeline has. */
 const PARTS = 300
 const DAY = 24 * 60 * MINUTE
 
-/** Where the phone was: its way on a map, and a timeline to look back, play it, or follow the phone live. */
+/**
+ * Where the phone was: its way on a map, and a timeline to look back, play it, or follow the phone live.
+ *
+ * @param {object} props a new span needs a new `key`, because the chosen time belongs to it
+ * @param {string} props.deviceId
+ * @param {number} props.from start in milliseconds since 1970
+ * @param {number} props.to end in milliseconds since 1970; when it has not come yet, new locations are added
+ */
 export default function MapHistory({ deviceId, from, to }) {
   const { track, ready, live, error } = useTrack(deviceId, from, to)
   return (
@@ -28,6 +38,13 @@ export default function MapHistory({ deviceId, from, to }) {
   )
 }
 
+/**
+ * The map with its speed legend, timeline and play controls.
+ *
+ * @param {object} props
+ * @param {{points: object[], seen: object}} props.track from `useTrack`, with at least one point
+ * @param {boolean} props.live whether the phone sends locations at the moment
+ */
 function History({ track, live }) {
   // `at` is null at the end of the timeline, which moves on while the phone sends.
   const [{ at: chosen, playing }, setTime] = useState({ at: null, playing: false })
@@ -59,6 +76,7 @@ function History({ track, live }) {
     return () => cancelAnimationFrame(frame)
   }, [playing, rate, track, end])
 
+  /** Goes to another time, and lets the map follow the phone again. */
   const show = (next) => {
     setFollowing(true)
     setTime(next)

@@ -3,9 +3,21 @@ import { menuStep } from '../../../core/browse.js'
 import ui from '../../../ui/ui.module.css'
 import css from './data.module.css'
 
+/** Smallest distance to the edge of the window, in pixels. */
 const EDGE = 8
 
-/** The menu of a right click, the menu key or a long press. `items` are names with what they do. */
+/**
+ * The menu of a right click, the menu key or a long press. It closes on a click outside, on scrolling, and when the
+ * window changes its size or loses the focus. It places itself once for each position.
+ *
+ * @param {object} props
+ * @param {number} props.x wanted place in the window, in pixels
+ * @param {number} props.y
+ * @param {string} props.label name of the menu for screen readers
+ * @param {Object<string, function(): void>} props.items names with what they do
+ * @param {HTMLElement} [props.returnTo] gets the focus back after a choice or Escape
+ * @param {function(): void} props.onClose
+ */
 export default function RowMenu({ x, y, label, items, returnTo, onClose }) {
   const box = useRef(null)
 

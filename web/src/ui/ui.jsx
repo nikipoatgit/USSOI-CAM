@@ -1,3 +1,7 @@
+/**
+ * @file The shared parts of all pages: buttons, fields, states, errors and the top line.
+ */
+
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
@@ -5,8 +9,14 @@ import { useUser } from '../hooks.js'
 import css from './ui.module.css'
 
 /**
- * `kind` is primary or plain. `reason` disables the button and says why on hover.
- * An async onClick keeps it disabled until done, so nothing can be sent twice.
+ * A button. An async `onClick` keeps it disabled until done, so nothing can be sent twice.
+ *
+ * @param {object} props other props go to the `button` element
+ * @param {string} [props.kind] `primary` for the main action of a page, `plain` for a rarely used one
+ * @param {?string|false} [props.reason] disables the button and says why on hover
+ * @param {function(): any} [props.onClick] gets no event
+ * @param {boolean} [props.disabled]
+ * @param {import('react').ReactNode} props.children
  */
 export function Button({ kind, reason, onClick, disabled, children, ...rest }) {
   const [busy, setBusy] = useState(false)
@@ -34,7 +44,13 @@ export function Button({ kind, reason, onClick, disabled, children, ...rest }) {
   )
 }
 
-/** A small "i" that explains something on hover, focus or tap, so that it never gets in the way. */
+/**
+ * A small "i" that explains something on hover, focus or tap, so that it never gets in the way.
+ *
+ * @param {object} props
+ * @param {string} props.label name of the "i" for screen readers
+ * @param {import('react').ReactNode} props.children the explanation
+ */
 export function Hint({ label, children }) {
   const id = useId()
   return (
@@ -49,6 +65,7 @@ export function Hint({ label, children }) {
   )
 }
 
+/** A visible label above one input or select, passed as `children`. */
 export function Field({ label, children }) {
   return (
     <label className={css.field}>
@@ -58,6 +75,7 @@ export function Field({ label, children }) {
   )
 }
 
+/** A checkbox with its label. `onChange` gets the new value as a boolean, not the event. */
 export function Check({ label, checked, disabled, onChange }) {
   return (
     <label className={css.check}>
@@ -67,11 +85,18 @@ export function Check({ label, checked, disabled, onChange }) {
   )
 }
 
-/** A dot and a word. `tone` is good, warn, bad or muted. */
+/**
+ * A dot and a word for a state.
+ *
+ * @param {object} props
+ * @param {('good'|'warn'|'bad'|'muted')} [props.tone] colour: green, amber, red or grey
+ * @param {import('react').ReactNode} props.children the word, because a colour alone is not enough
+ */
 export function State({ tone = 'muted', children }) {
   return <span className={`${css.state} ${css[tone]}`}>{children}</span>
 }
 
+/** An error in red that screen readers read out. It draws nothing without children, so an empty error can be passed. */
 export function ErrorText({ children }) {
   return children ? (
     <p className={css.error} role="alert">
@@ -80,6 +105,7 @@ export function ErrorText({ children }) {
   ) : null
 }
 
+/** Logo and name of the product. */
 export function Brand() {
   return (
     <span className={css.brand}>
@@ -89,7 +115,10 @@ export function Brand() {
   )
 }
 
-/** Without children it shows the brand; a page below home passes its own title and gets a way back. */
+/**
+ * The top line of a page, with the account menu. Without children it shows the brand. A page below home passes its own
+ * title and gets a way back.
+ */
 export function TopBar({ children }) {
   return (
     <header className={css.topbar}>
@@ -109,6 +138,7 @@ export function TopBar({ children }) {
   )
 }
 
+/** Who is signed in, the link to the admin page for admins, and Sign out. */
 function AccountMenu() {
   const { user } = useUser()
   const navigate = useNavigate()

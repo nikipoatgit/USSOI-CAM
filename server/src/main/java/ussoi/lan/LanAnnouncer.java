@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
  * later. All work happens on one thread of its own. Problems are logged and never reach the server.
  */
 public final class LanAnnouncer {
+    /** Time between two looks at the network. */
     private static final int LOOK_S = 10;
     private static final Logger log = LoggerFactory.getLogger(LanAnnouncer.class);
 
@@ -27,11 +28,16 @@ public final class LanAnnouncer {
     private final Announcement.Starter starter;
     private final ScheduledExecutorService thread = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("lan").daemon().factory());
+    /** Used only on {@link #thread}, like {@link #warned}. */
     private final Map<Inet4Address, Announcement> running = new HashMap<>();
     /** What has been warned about, so that a lasting problem is not logged at every look. */
     private final Set<Object> warned = new HashSet<>();
 
-    /** @param bind the address the server listens on, may be the wildcard */
+    /**
+     * @param bind the address the server listens on, may be the wildcard
+     * @param name the name phones show for this server
+     * @param port the real HTTP port, not 0
+     */
     public LanAnnouncer(InetAddress bind, String name, int port) {
         this(() -> LanAddresses.find(bind), address -> new MdnsAnnouncement(address, name, port));
     }
@@ -41,10 +47,12 @@ public final class LanAnnouncer {
         this.starter = starter;
     }
 
+    /** Starts announcing and returns at once. Call it once. */
     public void start() {
         thread.scheduleWithFixedDelay(this::look, 0, LOOK_S, TimeUnit.SECONDS);
     }
 
+    /** Compares the network with what is announced: ends what is gone or broken and starts what is missing. */
     void look() {
         Set<Inet4Address> wanted;
         try {
@@ -109,6 +117,11 @@ public final class LanAnnouncer {
         }
     }
 
+    /**
+     * Logs a problem once, until it is solved and comes back.
+     *
+     * @param about what the problem concerns: an address, or "network"
+     */
     private void warn(Object about, String message, Exception e) {
         if (warned.add(about)) log.warn("{} ({})", message, e.toString());
     }

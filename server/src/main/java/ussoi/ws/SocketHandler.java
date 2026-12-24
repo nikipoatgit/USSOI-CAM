@@ -16,23 +16,33 @@ import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.TimeUnit;
 
-/** What every WebSocket does: heartbeat, close, and one closed() for each opened(). */
+/**
+ * What every WebSocket does: heartbeat, close, and one closed() for each opened(). There is one for each connection.
+ * {@code SocketGate} puts it into the pipeline and calls {@link #start}. The three abstract methods run on the event
+ * loop of the connection and must not block it.
+ */
 public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
+    /** A peer that sends nothing for this long, not even a pong, is closed. */
     public static final int SILENCE_LIMIT_S = 25;
     private static final int PING_INTERVAL_S = 10;
     private static final int PONG_INTERVAL_S = 4;
+    /** How long {@link #close} waits for the peer to answer. */
     private static final int CLOSE_GRACE_S = 3;
     private static final Logger log = LoggerFactory.getLogger("ussoi.Socket");
 
+    /** Set on a channel once {@link #close} was called. */
     private static final AttributeKey<Boolean> CLOSING = AttributeKey.valueOf("ussoi.closing");
 
+    /** True between opened() and closed(). */
     private boolean open;
 
+    /** Called once, before anything is received. */
     protected abstract void opened(Channel channel);
 
     /** Payload of a data frame. It is released after the call; retain it to keep it. */
     protected abstract void received(Channel channel, ByteBuf payload);
 
+    /** Called once when the connection is gone, but only if it was opened. */
     protected abstract void closed(Channel channel);
 
     /** Called once the handshake response is on its way. */
@@ -50,8 +60,9 @@ public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocke
     }
 
     /**
-     * For sockets that are paused or full of data: the peer's own pings then wait unread, and an OkHttp client
-     * gives up after 10 s without a pong. It accepts a pong it has not asked for.
+     * Sends a pong every few seconds until the socket closes. Call it once, when the socket opens. For sockets that are
+     * paused or full of data: the peer's own pings then wait unread, and an OkHttp client gives up after 10 s without a
+     * pong. It accepts a pong it has not asked for.
      */
     protected static void answerUnreadPings(Channel channel) {
         if (!channel.isActive() || closing(channel)) return;
@@ -96,8 +107,12 @@ public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocke
     }
 
     /**
-     * May be called from any thread. Waits a moment for the peer to answer: closing at once while it is still
-     * sending would reset the connection, and the peer might never see the code.
+     * Closes a socket with a code. Use this and never {@code channel.close()}. May be called from any thread, and more
+     * than once. Waits a moment for the peer to answer: closing at once while it is still sending would reset the
+     * connection, and the peer might never see the code.
+     *
+     * @param code one of {@link CloseCode}
+     * @param reason short text for people, at most 123 bytes
      */
     public static void close(Channel channel, int code, String reason) {
         if (!channel.isActive() || channel.attr(CLOSING).getAndSet(true) != null) return;
@@ -105,6 +120,7 @@ public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocke
         channel.eventLoop().schedule(() -> channel.close(), CLOSE_GRACE_S, TimeUnit.SECONDS);
     }
 
+    /** True once {@link #close} was called. Data that still arrives is then dropped. */
     public static boolean closing(Channel channel) {
         return channel.attr(CLOSING).get() != null;
     }

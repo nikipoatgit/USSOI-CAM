@@ -7,6 +7,13 @@ import css from './data.module.css'
 import LongList from './LongList.jsx'
 import { loadSaved, olderThan } from './saved.js'
 
+/**
+ * The notifications of the phone, newest first: the saved ones, then those that are new, and each further one as it
+ * arrives. The tab exists only with PERSONAL_DATA.
+ *
+ * @param {object} props
+ * @param {{browseId: string, live: ?object}} props.data the visit, and the connection to the phone if there is one
+ */
 export default function Notifications({ data: { browseId, live } }) {
   const [notes, setNotes] = useState(null)
   const [more, setMore] = useState(false)
@@ -65,6 +72,7 @@ export default function Notifications({ data: { browseId, live } }) {
   )
 }
 
+/** The button that loads the next page of saved entries. Messages use it too. */
 export function Older({ onClick }) {
   return (
     <div>

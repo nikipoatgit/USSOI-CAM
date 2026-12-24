@@ -12,23 +12,31 @@ import java.util.function.Consumer;
 
 import ussoi.v1.Telemetry;
 
-/** Collects one telemetry message. A value that cannot be read is left out. Control thread only. */
+/**
+ * Collects one telemetry message. A value that cannot be read is left out. Control thread only.
+ * Each {@code Session} makes one and calls {@link #start}, then {@link #read} every 2 s while online, and {@link #stop}
+ * at the end.
+ */
 public final class TelemetryReader {
 
     private final PowerReader power;
     private final RadioReader radio;
     private final LocationReader location;
     private final TrafficMeter traffic = new TrafficMeter();
+    /** Parts whose failure is already in the log, so that it is written once and not every 2 s. */
     private final Set<String> reported = new HashSet<>();
 
-    /** @param slowReads for readings that would hold up the control thread */
+    /**
+     * @param looper    the looper of the control thread, where locations arrive
+     * @param slowReads for readings that would hold up the control thread
+     */
     public TelemetryReader(Context context, Looper looper, Executor slowReads) {
         power = new PowerReader(context);
         radio = new RadioReader(context, slowReads);
         location = new LocationReader(context, looper);
     }
 
-    /** May be called again after a location permission was granted. */
+    /** Starts listening for locations. May be called again after a location permission was granted. */
     public void start() {
         location.start();
     }
@@ -37,6 +45,7 @@ public final class TelemetryReader {
         location.stop();
     }
 
+    /** Reads all values at this moment. Fast, because slow values come from an earlier background reading. */
     public Telemetry read() {
         Telemetry.Builder out = Telemetry.newBuilder().setSentAtMs(System.currentTimeMillis());
         add("power", power::read, out);

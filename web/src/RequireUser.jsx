@@ -5,7 +5,13 @@ import { UserContext } from './hooks.js'
 import { Button, ErrorText } from './ui/ui.jsx'
 import ui from './ui/ui.module.css'
 
-/** Loads the signed-in user for the pages inside it, and sends everyone else to the login page. */
+/**
+ * Loads the signed-in user for the pages inside it, and sends everyone else to the login page. It gives those pages the
+ * UserContext. The server checks every call itself, so this guard only decides what to show.
+ *
+ * @param {object} props
+ * @param {string} [props.role] the only role that may see the pages; others go to the home page
+ */
 export default function RequireUser({ role }) {
   const [{ user, signedOut, error }, setState] = useState({ user: null, signedOut: false, error: null })
 

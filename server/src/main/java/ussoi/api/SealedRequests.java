@@ -17,7 +17,11 @@ import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.CompletableFuture;
 
-/** Requests that carry a password. They are accepted only encrypted and only once, see proto/README.md. */
+/**
+ * Requests that carry a password. They are accepted only encrypted and only once, see proto/README.md.
+ * The client first gets the public key and a challenge from {@code /api/key}, then sends its fields as {@code sealed}.
+ * The key is made at the start of the server and stored nowhere.
+ */
 public final class SealedRequests {
     /** Room for every field at its longest. */
     private static final int MAX_SEALED = 16 * 1024;
@@ -29,14 +33,17 @@ public final class SealedRequests {
     private final RateLimiter keyLimit = new RateLimiter(60, 60_000, System::currentTimeMillis);
     private final Passwords crypto;
 
+    /** Makes the key pair. The threads of crypto also do the decryption, which is too slow for an event loop. */
     public SealedRequests(Passwords crypto) {
         this.crypto = crypto;
     }
 
+    /** Adds {@code /api/key} to the table. Called once at the start. */
     public void register(Routes routes) {
         routes.open("/api/key", this::key);
     }
 
+    /** Answers with the public key and a new challenge. At most 60 a minute for each address. */
     private CompletableFuture<Reply> key(Call call) {
         if (!keyLimit.tryAcquire(call.client().address())) {
             log.warn("too many requests for the key from {}", call.client().address());
@@ -46,7 +53,11 @@ public final class SealedRequests {
                 .put("publicKey", box.publicKey()).put("challenge", challenges.issue())));
     }
 
-    /** The handler gets the decrypted fields as the body of its call. */
+    /**
+     * Wraps a handler so that it gets the decrypted fields as the body of its call.
+     *
+     * @param path the path of the route, which the client has encrypted for: a request does not work on another path
+     */
     Routes.Handler opened(String path, Routes.Handler handler) {
         return call -> {
             String sealed = call.raw("sealed", MAX_SEALED);
@@ -55,7 +66,10 @@ public final class SealedRequests {
         };
     }
 
-    /** A 5xx, because a phone does not retry a 4xx, and a restart or a slow login must not stop it. */
+    /**
+     * Decrypts the fields and uses up their challenge. Failures are a 5xx, because a phone does not retry a 4xx, and a
+     * restart or a slow login must not stop it.
+     */
     private JsonNode open(String path, String sealed, Call call) {
         JsonNode body;
         try {

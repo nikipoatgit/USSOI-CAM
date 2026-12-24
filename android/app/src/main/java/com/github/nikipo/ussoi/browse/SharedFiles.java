@@ -21,9 +21,13 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.Folder;
 import ussoi.v1.FolderEntry;
 
-/** The shared storage and SD cards. Everything else, and what belongs to this app, stays closed. */
+/**
+ * The shared storage and SD cards. Everything else, and what belongs to this app, stays closed.
+ * {@link #resolve} is the only way from a path of the browser to a file. Keeps no state, so any thread may use it.
+ */
 final class SharedFiles {
 
+    /** A storage and the name the admin sees. */
     static final class Root {
         final String name;
         final File folder;
@@ -34,15 +38,20 @@ final class SharedFiles {
         }
     }
 
-    /** One look at a file. Null if it cannot be read. */
+    /** Looks at one file. Tests have their own. */
     interface Stat {
+        /**
+         * @return folder or not, size and time, without name and path; {@code null} if it cannot be read
+         */
         FolderEntry.Builder of(String path);
     }
 
+    /** Asked each time, because a card may come and go. */
     private final Supplier<List<Root>> roots;
     private final String ownFolder;
     private final Stat stat;
 
+    /** The storages of this phone. */
     static SharedFiles of(Context context) {
         String own = "/Android/data/" + context.getPackageName();
         return new SharedFiles(() -> {
@@ -61,7 +70,10 @@ final class SharedFiles {
         }, own, SharedFiles::statOf);
     }
 
-    /** @param ownFolder of this app, inside a root */
+    /**
+     * @param roots     the storages at this moment
+     * @param ownFolder of this app, inside a root; starts with a slash
+     */
     SharedFiles(Supplier<List<Root>> roots, String ownFolder, Stat stat) {
         this.roots = roots;
         this.ownFolder = ownFolder;
@@ -79,7 +91,13 @@ final class SharedFiles {
         }
     }
 
-    /** The real place of what the browser named, if it may be seen. */
+    /**
+     * Finds the real place of what the browser named, after links, if it may be seen.
+     *
+     * @param path as the browser sent it, not trusted
+     * @return a file or folder that exists
+     * @throws BrowseException if it is outside of the shared storage, belongs to this app or is gone
+     */
     File resolve(String path) throws BrowseException {
         File file;
         try {
@@ -98,7 +116,7 @@ final class SharedFiles {
         return isShared(file, basePaths());
     }
 
-    /** The real paths of the storages, to check many files with. */
+    /** The real paths of the storages, to check many files with {@link #isShared(File, List)}. */
     List<String> basePaths() {
         List<String> paths = new ArrayList<>();
         for (Root root : roots.get()) {
@@ -111,7 +129,12 @@ final class SharedFiles {
         return paths;
     }
 
-    /** @param file canonical */
+    /**
+     * Tells if a file is in one of the storages and not in the folder of this app.
+     *
+     * @param file      canonical
+     * @param basePaths from {@link #basePaths}
+     */
     boolean isShared(File file, List<String> basePaths) {
         for (String base : basePaths) {
             // Android's shared storage does not tell upper from lower case.
@@ -121,11 +144,17 @@ final class SharedFiles {
         return false;
     }
 
+    /** True for the folder itself too. */
     private static boolean isIn(String path, String folder) {
         return path.equals(folder) || path.startsWith(folder + "/");
     }
 
-    /** For the saved file. */
+    /**
+     * The name for the saved file. A whole storage has the name the admin sees, because the name of its folder means
+     * nothing to them.
+     *
+     * @param file canonical
+     */
     String nameOf(File file) {
         for (Root root : roots.get()) {
             try {
@@ -137,6 +166,13 @@ final class SharedFiles {
         return file.getName();
     }
 
+    /**
+     * Sends the content of a folder, in the order Android gives it. Files that cannot be read are left out.
+     *
+     * @param path  as the browser sent it, empty for the list of storages
+     * @param known fingerprint of the list the server has, empty for none
+     * @throws BrowseException if it may not be seen, is gone, is no folder or cannot be read
+     */
     void list(String path, ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
         Parts<FolderEntry> parts = new Parts<>(sink, known,
                 entries -> BrowseReply.newBuilder().setFolder(Folder.newBuilder().addAllEntries(entries)));

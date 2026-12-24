@@ -6,7 +6,13 @@ import ui from '../../ui/ui.module.css'
 
 const Terminal = lazy(() => import('./Terminal.jsx'))
 
-/** A shell on one phone. The password is asked for each one. */
+/**
+ * A shell on one phone. The password is asked for each one. The terminal loads only after that.
+ *
+ * @param {object} props
+ * @param {{deviceId: string, name: string}} props.device
+ * @param {function(): void} props.onClose
+ */
 export default function Shell({ device, onClose }) {
   const [shellId, setShellId] = useState(null)
   return (

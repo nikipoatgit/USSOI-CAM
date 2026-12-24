@@ -6,7 +6,7 @@ React 19, plain JSX, Vite 7, react-router 7, CSS modules, Leaflet. Login, home (
 - Code wins over this file.
 
 ## Commands
-Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run dev` (proxies `/api` and `/ws` to `localhost:8080`), `npm test` (vitest), `npm run lint`, `npm run build`, `npm run proto` (regenerates `src/gen`, never edit it by hand).
+Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run dev` (proxies `/api` and `/ws` to `localhost:8080`), `npm test` (vitest), `npm run lint`, `npm run build`, `npm run docs` (website of the code comments, in `docs/`; TypeDoc, because Doxygen cannot read modern JavaScript), `npm run proto` (regenerates `src/gen`, never edit it by hand).
 
 **`dist/` is committed and is what the server serves.** After changing `src/`, rebuild and commit `dist/` too.
 

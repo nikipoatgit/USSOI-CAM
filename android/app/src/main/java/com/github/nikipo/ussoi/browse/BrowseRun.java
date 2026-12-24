@@ -22,41 +22,66 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.Folder;
 import ussoi.v1.Notification;
 
-/** One admin looking at this phone, over one socket, used once. A thread of its own answers one request after the other. */
+/**
+ * One admin looking at this phone, over one socket, used once. A thread of its own answers one request after the other.
+ * {@link RemoteBrowse} creates it and calls {@link #start} once. Requests, later notifications and changes of the
+ * access all become jobs in one queue, so only that thread reads data and writes to the socket.
+ */
 final class BrowseRun {
 
     /** Called on the thread of the session. */
     interface Listener {
+        /** The socket is open and the browser can send requests. */
         void onOpen();
 
-        /** Always, once everything is released. @param problem why it did not open, or empty */
+        /**
+         * Always called, once everything is released.
+         *
+         * @param problem why it did not open, or empty
+         */
         void onEnd(String problem);
     }
 
     /** Gives the source a way to send notifications that come later. */
     interface SourceFactory {
+        /**
+         * Creates the source of one session.
+         *
+         * @param later takes each notification that is added or changed after the list was read, on any thread
+         */
         BrowseSource create(java.util.function.Consumer<Notification> later);
     }
 
+    /** Something the thread of the session does next. */
     private interface Job {
         void run() throws IOException, InterruptedException;
     }
 
+    /** Requests that may wait for their answer. The next ones get {@code BUSY}. */
     private static final int MAX_REQUESTS = 16;
     /** Notifications and refused requests too. More means that nobody reads any more. */
     private static final int MAX_JOBS = 500;
+    /** Bytes that may wait in the socket before the next message has to wait. */
     private static final int MAX_QUEUED = 32 * 1024;
 
     private final Function<ServerSocket.Listener, ServerSocket> connector;
     private final Listener listener;
     private final BlockingQueue<Job> jobs = new LinkedBlockingQueue<>();
     private final AtomicInteger waitingRequests = new AtomicInteger();
+    /** The empty job wakes the thread, so that it sees the end. */
     private final OwnSocket socket = new OwnSocket(this::onMessage, () -> jobs.add(() -> { }));
     private final BrowseSource source;
+    /** What is allowed at this moment. */
     private volatile BrowseAccess access;
+    /** Id of the latest folder request. Older ones are given up, because the admin has moved on. */
     private volatile int newestFolder;
+    /** What the browser was told last. Thread of the session only. */
     private BrowseAccess sentAccess;
 
+    /**
+     * @param access    what is allowed at the start; {@link #setAccess} changes it
+     * @param connector opens the socket and gives it the listener
+     */
     BrowseRun(SourceFactory sources, BrowseAccess access, Function<ServerSocket.Listener, ServerSocket> connector,
               Listener listener) {
         this.access = access;
@@ -69,6 +94,7 @@ final class BrowseRun {
         }));
     }
 
+    /** Starts the thread of the session. Call once. */
     void start() {
         new Thread(this::run, "browse").start();
     }
@@ -78,12 +104,14 @@ final class BrowseRun {
         socket.end();
     }
 
+    /** Takes the current rights and tells the browser if they changed. Later requests are checked against them. */
     void setAccess(BrowseAccess next) {
         if (next.equals(access)) return;
         access = next;
         add(this::sendAccess);
     }
 
+    /** The life of the session: open the socket, send the access, do jobs until the socket is over, release. */
     private void run() {
         String problem = "";
         boolean open = false;
@@ -104,11 +132,13 @@ final class BrowseRun {
         }
     }
 
+    /** Queues a job from any thread. Ends the session if too many wait. */
     private void add(Job job) {
         if (jobs.size() >= MAX_JOBS) socket.end();
         else jobs.add(job);
     }
 
+    /** Takes a request from the socket, on its thread. A message that cannot be parsed ends the session. */
     private void onMessage(ByteString bytes) {
         BrowseRequest request;
         try {
@@ -132,6 +162,10 @@ final class BrowseRun {
         });
     }
 
+    /**
+     * Reads and sends the answer. A request that was given up still gets a last, empty reply, because each request must
+     * have one.
+     */
     private void answer(BrowseRequest request) throws IOException, InterruptedException {
         Error refused = refusal(request);
         if (refused != null) {
@@ -171,6 +205,12 @@ final class BrowseRun {
         }
     }
 
+    /**
+     * Says why a kind of data cannot be read.
+     *
+     * @param what name of its switch in the settings of the app
+     * @return {@code null} if it is allowed
+     */
     static Error refusal(BrowseAccess.State state, String what) {
         if (state == BrowseAccess.State.STATE_READY) return null;
         return Protocol.errorOf(ErrorCode.ERROR_CODE_PERMISSION, state == BrowseAccess.State.STATE_NO_PERMISSION
@@ -178,10 +218,12 @@ final class BrowseRun {
                 : "This is off on the phone. Turn on \"" + what + "\" in the settings of the app.");
     }
 
+    /** Sends an error as the last reply to a request. */
     private void refuse(BrowseRequest request, Error error) throws IOException, InterruptedException {
         send(BrowseMessage.newBuilder().setReply(BrowseReply.newBuilder().setId(request.getId()).setLast(true).setError(error)));
     }
 
+    /** Tells the browser what is allowed, if it does not know yet. */
     private void sendAccess() throws IOException, InterruptedException {
         BrowseAccess now = access;
         if (now.equals(sentAccess)) return;
@@ -189,10 +231,12 @@ final class BrowseRun {
         send(BrowseMessage.newBuilder().setAccess(now));
     }
 
+    /** Waits while the network is busy. */
     private void send(BrowseMessage.Builder message) throws IOException, InterruptedException {
         socket.send(ByteString.of(message.build().toByteArray()), MAX_QUEUED);
     }
 
+    /** Sends the replies to one request with its id. */
     private final class Answer implements BrowseSource.Sink {
         private final BrowseRequest request;
         private boolean finished;

@@ -13,18 +13,29 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.Response;
 import ussoi.v1.TunnelState;
 
-/** One selected serial device: runs its state machine and answers the requests about it. Control thread only. */
+/**
+ * One selected serial device: runs its state machine and answers the requests about it. Control thread only.
+ * {@link TunnelManager} makes one for each {@link TunnelConfig} at the start of a session. It lives as long as the
+ * session and makes a new {@link TunnelAttempt} for each try.
+ */
 final class Tunnel {
 
+    /** Makes the attempts. Tests use it to put in a fake serial device. */
     interface AttemptFactory {
+        /** @param previous the attempt before, which may still hold the device, or null */
         TunnelAttempt create(TunnelAttempt previous, TunnelAttempt.Listener listener);
     }
 
+    /** Hears every change of state. */
     interface Listener {
+        /** @param error why the tunnel is retrying or failed; otherwise null */
         void onChanged(Tunnel tunnel, Error error);
     }
 
-    /** Below the server's 10 s limit, so that the operator gets the better explanation. */
+    /**
+     * How long a start may stay without an answer. Below the server's 10 s limit, so that the operator gets the better
+     * explanation.
+     */
     private static final long ANSWER_LIMIT_MS = 9_000;
 
     final TunnelConfig config;
@@ -32,9 +43,11 @@ final class Tunnel {
     private final AttemptFactory attempts;
     private final Listener listener;
     private final TunnelFsm fsm;
+    /** Start requests that have no answer yet. */
     private final List<Consumer<Response>> waiting = new ArrayList<>();
     private TunnelAttempt attempt;
     private Scheduler.Task retryTimer;
+    /** Why the tunnel is retrying or failed; otherwise null. */
     private Error error;
 
     Tunnel(TunnelConfig config, Scheduler scheduler, AttemptFactory attempts, Listener listener) {
@@ -45,7 +58,12 @@ final class Tunnel {
         fsm = new TunnelFsm(config.id, new Effects(), new Backoff(1_000, 5_000, Math::random));
     }
 
-    /** Answers when the tunnel is open or the first try has failed. */
+    /**
+     * Opens the tunnel. Answers when the tunnel is open or the first try has failed, at the latest after
+     * {@link #ANSWER_LIMIT_MS}. After an error the tunnel may still be trying.
+     *
+     * @param reply gets exactly one answer
+     */
     void start(String requestId, Consumer<Response> reply) {
         if (fsm.state() == TunnelFsm.State.OPEN) {
             reply.accept(Protocol.ok());
@@ -65,19 +83,23 @@ final class Tunnel {
         fsm.start(requestId);
     }
 
+    /** Closes the tunnel. The device is released later: wait for {@link #lastAttempt}. */
     void stop(String requestId) {
         fsm.stop(requestId);
     }
 
+    /** Starts again over the new network, if the tunnel is open or opening. */
     void networkChanged() {
         fsm.networkChanged(Error.newBuilder().setCode(ErrorCode.ERROR_CODE_DEVICE_OFFLINE)
                 .setMessage("The phone changed network, so the tunnel reconnects. Data on the way may be lost.").build());
     }
 
+    /** Tries again at once instead of waiting, if the tunnel is retrying. */
     void retryNow() {
         fsm.retryNow();
     }
 
+    /** The request that last started or stopped the tunnel; empty if there was none. */
     String requestId() {
         return fsm.requestId();
     }
@@ -87,6 +109,7 @@ final class Tunnel {
         return attempt;
     }
 
+    /** The state as it is sent to the server. */
     TunnelState state() {
         TunnelState.Builder state = TunnelState.newBuilder()
                 .setTunnelId(config.id)
@@ -112,12 +135,14 @@ final class Tunnel {
         }
     }
 
+    /** Gives the same answer to all start requests that wait. */
     private void answer(Response response) {
         List<Consumer<Response>> replies = new ArrayList<>(waiting);
         waiting.clear();
         for (Consumer<Response> reply : replies) reply.accept(response);
     }
 
+    /** Does the work for the state machine and brings the results of the attempts back to the control thread. */
     private final class Effects implements TunnelFsm.Effects {
         private boolean attemptRunning;
 

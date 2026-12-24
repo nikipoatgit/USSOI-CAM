@@ -42,20 +42,34 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Decides who may open a WebSocket. The check is finished before the handshake is answered. A refused client
- * still gets the handshake, followed at once by the close code, because a browser cannot read an HTTP status.
+ * Decides who may open a WebSocket. The check is finished before the handshake is answered. A refused client still gets
+ * the handshake, followed at once by the close code, because a browser cannot read an HTTP status. {@link HttpHandler}
+ * passes every upgrade request to it. proto/README.md describes the sockets.
  */
 public final class SocketGate {
+    /** In bytes, like all limits here. For what phones and serial tools send. */
     private static final int MAX_FRAME = 1024 * 1024;
-    /** Browsers send commands and SDP, which are much smaller. What a browser sends goes on to the phone's slow link. */
+    /**
+     * Browsers send commands and SDP, which are much smaller. What a browser sends goes on to the phone's slow link.
+     */
     private static final int MAX_BROWSER_MESSAGE = 64 * 1024;
     /** Of a shell, and of a browser that looks at the data of a phone. */
     private static final int MAX_SMALL_MESSAGE = 32 * 1024;
+    /** Of a phone that answers with folders, contacts or messages. */
     private static final int MAX_LIST = 256 * 1024;
     private static final int MAX_DOWNLOAD_FRAME = 64 * 1024;
     private static final Logger log = LoggerFactory.getLogger(SocketGate.class);
 
-    /** stillValid is asked again after opening: the login or the access may have ended while the socket was being set up. */
+    /**
+     * The result of a check: the handler for the socket and its limits. A refusal is one too, with a handler that
+     * closes.
+     *
+     * @param wholeMessages joins the frames of a message before the handler gets it; false for raw serial bytes
+     * @param maxMessage in bytes
+     * @param stillValid asked again after opening: the login or the access may have ended while the socket was being
+     *     set up
+     * @param endCode close code if it is no longer valid
+     */
     private record Verdict(SocketHandler handler, boolean wholeMessages, int maxMessage,
                            Supplier<CompletableFuture<Boolean>> stillValid, int endCode) {
         Verdict(SocketHandler handler, boolean wholeMessages, int maxMessage, Supplier<CompletableFuture<Boolean>> stillValid) {
@@ -84,6 +98,12 @@ public final class SocketGate {
         this.logins = logins;
     }
 
+    /**
+     * Checks the request and opens the socket, or refuses it. Returns at once; the rest follows on the event loop of
+     * the connection. An unknown path gets a 404.
+     *
+     * @param request kept until the check is done
+     */
     void upgrade(ChannelHandlerContext ctx, FullHttpRequest request, QueryStringDecoder uri, Client client) {
         CompletableFuture<Verdict> check = switch (uri.path()) {
             case "/ws/device/control" -> phoneControl(request);
@@ -125,6 +145,9 @@ public final class SocketGate {
         }, ctx.executor());
     }
 
+    /**
+     * Turns the HTTP connection into a WebSocket: changes the pipeline, answers the handshake and starts the handler.
+     */
     private static void accept(ChannelHandlerContext ctx, FullHttpRequest request, String path, Verdict verdict) {
         Channel channel = ctx.channel();
         if (!channel.isActive()) return;
@@ -155,6 +178,7 @@ public final class SocketGate {
         });
     }
 
+    /** The control socket of a phone, by its device token. */
     private CompletableFuture<Verdict> phoneControl(HttpRequest request) {
         String tokenHash = bearerHash(request);
         return store.deviceByToken(tokenHash).thenApply(found -> {
@@ -186,6 +210,7 @@ public final class SocketGate {
         return store.deviceByToken(deviceTokenHash).thenApply(Optional::isPresent);
     }
 
+    /** The serial bytes of one tunnel of a phone. An unknown tunnel is added. */
     private CompletableFuture<Verdict> phoneData(HttpRequest request, String tunnelId) {
         String tokenHash = bearerHash(request);
         return store.deviceByToken(tokenHash).thenCompose(device -> {
@@ -199,7 +224,11 @@ public final class SocketGate {
         });
     }
 
-    /** For what the phone was asked to open. find gives it if it belongs to this phone. */
+    /**
+     * For what the phone was asked to open: a shell, browsing or a download.
+     *
+     * @param find gives it for a device id, if it belongs to this phone
+     */
     private CompletableFuture<Verdict> phoneRelay(HttpRequest request, int maxMessage, Function<String, Optional<? extends RelaySocket.Target>> find) {
         String tokenHash = bearerHash(request);
         return store.deviceByToken(tokenHash).thenApply(device -> {
@@ -224,6 +253,7 @@ public final class SocketGate {
         });
     }
 
+    /** The control socket of a page that shows one phone. The user must be allowed to enter the room of the phone. */
     private CompletableFuture<Verdict> browser(String sessionToken, String deviceId) {
         String tokenHash = Tokens.hash(sessionToken);
         return users.findSession(tokenHash).thenCompose(session -> {
@@ -263,6 +293,11 @@ public final class SocketGate {
         });
     }
 
+    /**
+     * A serial tool, by the token of a tunnel. It has no login.
+     *
+     * @param mode "control" may also write to the phone, "listen" only reads
+     */
     private CompletableFuture<Verdict> serialTool(String token, String mode) {
         TunnelSocket.Mode access = switch (mode) {
             case "control" -> TunnelSocket.Mode.CONTROL;
@@ -279,6 +314,7 @@ public final class SocketGate {
                         () -> store.tunnelByToken(token).thenApply(Optional::isPresent)));
     }
 
+    /** Opens the socket only to close it with this code. */
     private static Verdict refuse(int code, String reason) {
         return new Verdict(new SocketHandler() {
             @Override
@@ -301,6 +337,7 @@ public final class SocketGate {
         return Tokens.hash(header.startsWith("Bearer ") ? header.substring(7) : "");
     }
 
+    /** The first value of a query parameter, or an empty string. */
     private static String parameter(QueryStringDecoder uri, String name) {
         return uri.parameters().getOrDefault(name, List.of("")).getFirst();
     }

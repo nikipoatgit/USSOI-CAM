@@ -8,9 +8,10 @@ import { Button, Check, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Settings.module.css'
 
+/** How many days logs can be kept. Another value from the server is added to the choice. */
 const DAYS = [7, 14, 30, 90, 365]
 
-/** Settings of the ground station. They count for all phones, at once. */
+/** The Settings tab of the ground station. The settings count for all phones, at once. */
 export default function Settings() {
   const { data, error, reload } = useApi('/api/admin/settings')
   return (
@@ -22,6 +23,10 @@ export default function Settings() {
   )
 }
 
+/**
+ * Whether telemetry is logged, and for how long. A change is saved at once. Keeping logs for a shorter time deletes the
+ * older ones, so it asks first.
+ */
 function LogSettings({ settings: { logTelemetry, keepDays }, reload }) {
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -57,12 +62,17 @@ function LogSettings({ settings: { logTelemetry, keepDays }, reload }) {
   )
 }
 
+/**
+ * How a server checks its users, in words. A server with `id` null comes from the config file and cannot be removed
+ * here.
+ */
 const loginOf = ({ id, urls, sharedSecret }) => {
   if (id === null) return 'From the config file'
   if (urls.every(isStun)) return 'No login needed'
   return sharedSecret ? 'Shared secret' : 'User name and password'
 }
 
+/** The list of STUN and TURN servers, with the two ways to add one. Passwords are never shown. */
 function TurnServers({ servers, reload }) {
   const { remove, removeError } = useRemove('/api/admin/settings/turn/remove', reload)
   const [Adding, setAdding] = useState(null) // the open form
@@ -103,6 +113,9 @@ function TurnServers({ servers, reload }) {
 
 const ADD = '/api/admin/settings/turn/add'
 
+/**
+ * The form that takes the JSON of a provider. It adds one server for each login in it, with a number after the name.
+ */
 function PastedServers(form) {
   const toBody = ({ name, json }) => {
     const servers = parseIceServers(json)
@@ -119,12 +132,14 @@ function PastedServers(form) {
   )
 }
 
+/** The name by which operators choose the server. */
 const NameField = () => (
   <Field label="Name">
     <input name="name" maxLength={32} required autoFocus />
   </Field>
 )
 
+/** The form for one server. It asks for a login only when an address is a TURN one, because STUN needs none. */
 function TypedServer(form) {
   const [addresses, setAddresses] = useState([NEW_ADDRESS])
   // Kept here, because the fields go away while every address is STUN.
@@ -149,9 +164,16 @@ function TypedServer(form) {
   )
 }
 
+/** A new line in the list of addresses. */
 const NEW_ADDRESS = { host: '', kind: 'udp' }
 
-/** All with the same login. */
+/**
+ * The addresses of one server, all with the same login.
+ *
+ * @param {object} props
+ * @param {{host: string, kind: string}[]} props.addresses `host` may have a port, `kind` is a key of `KINDS`
+ * @param {function(object[]): void} props.onChange gets the whole new list
+ */
 function Addresses({ addresses, onChange }) {
   const change = (index, part) => onChange(addresses.map((address, i) => (i === index ? { ...address, ...part } : address)))
   return (

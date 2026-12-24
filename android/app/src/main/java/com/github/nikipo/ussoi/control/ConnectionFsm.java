@@ -6,37 +6,73 @@ import com.github.nikipo.ussoi.network.CloseCodes;
 /**
  * Decides what the connection to the server does next. Pure logic: the work is done by {@link Effects}.
  * Each attempt has a generation number, and answers that belong to an older one are ignored.
+ * {@link Session} owns it and calls it on the control thread only, except for {@link #token()}.
+ * It runs once: after {@link State#STOPPED} it cannot start again.
  */
 public final class ConnectionFsm {
 
+    /**
+     * The states of the connection.
+     * <ul>
+     * <li>{@code IDLE}: not started yet.
+     * <li>{@code AUTHENTICATING}: the HTTP login runs.
+     * <li>{@code CONNECTING}: there is a token, and the control socket is being opened.
+     * <li>{@code ONLINE}: the control socket is open. The server's greeting may still be on its way.
+     * <li>{@code BACKOFF}: the last attempt failed. A timer starts the next one.
+     * <li>{@code STOPPING}: a stop was requested, and everything is being released.
+     * <li>{@code STOPPED}: everything is released. This is the end.
+     * <li>{@code REJECTED}: the server refused this phone. It does not retry by itself, only {@link #stop()} leads on.
+     * </ul>
+     */
     public enum State {IDLE, AUTHENTICATING, CONNECTING, ONLINE, BACKOFF, STOPPING, STOPPED, REJECTED}
 
+    /** The work behind the decisions. All methods are called on the thread that calls the state machine. */
     public interface Effects {
+        /**
+         * Starts a login. Its result goes to {@link #loginSucceeded}, {@link #loginRefused} or {@link #loginFailed}.
+         *
+         * @param generation the attempt, to be passed back with the result
+         */
         void login(int generation);
 
+        /**
+         * Opens the control socket. Its events go to {@link #socketOpened} and {@link #socketEnded}.
+         *
+         * @param generation the attempt, to be passed back with each event
+         */
         void openSocket(int generation, String token);
 
         /** Ends the login call or socket of the current attempt, if any. */
         void dropConnection();
 
+        /** Calls {@link #retryTimerFired} with this generation after the delay. */
         void startRetryTimer(int generation, long delayMs);
 
+        /** Stops the retry timer. Does nothing if none runs. */
         void cancelRetryTimer();
 
         /** Release everything, then call {@link #released()}. */
         void release();
 
+        /**
+         * The state has changed.
+         *
+         * @param reason why, in words that the user may see
+         */
         void onState(State state, String reason);
     }
 
     private final Effects effects;
     private final Backoff backoff;
     private State state = State.IDLE;
+    /** Number of the current attempt. It grows whenever an attempt ends. */
     private int generation;
     // Read by tunnel threads.
     private volatile String token;
+    /** Whether the server has greeted on the current socket. */
     private boolean greeted;
 
+    /** @param backoff gives the delays between failed attempts; only this object may use it */
     public ConnectionFsm(Effects effects, Backoff backoff) {
         this.effects = effects;
         this.backoff = backoff;
@@ -46,15 +82,17 @@ public final class ConnectionFsm {
         return state;
     }
 
+    /** Whether an event with this generation still belongs to the current attempt. */
     public boolean isCurrent(int attempt) {
         return attempt == generation;
     }
 
-    /** The device token, or null while there is none. */
+    /** The device token, or {@code null} while there is none. May be called from any thread. */
     public String token() {
         return token;
     }
 
+    /** Begins the first attempt. Works only once, in {@link State#IDLE}. */
     public void start() {
         if (state != State.IDLE) {
             ignored("start");
@@ -63,29 +101,52 @@ public final class ConnectionFsm {
         attempt("started");
     }
 
+    /**
+     * The login gave a token, so the control socket is opened next.
+     *
+     * @param from generation of the attempt that this answer belongs to
+     */
     public void loginSucceeded(int from, String newToken) {
         if (isStale(from, State.AUTHENTICATING, "login success")) return;
         token = newToken;
         attempt("logged in");
     }
 
+    /**
+     * The server refused the login, and trying again cannot help. Ends in {@link State#REJECTED}.
+     *
+     * @param from generation of the attempt that this answer belongs to
+     */
     public void loginRefused(int from, String reason) {
         if (isStale(from, State.AUTHENTICATING, "login refusal")) return;
         reject(reason);
     }
 
+    /**
+     * The login did not work this time. It is tried again after a delay.
+     *
+     * @param from generation of the attempt that this answer belongs to
+     */
     public void loginFailed(int from, String reason) {
         if (isStale(from, State.AUTHENTICATING, "login failure")) return;
         backOff(reason);
     }
 
+    /**
+     * The control socket is open.
+     *
+     * @param from generation of the attempt that the socket belongs to
+     */
     public void socketOpened(int from) {
         if (isStale(from, State.CONNECTING, "socket open")) return;
         greeted = false;
         enter(State.ONLINE, "socket open");
     }
 
-    /** The server's greeting proves the token and the connection, so failures count from zero again. */
+    /**
+     * The server's greeting proves the token and the connection, so failures count from zero again.
+     * Another protocol version ends in {@link State#REJECTED}.
+     */
     public void greeted(int from, int protocolVersion) {
         if (isStale(from, State.ONLINE, "greeting")) return;
         if (protocolVersion != Protocol.VERSION) {
@@ -96,6 +157,14 @@ public final class ConnectionFsm {
         backoff.reset();
     }
 
+    /**
+     * The control socket could not be opened or has ended. The close code decides whether to reject, log in again or
+     * retry.
+     *
+     * @param from   generation of the attempt that the socket belongs to
+     * @param code   a close code, see {@link CloseCodes}
+     * @param reason what happened, in words for the user; may be {@code null} or empty
+     */
     public void socketEnded(int from, int code, String reason) {
         if (from != generation || (state != State.CONNECTING && state != State.ONLINE)) {
             ignored("socket end " + code);
@@ -121,6 +190,11 @@ public final class ConnectionFsm {
         }
     }
 
+    /**
+     * The retry delay is over.
+     *
+     * @param from generation that was given to {@link Effects#startRetryTimer}
+     */
     public void retryTimerFired(int from) {
         if (isStale(from, State.BACKOFF, "retry timer")) return;
         attempt("retry");
@@ -140,6 +214,7 @@ public final class ConnectionFsm {
         }
     }
 
+    /** Ends the connection for good and releases everything. Works in every state, and a second call does nothing. */
     public void stop() {
         if (state == State.STOPPING || state == State.STOPPED) {
             ignored("stop");
@@ -150,6 +225,7 @@ public final class ConnectionFsm {
         effects.release();
     }
 
+    /** Everything is released, as asked for with {@link Effects#release()}. Ends in {@link State#STOPPED}. */
     public void released() {
         if (state != State.STOPPING) {
             ignored("released");
@@ -159,6 +235,7 @@ public final class ConnectionFsm {
         enter(State.STOPPED, "everything released");
     }
 
+    /** Ends the current attempt and starts a new one: with the token if there is one, otherwise with a login. */
     private void attempt(String reason) {
         endAttempt();
         if (token == null) {
@@ -170,18 +247,21 @@ public final class ConnectionFsm {
         }
     }
 
+    /** Ends the current attempt and waits before the next one. */
     private void backOff(String reason) {
         endAttempt();
         enter(State.BACKOFF, reason);
         effects.startRetryTimer(generation, backoff.next());
     }
 
+    /** Ends the current attempt for good and forgets the token. */
     private void reject(String reason) {
         endAttempt();
         token = null;
         enter(State.REJECTED, reason);
     }
 
+    /** Drops timer, login and socket. The new generation makes their late events stale. */
     private void endAttempt() {
         generation++;
         effects.cancelRetryTimer();
@@ -194,6 +274,7 @@ public final class ConnectionFsm {
         effects.onState(next, reason);
     }
 
+    /** Whether an event is too late or does not fit the state. If so, it is logged and must be ignored. */
     private boolean isStale(int from, State expected, String event) {
         if (from == generation && state == expected) return false;
         ignored(event);

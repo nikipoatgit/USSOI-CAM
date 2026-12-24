@@ -7,7 +7,10 @@ import { Button } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Notices.module.css'
 
-/** What went wrong, in view without opening the log. */
+/**
+ * What went wrong, in view without opening the log: the end of the link, a failed recording, and the newest event that
+ * matters. Only the event can be dismissed; the others stay as long as their state.
+ */
 export default function Notices({ model, view }) {
   const [dismissedId, setDismissedId] = useState(0)
   const recording = view.state?.recording
@@ -34,6 +37,7 @@ export default function Notices({ model, view }) {
   )
 }
 
+/** One message, red or, with `warning`, amber. `children` are its buttons. */
 function Notice({ text, warning, children }) {
   return (
     <div className={css.notice} role="alert">

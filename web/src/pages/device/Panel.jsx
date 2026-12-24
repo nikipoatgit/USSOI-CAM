@@ -10,9 +10,18 @@ import Tunnels from './Tunnels.jsx'
 
 const MapView = lazy(() => import('./MapView.jsx'))
 
+/** The tabs in their order, each with its component. */
 const TABS = { Settings, Network, Details, Tunnels, Log: EventLog, Map: Location }
 
-/** Opens one tab of the panel; pressing it again closes the panel. */
+/**
+ * The buttons that open a tab of the panel; pressing one again closes the panel. Tunnels also shows how many failed or
+ * are open.
+ *
+ * @param {object} props
+ * @param {?string} props.open name of the open tab, or null when the panel is closed
+ * @param {function(?string): void} props.onOpen
+ * @param {object[]} props.tunnels the tunnels in the phone's state
+ */
 export function PanelTabs({ open, onOpen, tunnels }) {
   const count = (phase) => tunnels.filter((tunnel) => tunnel.phase === phase).length
   const failed = count(Phase.FAILED)
@@ -37,6 +46,12 @@ export function PanelTabs({ open, onOpen, tunnels }) {
   )
 }
 
+/**
+ * The side panel with one tab.
+ *
+ * @param {object} props all other props go to the tab
+ * @param {string} props.tab a name that PanelTabs gave to `onOpen`
+ */
 export function Panel({ tab, ...parts }) {
   const Tab = TABS[tab]
   return (
@@ -46,6 +61,7 @@ export function Panel({ tab, ...parts }) {
   )
 }
 
+/** The Map tab. The map loads only when the tab is open and there is a location. */
 function Location({ view }) {
   const location = view.telemetry?.location
   if (!location) return <p className={ui.muted}>The phone has not reported a location.</p>

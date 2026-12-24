@@ -1,16 +1,22 @@
+/** @file Reads the pasted JSON of a STUN or TURN provider. */
+
 import { MAX_ADDRESSES, isStun } from './turnAddress.js'
 
+/** A host name, an IPv4 address or an IPv6 address in brackets, with or without a port. */
 const HOST = String.raw`(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d{1,5})?`
 const URL_FORMAT = new RegExp(`^(?:stuns?:${HOST}|turns?:${HOST}(?:\\?transport=(?:udp|tcp))?)$`, 'i')
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
- * Reads what a provider gives out for WebRTC, checks all of it, and returns [{ urls, username, password }], one for each
- * login. Throws an Error with text for the admin. It knows these shapes:
+ * Reads what a provider gives out for WebRTC, checks all of it, and sorts it by login. It knows these shapes:
  * - { "iceServers": [...] } of WebRTC, the list alone, or one server alone; "iceServers" may also be one server
  * - "urls" as a text or a list, and the older "url"
  * - { "username", "password", "uris": [...] } of the TURN REST API
  * - the same inside "v" (Xirsys) or as "ice_servers" (Twilio)
+ * @param {string} text the pasted text
+ * @returns {{urls: string[], username: string, password: string}[]} one for each login. With STUN only, the login is
+ *   empty
+ * @throws {Error} with text for the admin
  */
 export function parseIceServers(text) {
   const servers = findServers(readJson(text))
@@ -38,7 +44,7 @@ export function parseIceServers(text) {
   return result
 }
 
-/** Text around the JSON, such as a command prompt copied with it, does not matter. */
+/** Parses the JSON in a text. Text around it, such as a command prompt copied with it, does not matter. */
 function readJson(text) {
   const start = text.search(/[[{]/)
   const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'))
@@ -49,6 +55,7 @@ function readJson(text) {
   }
 }
 
+/** All server objects in the JSON, whatever they are wrapped in. */
 function findServers(node) {
   if (Array.isArray(node)) return node.flatMap(findServers)
   if (!isObject(node)) throw new Error('A server in this JSON is not an object.')
@@ -60,6 +67,7 @@ function findServers(node) {
   return [node]
 }
 
+/** Checks one server. The login is left out when it has STUN addresses only. */
 function readServer(server) {
   const urls = [server.urls ?? server.uris ?? server.url].flat()
   if (!urls.length) throw new Error('A server in this JSON has no address.')
@@ -76,5 +84,10 @@ function readServer(server) {
   return { urls, username, password }
 }
 
-/** Names for servers added together: "Home", "Home 2", "Home 3". */
+/**
+ * Names for servers added together: "Home", "Home 2", "Home 3".
+ * @param {string} name shortened to 29 characters where a number follows
+ * @param {number} count
+ * @returns {string[]}
+ */
 export const namesFor = (name, count) => Array.from({ length: count }, (_, i) => (i ? `${name.slice(0, 29).trim()} ${i + 1}` : name))

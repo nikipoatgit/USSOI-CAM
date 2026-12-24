@@ -4,12 +4,24 @@ import com.fasterxml.jackson.databind.JsonNode;
 import ussoi.Text;
 import ussoi.db.UserStore.Session;
 
-/** One API request. session is null on public routes. */
+/**
+ * One API request, made by {@link Routes} for a handler. The methods read fields of the body and end the call with a
+ * 400 if one is not valid.
+ *
+ * @param body the JSON of the request, an empty object if there was none; for an encrypted call its decrypted fields
+ * @param session the login, or {@code null} on public routes
+ * @param client who is calling
+ */
 public record Call(JsonNode body, Session session, Client client) {
     /** The longest id or name of a user, room or device. */
     public static final int MAX_NAME = 64;
 
-    /** A required text field without surrounding spaces. */
+    /**
+     * A required text field without surrounding spaces. Control characters inside it are refused.
+     *
+     * @param maxLength in characters
+     * @throws ApiException 400 if it is missing, empty, too long or not valid
+     */
     public String text(String field, int maxLength) {
         String value = raw(field, maxLength).strip();
         if (value.isEmpty() || !value.equals(Text.clean(value, maxLength))) {
@@ -18,7 +30,12 @@ public record Call(JsonNode body, Session session, Client client) {
         return value;
     }
 
-    /** A required field exactly as typed, for passwords. */
+    /**
+     * A required field exactly as typed, for passwords.
+     *
+     * @param maxLength in characters
+     * @throws ApiException 400 if it is missing, empty, too long or not text
+     */
     public String raw(String field, int maxLength) {
         JsonNode node = body.get(field);
         if (node == null || !node.isTextual() || node.textValue().isEmpty()) {

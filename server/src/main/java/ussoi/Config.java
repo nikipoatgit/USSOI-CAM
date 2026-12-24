@@ -17,7 +17,25 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 
-/** Settings from server.properties, with USSOI_* environment variables on top. */
+/**
+ * Settings from server.properties, with USSOI_* environment variables on top. {@link Main} loads them once at the
+ * start, and they never change after that. Paths are relative to the working directory of the server.
+ *
+ * @param httpPort port for plain HTTP, 0 for any free one
+ * @param httpBind address both ports listen on, 0.0.0.0 for all
+ * @param tlsPort port for HTTPS, 0 for any free one; used only with {@code tlsEnabled}
+ * @param tlsCert PEM file, an empty path if not set
+ * @param tlsKey PEM file, an empty path if not set
+ * @param tlsRedirectHttp sends plain HTTP requests to the TLS port
+ * @param webRoot folder of the built web UI; everything in it is public
+ * @param dataDir folder of the database
+ * @param stunUrls addresses that start with stun: or stuns:, may be empty
+ * @param turnUrls addresses that start with turn: or turns:, may be empty
+ * @param turnSecret secret shared with the TURN server, empty exactly when {@code turnUrls} is
+ * @param lanAnnounce tells phones on the local network about this server with mDNS
+ * @param lanName the name phones show for this server
+ * @param logLevel TRACE, DEBUG, INFO, WARN or ERROR
+ */
 public record Config(
         int httpPort, String httpBind,
         boolean tlsEnabled, int tlsPort, Path tlsCert, Path tlsKey, boolean tlsRedirectHttp,
@@ -29,6 +47,7 @@ public record Config(
     /** Whose word is taken for a visitor's address: nobody's, cloudflared's, or that of a proxy like nginx or Caddy. */
     public enum Proxy { NONE, CLOUDFLARE, FORWARDED }
 
+    /** Every key the file may have. Another one is an error, so that a typing mistake does not go unnoticed. */
     private static final Set<String> KEYS = Set.of(
             "http.port", "http.bind", "tls.enabled", "tls.port", "tls.cert", "tls.key", "tls.redirectHttp",
             "trustProxy", "web.root", "data.dir", "ice.stun", "ice.turn.urls", "ice.turn.secret",
@@ -39,12 +58,20 @@ public record Config(
     /** mDNS allows 63 bytes, and " (2)" is added when two servers have the same name. */
     private static final int MAX_LAN_NAME = 55;
 
+    /** The settings cannot be used. The message lists all problems for the user, one per line. */
     public static final class InvalidConfig extends Exception {
         InvalidConfig(List<String> problems) {
             super(String.join("\n", problems));
         }
     }
 
+    /**
+     * Reads and checks the settings. A missing server.properties is fine unless it was named with {@code --config}.
+     *
+     * @param args arguments of the program; only {@code --config=path} is allowed
+     * @param env environment variables of the process
+     * @throws InvalidConfig with every problem found, not only the first
+     */
     public static Config load(String[] args, Map<String, String> env) throws InvalidConfig {
         Path file = Path.of("server.properties");
         boolean required = false;
@@ -70,6 +97,7 @@ public record Config(
         return config;
     }
 
+    /** Builds the settings from properties that are read already. Tests call it without a file. */
     static Config parse(Properties properties, Map<String, String> env) throws InvalidConfig {
         Parser p = new Parser(properties, env);
         for (String key : new TreeSet<>(properties.stringPropertyNames())) {
@@ -116,6 +144,7 @@ public record Config(
         }
     }
 
+    /** The default for lan.name: the host name without its domain, or USSOI if there is no useful one. */
     private static String computerName() {
         try {
             String name = Text.clean(InetAddress.getLocalHost().getHostName().split("\\.")[0], MAX_LAN_NAME);
@@ -129,6 +158,7 @@ public record Config(
         return "web.root must not contain " + what + ": everything in web.root can be downloaded without a login";
     }
 
+    /** True if the path is the folder or lies inside it, also through links. */
     private static boolean contains(Path folder, Path path) {
         return real(path).startsWith(real(folder));
     }
@@ -143,6 +173,7 @@ public record Config(
         }
     }
 
+    /** The variable that overrides a key: {@code http.port} becomes {@code USSOI_HTTP_PORT}. */
     static String envName(String key) {
         return "USSOI_" + key.replace('.', '_').toUpperCase(Locale.ROOT);
     }
@@ -153,6 +184,10 @@ public record Config(
         return "Config[http=" + httpBind + ":" + httpPort + ", tls=" + tlsEnabled + "]";
     }
 
+    /**
+     * Reads one value after the other and collects the problems, so that all are reported together. After a problem it
+     * returns a usable value and goes on.
+     */
     private static final class Parser {
         final List<String> problems = new ArrayList<>();
         private final Properties properties;
@@ -163,12 +198,14 @@ public record Config(
             this.env = env;
         }
 
+        /** The variable, else the line of the file, else the fallback. A value that is set but empty counts as set. */
         String text(String key, String fallback) {
             String value = env.get(envName(key));
             if (value == null) value = properties.getProperty(key);
             return value == null ? fallback : value.trim();
         }
 
+        /** Like {@link #text}, but an empty value is a problem. */
         String required(String key, String fallback) {
             String value = text(key, fallback);
             if (!value.isEmpty()) return value;
@@ -196,6 +233,7 @@ public record Config(
             return false;
         }
 
+        /** A port from 0 to 65535. 0 lets the system choose a free one. */
         int port(String key, int fallback) {
             String value = text(key, String.valueOf(fallback));
             try {
@@ -208,6 +246,7 @@ public record Config(
             return fallback;
         }
 
+        /** A list separated by commas. Each entry must start with one of the schemes. May be empty. */
         List<String> urls(String key, String fallback, String... schemes) {
             List<String> urls = Arrays.stream(text(key, fallback).split(","))
                     .map(String::trim).filter(s -> !s.isEmpty()).toList();
@@ -223,6 +262,11 @@ public record Config(
             return path(key, required(key, fallback), fallback);
         }
 
+        /**
+         * @param key only for the error message
+         * @param value the path as text
+         * @param fallback returned if the value is not a valid path
+         */
         Path path(String key, String value, String fallback) {
             try {
                 return Path.of(value);

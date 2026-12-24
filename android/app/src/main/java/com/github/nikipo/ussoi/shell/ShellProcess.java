@@ -23,18 +23,29 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** Android's own shell, with the rights of this app. */
+/**
+ * Android's own shell, with the rights of this app.
+ * The terminal comes from the native library of Termux through {@link Pty}, because an app cannot make one in Java.
+ */
 public final class ShellProcess implements Terminal {
 
     private static final String SHELL = "/system/bin/sh";
+    /** How long a read waits for output. */
     private static final int WAIT_MS = 200;
+    /** Time between SIGHUP and SIGKILL, for programs to end cleanly. */
     private static final int HANGUP_GRACE_MS = 200;
-    /** In the environment of everything a shell starts, with a value of its own. */
+    /**
+     * Name of a variable in the environment of everything a shell starts. Each shell has a value of its own, which
+     * finds its processes again.
+     */
     private static final String MARK = "USSOI_SHELL";
 
+    /** Process of the shell, and also the id of its session. */
     private final int pid;
+    /** The variable as {@code /proc} shows it: name, equals sign, value. */
     private final byte[] mark;
     private final ParcelFileDescriptor terminal;
+    /** Guarded by this object, so that a late resize does not reach a closed terminal. */
     private boolean closed;
 
     private ShellProcess(int pid, String mark, ParcelFileDescriptor terminal) {
@@ -43,6 +54,11 @@ public final class ShellProcess implements Terminal {
         this.terminal = terminal;
     }
 
+    /**
+     * Starts a shell in the private folder of the app, with 80 columns and 24 rows.
+     *
+     * @throws IOException if Android or the native library does not allow it
+     */
     static ShellProcess start(Context context) throws IOException {
         int[] pid = new int[1];
         String home = context.getFilesDir().getPath();
@@ -57,6 +73,7 @@ public final class ShellProcess implements Terminal {
         }
     }
 
+    /** The environment of the app with the values a terminal needs, as {@code NAME=value}. */
     private static String[] environment(Context context, String home, String mark) {
         // Android's own tools, such as "am", need what the app got from the system.
         Map<String, String> values = new HashMap<>(System.getenv());
@@ -95,6 +112,11 @@ public final class ShellProcess implements Terminal {
         }
     }
 
+    /**
+     * Waits up to {@link #WAIT_MS} for the terminal.
+     *
+     * @param event a {@code POLL} constant
+     */
     private boolean ready(int event) throws ErrnoException {
         StructPollfd poll = new StructPollfd();
         poll.fd = terminal.getFileDescriptor();
@@ -121,7 +143,12 @@ public final class ShellProcess implements Terminal {
         signalAll(OsConstants.SIGKILL);
     }
 
-    /** Finds also what runs in the background, by the session of the shell or, if it left that, by the mark. */
+    /**
+     * Sends a signal to everything the shell started.
+     * Finds also what runs in the background, by the session of the shell or, if it left that, by the mark.
+     *
+     * @return how many processes were found
+     */
     private int signalAll(int signal) {
         String[] names = new File("/proc").list((dir, name) -> Character.isDigit(name.charAt(0)));
         int found = 0;
@@ -138,6 +165,7 @@ public final class ShellProcess implements Terminal {
         return found;
     }
 
+    /** True if the process has the mark of this shell in its environment. */
     private boolean isMarked(String process) {
         ByteArrayOutputStream all = new ByteArrayOutputStream();
         try (InputStream file = new FileInputStream("/proc/" + process + "/environ")) {
@@ -149,6 +177,7 @@ public final class ShellProcess implements Terminal {
         return contains(all.toByteArray(), mark);
     }
 
+    /** True if {@code part} is somewhere in {@code all}. */
     static boolean contains(byte[] all, byte[] part) {
         for (int at = 0; at + part.length <= all.length; at++) {
             int same = 0;
@@ -158,6 +187,7 @@ public final class ShellProcess implements Terminal {
         return false;
     }
 
+    /** The session id of a process, or -1. */
     private static int sessionOf(String process) {
         try (BufferedReader file = new BufferedReader(new FileReader("/proc/" + process + "/stat"))) {
             return sessionIn(file.readLine());
@@ -166,7 +196,12 @@ public final class ShellProcess implements Terminal {
         }
     }
 
-    /** "pid (name) state parent group session ..."; the name may hold spaces and brackets. */
+    /**
+     * Takes the session id from a line of {@code /proc/<pid>/stat}.
+     * The line is "pid (name) state parent group session ..."; the name may hold spaces and brackets.
+     *
+     * @return -1 if there is none
+     */
     static int sessionIn(String stat) {
         if (stat == null) return -1;
         String[] fields = stat.substring(stat.lastIndexOf(')') + 1).trim().split(" ");

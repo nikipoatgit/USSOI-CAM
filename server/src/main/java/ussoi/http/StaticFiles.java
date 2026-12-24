@@ -38,19 +38,33 @@ public final class StaticFiles {
     private static final Set<String> COMPRESSIBLE = Set.of("html", "js", "mjs", "css", "json", "map", "webmanifest", "svg", "wasm", "txt");
     private static final Logger log = LoggerFactory.getLogger(StaticFiles.class);
 
-    /** gzip is null if the type is not worth it. */
+    /**
+     * One file in memory. It is read again when its time or size changes.
+     *
+     * @param gzip null if the type is not worth it
+     */
     private record Loaded(FileTime changed, long size, byte[] content, byte[] gzip) {}
 
     private final Map<Path, Loaded> loaded = new ConcurrentHashMap<>();
     private final Path root;
     private final Executor reader;
 
+    /**
+     * @param root folder of the built web UI; it may be missing or change while the server runs
+     * @param reader threads that may block
+     */
     public StaticFiles(Path root, Executor reader) {
         this.root = root;
         this.reader = reader;
     }
 
-    /** path is already decoded and has no query. */
+    /**
+     * The answer for a path of the web UI. A path without a dot in its last part is a page of the UI and gets
+     * index.html.
+     *
+     * @param path already decoded and without a query
+     * @param acceptEncoding value of the Accept-Encoding header, may be empty
+     */
     CompletableFuture<FullHttpResponse> serve(String path, String acceptEncoding) {
         return CompletableFuture.supplyAsync(() -> read(path, acceptEncoding), reader);
     }
@@ -102,6 +116,7 @@ public final class StaticFiles {
         return result.toByteArray();
     }
 
+    /** True if the header names gzip and does not switch it off with {@code q=0}. */
     private static boolean takesGzip(String acceptEncoding) {
         for (String offer : acceptEncoding.split(",")) {
             String[] parts = offer.strip().split("\\s*;\\s*", 2);

@@ -14,6 +14,7 @@ public final class NetworkErrors {
     private NetworkErrors() {
     }
 
+    /** Returns one or two sentences for the user. An unknown error gets a general one with its class name. */
     public static String describe(Throwable error) {
         if (error instanceof UnknownHostException) {
             return "The server name was not found. Check the address and the phone's internet connection.";

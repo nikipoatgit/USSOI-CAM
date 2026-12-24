@@ -1,0 +1,18 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "USSOI web",
+  "entryPoints": [
+    "src"
+  ],
+  "entryPointStrategy": "expand",
+  "exclude": [
+    "src/gen/**",
+    "src/main.jsx"
+  ],
+  "readme": "none",
+  "out": "docs",
+  "excludeExternals": true,
+  "skipErrorChecking": true,
+  "validation": false,
+  "tsconfig": "tsconfig.docs.json"
+}

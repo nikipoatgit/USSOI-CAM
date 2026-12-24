@@ -2,7 +2,12 @@ const PACKET_VERSION = 1
 const HEADER_BYTES = 16
 const FLAG_KEYFRAME = 1
 
-/** Reads one packet of the H264_UDP layout in proto/README.md. Returns null when it is malformed. */
+/**
+ * Reads one packet of the H264_UDP layout in proto/README.md.
+ * @param {ArrayBuffer} buffer
+ * @returns {{keyframe: boolean, index: number, count: number, frameNumber: number, captureMs: number,
+ *   payload: Uint8Array} | null} null when it is malformed. `payload` is a view into `buffer`, not a copy
+ */
 export function parsePacket(buffer) {
   if (buffer.byteLength <= HEADER_BYTES) return null
   const view = new DataView(buffer)
@@ -30,17 +35,28 @@ const distance = (a, b) => (a - b) | 0
  * would show garbage. `waiting` is true during that time.
  */
 export class FrameAssembler {
+  /**
+   * @param {object} options
+   * @param {(frame: {keyframe: boolean, captureMs: number, data: Uint8Array}) => void} options.onFrame gets each
+   *   complete frame. It may call requireKeyframe()
+   * @param {(waiting: boolean) => void} [options.onWaiting] called when `waiting` changes, not for its first value
+   * @param {number} [options.window] how many frames newer a packet may be before a missing frame is given up
+   */
   constructor({ onFrame, onWaiting = () => {}, window = 2 }) {
     this.onFrame = onFrame
     this.onWaiting = onWaiting
     this.window = window
-    this.frames = new Map()
+    this.frames = new Map() // frame number to its packets so far
     this.waiting = true
     this.next = null // number of the next frame to deliver; null before the first one
-    this.newest = null
+    this.newest = null // highest frame number seen
     this.framesLost = 0
   }
 
+  /**
+   * Takes one packet, in any order. Malformed, repeated and late packets are ignored.
+   * @param {ArrayBuffer} buffer
+   */
   push(buffer) {
     const packet = parsePacket(buffer)
     if (!packet) return
@@ -59,6 +75,7 @@ export class FrameAssembler {
     this.onWaiting(true)
   }
 
+  /** Returns false for a packet that is already there or does not fit its frame. */
   #store({ frameNumber, keyframe, index, count, captureMs, payload }) {
     let frame = this.frames.get(frameNumber)
     if (!frame) {
@@ -72,6 +89,7 @@ export class FrameAssembler {
     return true
   }
 
+  /** Hands out every complete frame that is next in order. While waiting, starts at the newest complete keyframe. */
   #deliver() {
     if (this.waiting) {
       const keyframe = this.#newestCompleteKeyframe()
@@ -92,6 +110,7 @@ export class FrameAssembler {
     }
   }
 
+  /** Gives up a missing frame once the newest packet is too far ahead, and drops frames nobody needs. */
   #detectLoss() {
     if (!this.waiting && distance(this.newest, this.next) > this.window) {
       this.requireKeyframe()
@@ -108,6 +127,7 @@ export class FrameAssembler {
     return best
   }
 
+  /** Forgets all frames with a number before `limit`. */
   #dropBefore(limit) {
     for (const number of this.frames.keys()) {
       if (distance(number, limit) < 0) this.frames.delete(number)
@@ -115,6 +135,7 @@ export class FrameAssembler {
   }
 }
 
+/** The packets of one frame as one array. A single packet is not copied. */
 function join({ parts, bytes }) {
   if (parts.length === 1) return parts[0]
   const data = new Uint8Array(bytes)

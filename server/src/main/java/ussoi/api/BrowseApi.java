@@ -20,7 +20,11 @@ import ussoi.v1.Request;
 
 import java.util.concurrent.CompletableFuture;
 
-/** Opens the files, messages, notifications and contacts of a phone, and starts downloads. */
+/**
+ * Opens the files, messages, notifications and contacts of a phone, and starts downloads. For admins only.
+ * It only prepares: the browser and the phone then open sockets with the id from the answer, see proto/README.md.
+ * Reading what is saved is in {@link SavedDataApi}.
+ */
 public final class BrowseApi {
     private static final String OPEN = "/api/admin/browse/open";
     /** Longer than any path Android allows. */
@@ -45,13 +49,17 @@ public final class BrowseApi {
         savedData = new SavedDataApi(visits, saved, browses, events);
     }
 
+    /** Adds the paths of this class and of {@link SavedDataApi} to the table. Called once at the start. */
     public void register(Routes routes) {
         routes.secured(OPEN, Role.ADMIN, sealed.opened(OPEN, this::open));
         routes.secured("/api/admin/browse/download", Role.ADMIN, this::download);
         savedData.register(routes);
     }
 
-    /** Without the phone the answer has a problem beside the id, which then is good for what is saved. */
+    /**
+     * Checks the password and asks the phone to open the browsing. Without the phone the answer has a problem beside
+     * the id, which then is good for what is saved.
+     */
     private CompletableFuture<Reply> open(Call call) {
         return check.phone(call, "the data of a phone").thenCompose(device -> {
             String id = Tokens.random(24);
@@ -65,7 +73,10 @@ public final class BrowseApi {
         });
     }
 
-    /** The password was given when the browsing was opened, and only the login that did so gets this far. */
+    /**
+     * Asks the phone to send a file or folder and answers with the id to fetch it with. The password was given when the
+     * browsing was opened, and only the login that did so gets this far.
+     */
     private CompletableFuture<Reply> download(Call call) {
         String browseId = call.text("browseId", Call.MAX_NAME);
         String path = call.raw("path", MAX_PATH);

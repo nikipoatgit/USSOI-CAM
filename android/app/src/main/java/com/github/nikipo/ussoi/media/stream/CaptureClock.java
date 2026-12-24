@@ -6,8 +6,14 @@ final class CaptureClock {
     }
 
     /**
-     * Cameras stamp frames with either the monotonic or the boot clock, depending on the phone. A frame
-     * is always a little older than now, so the closer clock is the one that was used.
+     * Returns when a frame was captured.
+     * Cameras stamp frames with either the monotonic or the boot clock, depending on the phone. A frame is always a
+     * little older than now, so the closer clock is the one that was used.
+     * @param frameNs timestamp of the frame in nanoseconds
+     * @param monotonicNowNs the monotonic clock now, {@code System.nanoTime()}
+     * @param bootNowNs the boot clock now, {@code SystemClock.elapsedRealtimeNanos()}
+     * @param epochNowMs the wall clock now
+     * @return capture time in epoch milliseconds
      */
     static long epochMs(long frameNs, long monotonicNowNs, long bootNowNs, long epochNowMs) {
         long monotonicAge = Math.abs(monotonicNowNs - frameNs);

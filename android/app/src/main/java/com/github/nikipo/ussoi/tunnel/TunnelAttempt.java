@@ -17,35 +17,58 @@ import ussoi.v1.ErrorCode;
  * One try to join a serial device to the server, with its own reader and writer thread.
  * Losing either side ends the attempt. Bytes are never dropped quietly: if one side is too slow, the attempt
  * ends with an error.
+ *
+ * <p>{@link Tunnel} makes one for each try and uses it once: {@link #start}, then {@link #close}, also after the
+ * attempt ended by itself, because only {@code close} lets go of the device.
  */
 final class TunnelAttempt {
 
+    /**
+     * Hears how the attempt goes. Called on the threads of the attempt or of its socket, never on the control thread.
+     */
     interface Listener {
+        /** The device and the server connection are both open, and bytes flow. */
         void onOpen();
 
-        /** At most once, and not after {@link #close}. */
+        /**
+         * The attempt failed or lost one side. At most once, and not after {@link #close}.
+         *
+         * @param retry false if another try cannot help
+         */
         void onEnd(Error error, boolean retry);
     }
 
-    /** About 20 s of a 115200 baud line. */
+    /** Most bytes that may wait in each direction. About 20 s of a 115200 baud line. */
     static final int MAX_WAITING_BYTES = 256 * 1024;
     private static final int READ_BUFFER = 4096;
+    /** How long to wait for the previous attempt to let go of the device. After that this one tries anyway. */
     private static final long PREVIOUS_RELEASE_LIMIT_MS = 8_000;
     private static final long SOCKET_OPEN_LIMIT_MS = 15_000;
+    /** How long {@link #release} waits for each of the two threads. */
     private static final long THREAD_END_LIMIT_MS = 3_000;
 
     private final SerialLink link;
+    /** Opens the socket to the server for this tunnel. */
     private final Function<ServerSocket.Listener, ServerSocket> connector;
     private final Listener listener;
     private final ByteQueue toDevice = new ByteQueue(MAX_WAITING_BYTES);
+    /** True once the attempt ended or was closed. From then on nothing is reported. */
     private final AtomicBoolean over = new AtomicBoolean();
     private final CountDownLatch socketOpen = new CountDownLatch(1);
+    /** Opens when the device is free again. */
     private final CountDownLatch released = new CountDownLatch(1);
     private final Thread reader;
     private final Thread writer;
     private volatile ServerSocket socket;
 
-    /** @param previous the attempt that may still hold the device, or null */
+    /**
+     * Prepares the attempt. Nothing happens before {@link #start}.
+     *
+     * @param id        the id of the tunnel, used in the names of the threads
+     * @param link      a new link that this attempt owns and closes
+     * @param connector opens the socket to the server; called on the reader thread
+     * @param previous  the attempt that may still hold the device, or null
+     */
     TunnelAttempt(String id, SerialLink link, Function<ServerSocket.Listener, ServerSocket> connector,
                   TunnelAttempt previous, Listener listener) {
         this.link = link;
@@ -57,6 +80,7 @@ final class TunnelAttempt {
         writer = new Thread(this::writeToDevice, id + "-write");
     }
 
+    /** Opens the device and then the server connection in the background. The listener hears the result. */
     void start() {
         reader.start();
     }
@@ -67,10 +91,16 @@ final class TunnelAttempt {
         new Thread(this::release, "tunnel-close").start();
     }
 
+    /**
+     * Waits until {@link #close} has finished its work. Blocks, so never call it on the control thread.
+     *
+     * @return false if the device was not released in time
+     */
     boolean awaitRelease(long timeoutMs) throws InterruptedException {
         return released.await(timeoutMs, TimeUnit.MILLISECONDS);
     }
 
+    /** Closes both sides, waits for the threads and then tells {@link #awaitRelease}. Runs on its own thread. */
     private void release() {
         toDevice.close();
         link.close();
@@ -87,7 +117,11 @@ final class TunnelAttempt {
         released.countDown();
     }
 
-    /** @param before opens when the previous attempt has let go of the device; may be null */
+    /**
+     * The reader thread: opens the device, then the server connection, and reads until one of them ends.
+     *
+     * @param before opens when the previous attempt has let go of the device; may be null
+     */
     private void openAndRead(CountDownLatch before) {
         try {
             if (before != null) before.await(PREVIOUS_RELEASE_LIMIT_MS, TimeUnit.MILLISECONDS);
@@ -117,6 +151,7 @@ final class TunnelAttempt {
         }
     }
 
+    /** Sends what the device says to the server, until the attempt is over or the network is too slow. */
     private void readFromDevice() throws IOException {
         byte[] buffer = new byte[READ_BUFFER];
         while (!over.get()) {
@@ -133,6 +168,7 @@ final class TunnelAttempt {
         }
     }
 
+    /** The writer thread: hands the bytes of the server to the device, until the queue is closed. */
     private void writeToDevice() {
         try {
             for (byte[] chunk = toDevice.take(); chunk != null; chunk = toDevice.take()) link.write(chunk);
@@ -143,12 +179,14 @@ final class TunnelAttempt {
         }
     }
 
+    /** Reports the end once. Later reasons, and any after {@link #close}, are ignored. */
     private void end(ErrorCode code, String message, boolean retry) {
         if (over.compareAndSet(false, true)) {
             listener.onEnd(Error.newBuilder().setCode(code).setMessage(message).build(), retry);
         }
     }
 
+    /** The server side. Its calls come from the thread of the socket. */
     private final class FromServer implements ServerSocket.Listener {
         @Override
         public void onOpen() {

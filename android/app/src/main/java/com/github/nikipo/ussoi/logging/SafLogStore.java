@@ -10,7 +10,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** The log folder inside the folder the user chose. */
+/**
+ * The log folder inside the folder the user chose.
+ * Android gives access to it only through a document provider, so every call is slow.
+ */
 final class SafLogStore implements LogStore {
 
     private final Context context;

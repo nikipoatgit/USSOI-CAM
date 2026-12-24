@@ -1,11 +1,16 @@
+/** @file Telemetry of the phone in words. */
+
 import { bytes } from './format.js'
 
+/** Android's thermal status, by its number. */
 const THERMAL = ['normal', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown']
 const has = (value) => value !== undefined
 
 /**
- * Rows of { label, value, key, alert }. `key` rows are always in view, and so is every alert.
+ * Turns telemetry into rows for the page. `key` rows are always in view, and so is every alert.
  * Unknown values are left out rather than shown as zero.
+ * @param {object} t a proto `Telemetry`
+ * @returns {{label: string, value: string, key?: boolean, alert?: boolean}[]}
  */
 export function readings(t) {
   const { location } = t

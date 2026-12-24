@@ -21,7 +21,10 @@ import ussoi.v1.RecordingState;
 import ussoi.v1.StreamState;
 import ussoi.v1.TunnelState;
 
-/** What the screen shows while the service runs. */
+/**
+ * What the screen shows while the service runs: connection, server, recording, video, tunnels, and whether an admin
+ * uses the remote shell or looks at files. {@link MainActivity} makes it and calls {@link #show} on every change.
+ */
 final class StatusView {
 
     /** For states that need no colour. */
@@ -35,6 +38,11 @@ final class StatusView {
         this.context = view.getRoot().getContext();
     }
 
+    /**
+     * Draws everything again. Main thread only.
+     *
+     * @param settings gives the name and address of the server
+     */
     void show(SessionStatus status, Settings settings) {
         view.state.setText(StateText.of(status.state));
         dot(view.state, colorOf(status.state));
@@ -52,6 +60,7 @@ final class StatusView {
         if (status.device.getBrowseOpen()) add(context.getString(R.string.phone_data), R.string.tunnel_open, R.color.attention, "");
     }
 
+    /** @return a colour resource, or {@link #PLAIN} */
     private static int colorOf(State state) {
         switch (state) {
             case ONLINE:
@@ -90,6 +99,11 @@ final class StatusView {
         if (recording.getPhase() == RecordingState.Phase.PHASE_ON) showDuration(row, recording.getStartedAtMs());
     }
 
+    /**
+     * Shows a running clock in the row.
+     *
+     * @param startedAtMs start of the recording, in ms since 1970 by the phone's clock
+     */
     private void showDuration(RowActivityBinding row, long startedAtMs) {
         row.value.setTypeface(Typeface.DEFAULT_BOLD);
         row.value.setTextColor(context.getColor(R.color.error));
@@ -148,6 +162,13 @@ final class StatusView {
         add(tunnel.getName(), text, color, tunnel.getError().getMessage());
     }
 
+    /**
+     * Adds one row.
+     *
+     * @param value string resource of the state
+     * @param color colour resource of the dot, or {@link #PLAIN} for no dot
+     * @param error shown below the row; empty for none
+     */
     private RowActivityBinding add(String name, int value, int color, String error) {
         RowActivityBinding row = RowActivityBinding.inflate(LayoutInflater.from(context), view.activities, true);
         row.name.setText(name);
@@ -158,6 +179,7 @@ final class StatusView {
         return row;
     }
 
+    /** Puts a coloured dot before the text, or removes it for {@link #PLAIN}. */
     private void dot(TextView text, int color) {
         Drawable dot = null;
         if (color != PLAIN) {

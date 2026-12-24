@@ -1,13 +1,20 @@
 package ussoi.device;
 
-/** Is the phone there? Transitions only; the owner acts on them. */
+/**
+ * State machine of the control connection of a phone: is the phone there? It only does the transitions. Its owner,
+ * {@link DeviceSession}, acts on them and calls it on its own event loop.
+ */
 final class DeviceLink {
     enum State {
+        /** No control socket is open. */
         OFFLINE,
-        GREETING,  // socket open, DeviceHello not yet received
+        /** The socket is open, but DeviceHello is not yet received. */
+        GREETING,
+        /** DeviceHello is received. All messages of the phone count. */
         READY
     }
 
+    /** What can happen to the connection: the socket opened, DeviceHello came, or the socket closed. */
     enum Event { CONNECTED, HELLO, DISCONNECTED }
 
     private State state = State.OFFLINE;
@@ -16,11 +23,16 @@ final class DeviceLink {
         return state;
     }
 
+    /** True as soon as the socket is open, also before DeviceHello. */
     boolean online() {
         return state != State.OFFLINE;
     }
 
-    /** False if the event makes no sense in this state and was ignored. */
+    /**
+     * Applies an event.
+     *
+     * @return false if the event makes no sense in this state and was ignored
+     */
     boolean on(Event event) {
         State next = switch (event) {
             case CONNECTED -> State.GREETING;  // also from GREETING and READY: a newer connection replaces the old

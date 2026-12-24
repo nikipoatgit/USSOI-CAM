@@ -9,6 +9,7 @@ import androidx.documentfile.provider.DocumentFile;
 /** The folder the user chose for recordings and logs. Calls touch the disk: keep them off the control thread. */
 public final class StorageFolder {
 
+    /** Read and write, kept over a reboot. */
     private static final int ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
 
     private final Context context;
@@ -19,12 +20,17 @@ public final class StorageFolder {
         this.settings = settings;
     }
 
+    /**
+     * Keeps the permission for a folder the user has picked, and remembers it.
+     *
+     * @param tree the result of Android's folder picker
+     */
     public void choose(Uri tree) {
         context.getContentResolver().takePersistableUriPermission(tree, ACCESS);
         settings.setFolderUri(tree.toString());
     }
 
-    /** For people. Null if no folder is chosen or it is gone. */
+    /** For people. {@code null} if no folder is chosen or it is gone, empty if it has no name. */
     public String name() {
         DocumentFile root = root();
         if (root == null) return null;
@@ -32,12 +38,12 @@ public final class StorageFolder {
         return name == null ? "" : name;
     }
 
-    /** Null if no folder is chosen or it is gone. */
+    /** The folder for recordings, created if needed. {@code null} if no folder is chosen or it is gone. */
     public DocumentFile videos() {
         return subfolder("videos");
     }
 
-    /** Null if no folder is chosen or it is gone. */
+    /** The folder for logs, created if needed. {@code null} if no folder is chosen or it is gone. */
     public DocumentFile logs() {
         return subfolder("log");
     }

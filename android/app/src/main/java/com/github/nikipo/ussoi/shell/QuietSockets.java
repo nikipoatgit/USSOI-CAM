@@ -6,20 +6,28 @@ import java.net.Socket;
 
 import javax.net.SocketFactory;
 
-/** Sockets that give way to the others of this phone: marked as background traffic, with little waiting in Android. */
+/**
+ * Sockets that give way to the others of this phone: marked as background traffic, with little waiting in Android.
+ * {@code control.Session} gives them to OkHttp for the shell, for browsing and for downloads. OkHttp uses only
+ * {@link #createSocket()}.
+ */
 public final class QuietSockets extends SocketFactory {
 
     /** Class selector 1, which Wi-Fi sends after everything else. */
     private static final int BACKGROUND = 0x20;
+    /** In bytes. */
     private static final int SEND_BUFFER = 32 * 1024;
 
     private final int sendBuffer;
 
+    /** With a small send buffer, for the shell and for browsing. */
     public QuietSockets() {
         this(SEND_BUFFER);
     }
 
-    /** @param sendBuffer more is faster over a long way, but gives way later */
+    /**
+     * @param sendBuffer in bytes; more is faster over a long way, but gives way later
+     */
     public QuietSockets(int sendBuffer) {
         this.sendBuffer = sendBuffer;
     }

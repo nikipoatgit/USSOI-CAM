@@ -20,13 +20,17 @@ import com.github.nikipo.ussoi.storage.Settings;
 import java.util.Collections;
 import java.util.List;
 
-/** The choice of the ground station: servers found on the network, or a typed address. Choosing never connects. */
+/**
+ * The choice of the ground station: servers found on the network, or a typed address. Choosing never connects.
+ * {@link MainActivity} makes it and gives it what the search finds. Every choice is saved in {@link Settings} at once.
+ */
 final class ServerPicker {
 
     private final ActivityMainBinding view;
     private final Settings settings;
     private final Context context;
     private List<FoundServer> found = Collections.emptyList();
+    /** Whether the address field is open. */
     private boolean typing;
 
     /** @param typing whether the address field was open before the screen was made again */
@@ -46,15 +50,22 @@ final class ServerPicker {
         show();
     }
 
+    /** Whether the address field is open. The screen keeps this over a rotation. */
     boolean isTyping() {
         return typing;
     }
 
+    /**
+     * Shows a new result of the search.
+     *
+     * @param servers all servers seen at this moment, not only the new ones
+     */
     void showFound(List<FoundServer> servers) {
         found = servers;
         show();
     }
 
+    /** Opens the address field with the last typed address, and the keyboard. */
     private void openAddress() {
         typing = true;
         settings.chooseTypedServer(settings.typedServer());
@@ -71,6 +82,7 @@ final class ServerPicker {
         show();
     }
 
+    /** Draws the list, the address field and its note again from the settings. */
     private void show() {
         view.serverError.setVisibility(View.GONE);
         boolean listed = false;
@@ -95,6 +107,7 @@ final class ServerPicker {
         else line.name.setTextColor(context.getColor(R.color.text_secondary));
     }
 
+    /** Shows the check mark, and makes TalkBack read the row as a radio button. */
     private static void mark(RowServerBinding row, boolean chosen) {
         row.check.setVisibility(chosen ? View.VISIBLE : View.INVISIBLE);
         row.getRoot().setAccessibilityDelegate(new View.AccessibilityDelegate() {

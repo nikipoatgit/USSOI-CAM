@@ -15,17 +15,26 @@ import ussoi.ws.CloseCode;
 import java.util.HashMap;
 import java.util.Map;
 
-/** An admin who looks at files, messages, notifications and contacts of a phone. What the phone answers is saved. */
+/**
+ * An admin who looks at files, messages, notifications and contacts of a phone. Requests go to the phone, its answers
+ * go to the browser. What the phone answers is saved on the way in {@link PhoneData}. {@link ussoi.relay.Relays}
+ * creates it for {@link ussoi.api.BrowseApi}.
+ */
 public final class Browse extends Relay {
     private static final WriteBufferWaterMark BUFFER = new WriteBufferWaterMark(64 * 1024, 256 * 1024);
-    /** The phone allows 16. */
+    /** Most lists that are collected at a time. The phone allows 16 waiting requests. */
     private static final int MAX_WAITING = 64;
-    /** A longer list is shown, but not saved. */
+    /** Largest list that is saved. A longer one is shown, but not saved. */
     private static final int MAX_LIST_BYTES = 8 * 1024 * 1024;
 
-    /** A list on its way. Concatenated messages are one message with all entries. */
+    /**
+     * A list on its way, which may come in several replies. Their encoded messages are put one after the other: in
+     * protobuf, concatenated messages are one message with all entries.
+     */
     private static final class Arriving {
+        /** Kind of list, one of the constants of {@link PhoneData}. */
         final String kind;
+        /** Path of a folder, empty for the other kinds. */
         final String key;
         ByteString data = ByteString.EMPTY;
 
@@ -37,9 +46,15 @@ public final class Browse extends Relay {
 
     private final Visits visits;
     private final PhoneData saved;
-    /** By request id. */
+    /** The lists on their way, by request id. */
     private final Map<Integer, Arriving> lists = new HashMap<>();
 
+    /**
+     * Creates the relay for one opening. The id of the owner is also that of the visit.
+     *
+     * @param visits logs what is looked at
+     * @param saved where the answers go
+     */
     public Browse(Owner owner, EventExecutor loop, Visits visits, PhoneData saved, Runnable onEnd) {
         super(owner, loop, BUFFER, onEnd);
         this.visits = visits;
@@ -60,6 +75,7 @@ public final class Browse extends Relay {
         toBrowser(bytes.retain());
     }
 
+    /** Saves an answer. Messages and notifications are saved one by one, lists only as a whole. */
     private void save(BrowseReply reply) {
         switch (reply.getWhatCase()) {
             case MESSAGES -> saved.saveMessages(owner.deviceId(), reply.getMessages().getMessagesList());
@@ -68,6 +84,10 @@ public final class Browse extends Relay {
         }
     }
 
+    /**
+     * Collects the parts of a list and saves it with the last one. If the phone says it is unchanged, only the time of
+     * the saved list is renewed.
+     */
     private void saveList(BrowseReply reply) {
         Arriving list = lists.get(reply.getId());
         if (list == null) return;
@@ -110,7 +130,11 @@ public final class Browse extends Relay {
         toPhone(bytes.retain());
     }
 
-    /** Null if it cannot be read, which ends the relay. */
+    /**
+     * Reads a message.
+     *
+     * @return {@code null} if it cannot be read, which ends the relay
+     */
     private BrowseMessage parse(ByteBuf bytes) {
         try {
             return BrowseMessage.parseFrom(bytes.nioBuffer());
@@ -120,6 +144,7 @@ public final class Browse extends Relay {
         }
     }
 
+    /** The word for the command log, or {@code null} for a request that is not known. */
     private static String kind(BrowseRequest request) {
         return switch (request.getWhatCase()) {
             case LIST_FOLDER -> "files";

@@ -7,13 +7,16 @@ import android.os.Build;
 
 import com.github.nikipo.ussoi.system.Permissions;
 
-/** What the service tells Android it does in the foreground. */
+/** What the service tells Android it does in the foreground. The values are bits of {@code ServiceInfo}. */
 final class ForegroundTypes {
 
     private ForegroundTypes() {
     }
 
-    /** Everything whose permission is granted; Android refuses the others. */
+    /**
+     * Everything whose permission is granted; Android refuses the others.
+     * Location exists from Android 10, camera and microphone from Android 11.
+     */
     static int allowed(Context context) {
         int types = connectedDevice();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Permissions.hasLocation(context)) {
@@ -30,7 +33,7 @@ final class ForegroundTypes {
         return types;
     }
 
-    /** Serial tunnels only, which Android also allows from the background. */
+    /** Serial tunnels only, which Android also allows from the background. 0 before Android 10, which has no types. */
     static int connectedDevice() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : 0;

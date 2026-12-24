@@ -21,14 +21,21 @@ import ussoi.v1.RecordingState;
 import ussoi.v1.StartRecording;
 import ussoi.v1.VideoConfig;
 
-/** Carries out recording requests: the state machine decides, this class drives recorder and camera. */
+/**
+ * Carries out recording requests: the state machine decides, this class drives recorder and camera.
+ * {@code DefaultMediaController} makes one for each session. Everything runs on the media thread.
+ */
 public final class RecordingService {
 
+    /** What the rest of the app hears about recordings. Called on the media thread. */
     public interface Listener {
+        /** A complete new state, after every change. */
         void onRecordingState(RecordingState state);
 
+        /** The recording has ended with an error. {@code requestId} is the request that started it. */
         void onRecordingFailed(Error error, String requestId);
 
+        /** A file is complete. Long recordings have several. */
         void onRecordingSaved(String fileName, String requestId);
     }
 
@@ -41,13 +48,19 @@ public final class RecordingService {
     private final Listener listener;
     private final RecordingFsm fsm = new RecordingFsm(new Lifecycle());
 
+    /** The recorder of the current recording, or {@code null}. */
     private Recorder recorder;
     private VideoConfig video = VideoConfig.getDefaultInstance();
     private boolean audio;
     private String mode = "";
+    /** Time of day in milliseconds, or 0 until the recording runs. */
     private long startedAtMs;
 
-    /** @param streamVideo what is being streamed, or null */
+    /**
+     * @param media       handler of the media thread
+     * @param folder      gives the videos folder, or {@code null} if there is none; asked on the recorder thread
+     * @param streamVideo gives what is being streamed, or {@code null}
+     */
     public RecordingService(Context context, Handler media, CameraCatalog catalog, CameraEngine camera,
                             Supplier<DocumentFile> folder, Supplier<VideoConfig> streamVideo, Listener listener) {
         this.context = context;
@@ -59,15 +72,20 @@ public final class RecordingService {
         this.listener = listener;
     }
 
-    /** What is being recorded, or null. */
+    /** What is being recorded, also while it starts or stops. {@code null} when idle. */
     public VideoConfig activeVideo() {
         return isIdle() ? null : video;
     }
 
+    /** Whether nothing is open, so that the session may end. */
     public boolean isIdle() {
         return fsm.state() == RecordingFsm.State.OFF || fsm.state() == RecordingFsm.State.FAILED;
     }
 
+    /**
+     * Checks the request, then starts. The reply comes when the recording runs, or with the reason why not.
+     * A bitrate that is not set gets a default.
+     */
     public void start(String requestId, StartRecording command, Completion reply) {
         Error refusal = fsm.refusal();
         if (refusal != null) {
@@ -89,18 +107,26 @@ public final class RecordingService {
         fsm.start(requestId, reply);
     }
 
+    /** Stops the recording. The reply comes when the file is closed. */
     public void stop(String requestId, Completion reply) {
         fsm.stop(requestId, reply);
     }
 
+    /** Ends the recording with the session. {@link #isIdle} is true once the file is closed. */
     public void shutdown() {
         fsm.shutdown();
     }
 
+    /** The camera no longer delivers frames to the recording, so it ends with this error. */
     public void onCameraFault(Error error) {
         fsm.fail(error);
     }
 
+    /**
+     * Lets the camera write into the recorder, then starts it.
+     *
+     * @param mine the recorder the surface belongs to
+     */
     private void attachCamera(Recorder mine, Surface surface) {
         CameraEngine.Output output = new CameraEngine.Output(video, true) {
             @Override
@@ -129,6 +155,7 @@ public final class RecordingService {
         return CameraPlan.resolve(streamVideo.get(), resolved, catalog);
     }
 
+    /** The state as the message for {@code DeviceState}. */
     private RecordingState snapshot() {
         RecordingState.Builder state = RecordingState.newBuilder().setPhase(phase(fsm.state()));
         if (fsm.state() == RecordingFsm.State.OFF) return state.build();
@@ -178,6 +205,7 @@ public final class RecordingService {
         }
     }
 
+    /** Passes on what the recorder reports by itself. */
     private final class RecorderEvents implements Recorder.Listener {
         @Override
         public void onRecorderFault(Error error) {

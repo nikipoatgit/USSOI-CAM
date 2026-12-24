@@ -21,19 +21,23 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.VideoConfig;
 
 /**
- * H264_UDP mode: our own encoder, sent over the data channel the browser created. The camera writes
- * straight into the encoder until a recording needs it too; from then on frames come through a texture.
+ * H264_UDP mode: our own encoder, sent over the data channel the browser created. The camera writes straight into the
+ * encoder until a recording needs it too; from then on frames come through a texture.
+ * Frames go from {@link AvcEncoder} on its own thread to {@link FrameSender} on the media thread.
  */
 final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     private static final String CHANNEL_LABEL = "video";
+    /** The only message a browser sends on the channel: this one byte asks for a keyframe. */
     private static final byte KEYFRAME_REQUEST = 1;
 
     private final RtcRuntime rtc;
     private final CameraCatalog catalog;
     private final Handler media;
+    /** Called on the media thread when the encoder fails. Not called after {@link #release}. */
     private final Consumer<Error> onError;
     /** Replaced once at most, on the camera thread. */
     private volatile AvcEncoder encoder;
+    /** How many encoded frames may wait for the media thread, about 100 ms of video and at least 4. */
     private final int maxFramesInFlight;
     private final AtomicInteger framesInFlight = new AtomicInteger();
     private final VideoConfig video;
@@ -45,12 +49,19 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     private volatile FrameRelay relay;
     private volatile EncoderSink sink;
 
+    /** The channel and its sender are {@code null} until the browser's channel arrives. Media thread only. */
     private DataChannel channel;
     private FrameSender sender;
     private volatile int bitrateBps;
     private boolean paused;
     private boolean released;
 
+    /**
+     * Starts the encoder at once.
+     * @param video what to encode; the bitrate must be set
+     * @param onError gets a failure of the encoder, on the media thread
+     * @throws MediaException if the phone has no encoder for this video, or if it does not start
+     */
     H264UdpPath(RtcRuntime rtc, CameraCatalog catalog, Handler media, VideoConfig video, Consumer<Error> onError)
             throws MediaException {
         this.rtc = rtc;
@@ -74,6 +85,7 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
         };
     }
 
+    /** Returns the surface of the relay. The first call replaces the encoder and creates the relay. Camera thread. */
     private Surface relayFor(CameraPlan plan) throws MediaException {
         if (relay == null) {
             // Some encoders keep the pixel format of their first frame, so one that the camera has written to shows
@@ -176,6 +188,7 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
         if (relay != null) relay.release(sink::release);
     }
 
+    /** The browser's data channel, as {@link FrameSender} sees it. */
     private static final class RtcChannel implements FrameSender.Channel {
         private final DataChannel channel;
 

@@ -24,13 +24,19 @@ import ussoi.v1.Person;
 import ussoi.v1.SyncMessages;
 import ussoi.v1.TextMessage;
 
-/** SMS, as Android's own store has them. */
+/**
+ * SMS, as Android's own store has them. Belongs to one session and its thread.
+ * Some of the providers it reads are not documented by Android. A phone that refuses them gets a plain error.
+ */
 final class MessageReader {
 
+    /** Messages in one answer to a sync request. */
     private static final int PAGE = 500;
+    /** Longer texts are cut, so that one message always fits into a reply. */
     private static final int MAX_CHARS = 20_000;
     /** Not in Android's public list, but on every phone. "simple" gives one row for each conversation. */
     private static final Uri THREADS = Uri.parse("content://mms-sms/conversations?simple=true");
+    /** The numbers that {@code recipient_ids} of a conversation point to. Not in the public list either. */
     private static final Uri ADDRESSES = Uri.parse("content://mms-sms/canonical-addresses");
 
     private final ContentResolver resolver;
@@ -41,6 +47,12 @@ final class MessageReader {
         this.contacts = contacts;
     }
 
+    /**
+     * Sends all conversations that have messages, the latest first.
+     *
+     * @param known fingerprint of the list the server has, empty for none
+     * @throws BrowseException if the phone does not give out its messages
+     */
     void conversations(ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
         Parts<Conversation> parts = new Parts<>(sink, known, entries -> BrowseReply.newBuilder()
                 .setConversations(ConversationList.newBuilder().addAllConversations(entries)));
@@ -71,7 +83,12 @@ final class MessageReader {
         parts.finish();
     }
 
-    /** One page of all conversations by id, because new messages get higher ones. */
+    /**
+     * Sends one page of all conversations by id, because new messages get higher ones. Drafts are left out.
+     * The reply says if there are more.
+     *
+     * @param wanted the last message the server has; id 0 for none
+     */
     void sync(SyncMessages wanted, BrowseSource.Sink sink) throws IOException, InterruptedException {
         List<TextMessage> page = new ArrayList<>();
         boolean more;
@@ -94,7 +111,10 @@ final class MessageReader {
         parts.finish();
     }
 
-    /** On some phones the id of a deleted newest message is used again. Then later ones are found by their date. */
+    /**
+     * The id after which the page starts.
+     * On some phones the id of a deleted newest message is used again. Then later ones are found by their date.
+     */
     private long startOf(SyncMessages wanted) throws BrowseException {
         long id = wanted.getAfterId();
         String at = Long.toString(wanted.getAfterAtMs());
@@ -108,6 +128,7 @@ final class MessageReader {
         }
     }
 
+    /** Turns every refusal of the phone into a {@link BrowseException}. The caller closes the result. */
     private Cursor query(Uri uri, String[] columns, String where, String[] values, String order) throws BrowseException {
         Cursor rows;
         try {

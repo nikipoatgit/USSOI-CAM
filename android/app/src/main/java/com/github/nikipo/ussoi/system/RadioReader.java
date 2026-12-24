@@ -25,18 +25,24 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import ussoi.v1.Telemetry;
 
-/** Which network carries the traffic, and how strong the signals are. */
+/**
+ * Which network carries the traffic, and how strong the signals are. {@link TelemetryReader} owns it and calls it on
+ * the control thread, so nothing here may wait for the modem.
+ */
 final class RadioReader {
 
+    /** In dBm. Android gives this value or a lower one when it does not know the Wi-Fi signal. */
     private static final int WIFI_UNKNOWN = -127;
+    /** After this time a background reading of the cells is not sent any more. */
     private static final long CELLS_OLD_MS = 15_000;
 
     private final Context context;
     private final ConnectivityManager connectivity;
     private final TelephonyManager telephony;
     private final Executor slowReads;
+    /** True while a background reading runs, so that they do not pile up. */
     private final AtomicBoolean readingCells = new AtomicBoolean();
-    /** The strongest cell of the last background reading. */
+    /** The strongest cell of the last background reading, in dBm; null if there was none. */
     private volatile Integer cellsDbm;
     private volatile long cellsReadAtMs;
 
@@ -48,6 +54,10 @@ final class RadioReader {
         telephony = context.getSystemService(TelephonyManager.class);
     }
 
+    /**
+     * Adds the name of the active network and the signals. The cell signal is added also while Wi-Fi carries the
+     * traffic.
+     */
     void read(Telemetry.Builder out) {
         Network network = connectivity.getActiveNetwork();
         NetworkCapabilities active = network == null ? null : connectivity.getNetworkCapabilities(network);
@@ -66,6 +76,7 @@ final class RadioReader {
         if (cell != null) out.setCellDbm(cell);
     }
 
+    /** @return in dBm, or null if unknown */
     @SuppressWarnings("deprecation")
     private Integer wifiDbm(NetworkCapabilities active) {
         WifiInfo info = null;
@@ -79,6 +90,7 @@ final class RadioReader {
         return dbm <= WIFI_UNKNOWN ? null : (Integer) dbm;
     }
 
+    /** @return the strongest signal in dBm, or null if unknown */
     private Integer cellDbm() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return cellDbmBeforeAndroid10();
         int best = Integer.MIN_VALUE;
@@ -102,6 +114,7 @@ final class RadioReader {
         return SystemClock.elapsedRealtime() - cellsReadAtMs < CELLS_OLD_MS ? cellsDbm : null;
     }
 
+    /** Reads the cells the phone is connected to, on the thread for slow reads. */
     @SuppressLint("MissingPermission")
     private void readCells() {
         int best = Integer.MIN_VALUE;
@@ -119,10 +132,12 @@ final class RadioReader {
         }
     }
 
+    /** The stronger of the two. Leaves out values that cannot be a real signal. */
     private static int better(int best, int dbm) {
         return dbm < 0 && dbm > -200 ? Math.max(best, dbm) : best;
     }
 
+    /** "NR", "LTE", "WCDMA" or "GSM"; "Cellular" if Android does not say which. */
     @SuppressLint("MissingPermission")
     private String cellularLabel() {
         boolean allowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU

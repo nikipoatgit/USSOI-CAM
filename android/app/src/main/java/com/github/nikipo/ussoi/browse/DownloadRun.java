@@ -13,18 +13,29 @@ import okio.ByteString;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 
-/** One download over one socket, on a thread of its own. The file is read only as fast as the network takes it. */
+/**
+ * One download over one socket, on a thread of its own, used once. The file is read only as fast as the network takes
+ * it. It sends a {@code DownloadHead}, then the raw bytes, then an empty frame that means complete. A failed download
+ * loses its socket without that frame.
+ */
 final class DownloadRun {
 
     /** Called on the thread of the download. */
     interface Listener {
+        /** The head is sent and the content follows. */
         void onOpen();
 
-        /** Always, once everything is released. @param problem why it is not complete, or null */
+        /**
+         * Always called, once everything is released.
+         *
+         * @param problem why it is not complete, or {@code null}
+         */
         void onEnd(Error problem);
     }
 
+    /** Largest message with content, in bytes. */
     private static final int FRAME = 64 * 1024;
+    /** Bytes that may wait in the socket before the next frame has to wait. */
     private static final int MAX_QUEUED = 192 * 1024;
 
     private final SharedFiles files;
@@ -34,6 +45,10 @@ final class DownloadRun {
     private final OwnSocket socket = new OwnSocket(bytes -> { }, () -> { });
     private final Pace pace = new Pace(nowMs());
 
+    /**
+     * @param path      as the browser sent it; checked by {@link SharedFiles#resolve}
+     * @param connector opens the socket and gives it the listener
+     */
     DownloadRun(SharedFiles files, String path, Function<ServerSocket.Listener, ServerSocket> connector, Listener listener) {
         this.files = files;
         this.path = path;
@@ -41,6 +56,7 @@ final class DownloadRun {
         this.listener = listener;
     }
 
+    /** Starts the thread of the download. Call once. */
     void start() {
         new Thread(this::run, "download").start();
     }
@@ -50,6 +66,7 @@ final class DownloadRun {
         socket.end();
     }
 
+    /** Adapts the speed. Called about twice a second, from the control thread. */
     void tick(boolean slowLink) {
         pace.tick(nowMs(), slowLink);
     }
@@ -83,10 +100,12 @@ final class DownloadRun {
         }
     }
 
+    /** A clock that only moves forward. Its zero has no meaning. */
     private static long nowMs() {
         return System.nanoTime() / 1_000_000;
     }
 
+    /** Cuts what is written into frames, and waits for the socket and the {@link Pace} after each. */
     private final class Frames extends OutputStream {
         private final byte[] buffer = new byte[FRAME];
         private int used;
@@ -116,6 +135,7 @@ final class DownloadRun {
             }
         }
 
+        /** Sends what is in the buffer, also if it is less than a frame. */
         void sendRest() throws IOException {
             if (used == 0) return;
             send(buffer, 0, used);

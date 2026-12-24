@@ -30,7 +30,10 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
-/** Users, devices and live connections, for admins only. */
+/**
+ * Users, devices and live connections, for admins only. A change counts at once: it also ends the open connections that
+ * are no longer allowed.
+ */
 public final class AdminApi {
     private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
 
@@ -55,6 +58,7 @@ public final class AdminApi {
         this.sealed = sealed;
     }
 
+    /** Adds the paths of this class to the table. Called once at the start. */
     public void register(Routes routes) {
         routes.secured("/api/admin/users", Role.ADMIN, this::listUsers);
         routes.secured("/api/admin/users/add", Role.ADMIN, sealed.opened("/api/admin/users/add", this::addUser));
@@ -65,6 +69,7 @@ public final class AdminApi {
         routes.secured("/api/admin/connections", Role.ADMIN, this::connections);
     }
 
+    /** Answers with all users and the rooms they may enter. */
     private CompletableFuture<Reply> listUsers(Call call) {
         return users.list().thenCombine(users.selectedRooms(), (all, selected) -> {
             ArrayNode result = Reply.array();
@@ -79,6 +84,7 @@ public final class AdminApi {
         });
     }
 
+    /** Adds a user. An admin always gets all rooms, for others the call must name them. */
     private CompletableFuture<Reply> addUser(Call call) {
         String userId = call.text("userId", Call.MAX_NAME);
         String name = call.text("name", Call.MAX_NAME);
@@ -96,6 +102,7 @@ public final class AdminApi {
                 });
     }
 
+    /** Changes the rooms of a user. The user's pages connect again and open serial tools end. */
     private CompletableFuture<Reply> setRooms(Call call) {
         String userId = call.text("userId", Call.MAX_NAME);
         Rooms rooms = rooms(call);
@@ -108,7 +115,7 @@ public final class AdminApi {
         });
     }
 
-    /** Must be said, so that nobody gets all rooms by a forgotten field. */
+    /** Reads the rooms from the call. They must be said, so that nobody gets all rooms by a forgotten field. */
     private static Rooms rooms(Call call) {
         JsonNode all = call.body().path("allRooms");
         JsonNode keys = call.body().path("roomKeys");
@@ -125,6 +132,7 @@ public final class AdminApi {
         return rooms.all() ? "all rooms" : "the rooms " + String.join(", ", rooms.keys());
     }
 
+    /** Removes a user and ends their logins and serial tools. */
     private CompletableFuture<Reply> removeUser(Call call) {
         String userId = call.text("userId", Call.MAX_NAME);
         return users.remove(userId).thenApply(result -> switch (result) {
@@ -139,6 +147,7 @@ public final class AdminApi {
         });
     }
 
+    /** Changes the password of a user and ends their logins and serial tools. The login of the caller stays. */
     private CompletableFuture<Reply> setPassword(Call call) {
         String userId = call.text("userId", Call.MAX_NAME);
         String password = call.raw("password", UserApi.MAX_PASSWORD);
@@ -153,6 +162,7 @@ public final class AdminApi {
         });
     }
 
+    /** Removes a phone with all that is stored of it, and ends its connection. */
     private CompletableFuture<Reply> removeDevice(Call call) {
         String deviceId = call.text("deviceId", Call.MAX_NAME);
         return store.removeDevice(deviceId).thenApply(removed -> {
@@ -163,6 +173,7 @@ public final class AdminApi {
         });
     }
 
+    /** Answers with every phone, whether it is online, and the browsers that are open on it. */
     private CompletableFuture<Reply> connections(Call call) {
         return store.devices().thenCombine(store.rooms(), (all, rooms) -> {
             Map<String, String> names = rooms.stream().collect(Collectors.toMap(Room::roomKey, Room::name));
@@ -184,6 +195,11 @@ public final class AdminApi {
         }).thenCompose(reply -> reply);
     }
 
+    /**
+     * Logs what an admin did.
+     *
+     * @param deviceId the phone it was about, or {@code null}
+     */
     private void record(Call call, String what, String deviceId) {
         log.info("admin {} {} {}", call.session().userId(), what, deviceId == null ? "" : deviceId);
         events.add(EventLog.Level.INFO, "admin", what, deviceId, call.session().userId(), null);

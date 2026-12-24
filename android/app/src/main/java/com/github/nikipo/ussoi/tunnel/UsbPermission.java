@@ -10,11 +10,15 @@ import android.os.Build;
 import java.util.HashSet;
 import java.util.Set;
 
-/** Shows Android's USB question. The answer is not awaited: the next attempt sees whether access was given. */
+/**
+ * Shows Android's USB question. The answer is not awaited: the next attempt sees whether access was given.
+ * {@link TunnelManager} has one for all its tunnels, and the dialog that adds a USB tunnel makes its own.
+ */
 public final class UsbPermission {
 
     private final Context context;
     private final UsbManager manager;
+    /** Names of the devices the user was already asked about. A device gets a new name each time it is plugged in. */
     private final Set<String> asked = new HashSet<>();
 
     public UsbPermission(Context context) {
@@ -27,6 +31,7 @@ public final class UsbPermission {
         if (asked.add(device.getDeviceName())) request(device);
     }
 
+    /** Asks in any case, also if the user was asked before. */
     public void request(UsbDevice device) {
         int mutable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
         Intent answer = new Intent(context.getPackageName() + ".USB_PERMISSION").setPackage(context.getPackageName());

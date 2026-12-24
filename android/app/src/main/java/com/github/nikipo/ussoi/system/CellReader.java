@@ -14,13 +14,20 @@ import android.telephony.CellSignalStrengthNr;
 
 import ussoi.v1.CellInfo;
 
-/** Turns Android's cell records into the proto form. Unknown metrics are left out. */
+/**
+ * Turns Android's cell records into the proto form. Unknown metrics are left out: Android marks them with
+ * {@code Integer.MAX_VALUE}. Used by {@link DeviceDetails} and {@link RadioReader}.
+ */
 final class CellReader {
 
     private CellReader() {
     }
 
-    /** Integer.MAX_VALUE if unknown. */
+    /**
+     * The signal strength of a cell.
+     *
+     * @return in dBm; {@code Integer.MAX_VALUE} if unknown
+     */
     static int dbm(android.telephony.CellInfo cell) {
         if (cell instanceof CellInfoLte) return ((CellInfoLte) cell).getCellSignalStrength().getDbm();
         if (cell instanceof CellInfoWcdma) return ((CellInfoWcdma) cell).getCellSignalStrength().getDbm();
@@ -31,7 +38,11 @@ final class CellReader {
         return Integer.MAX_VALUE;
     }
 
-    /** Null for technologies that are not reported. */
+    /**
+     * Reads one cell with its ids and signal values.
+     *
+     * @return null for technologies that are not reported
+     */
     static CellInfo read(android.telephony.CellInfo cell) {
         CellInfo.Builder out = CellInfo.newBuilder().setServing(cell.isRegistered());
         put(out, "dbm", dbm(cell));
@@ -78,6 +89,7 @@ final class CellReader {
         return out.build();
     }
 
+    /** Adds the value unless Android does not know it. */
     private static void put(CellInfo.Builder out, String name, int value) {
         if (value != Integer.MAX_VALUE) out.putMetrics(name, value);
     }

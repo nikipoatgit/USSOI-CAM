@@ -33,34 +33,51 @@ import ussoi.v1.VideoConfig;
  * The only class that opens or configures a camera. Callers say which outputs they want and the engine
  * reconfigures, one change at a time. A change that fails is reported at once, because the server waits only 10 s,
  * and then rolled back, so it does not cost the other output its video.
+ * Public methods may be called on any thread; the work runs on the engine's own thread. The camera is open only while
+ * there is an output.
  */
 public final class CameraEngine {
     private static final String COMPONENT = "camera";
+    /** Limit for opening, configuring and starting together. */
     private static final long CONFIGURE_TIMEOUT_MS = 5_000;
 
+    /** Who uses the frames. There is at most one output for each. */
     public enum Role {STREAM, RECORDING}
 
+    /** Hears about video that ends without a request. */
     public interface FaultListener {
         /** The output's video has ended and it is no longer attached. */
         void onCameraFault(Role role, Error error);
     }
 
-    /** One consumer of camera frames. */
+    /** One consumer of camera frames. The stream and the recording each make their own. Use it for one attach only. */
     public abstract static class Output {
         final VideoConfig video;
         /** The camera writes straight into an encoder. Once a texture is needed it stays that way. */
         private boolean direct;
+        /** The open camera was set up to write into the encoder, and lets go of it only when it closes. */
         private boolean cameraHoldsEncoder;
 
+        /**
+         * @param video            camera, size and rate this output wants
+         * @param directWhenAlone whether the camera may write straight into the encoder while this is the only output
+         */
         protected Output(VideoConfig video, boolean directWhenAlone) {
             this.video = video;
             this.direct = directWhenAlone;
         }
 
-        /** Runs on the camera thread, when the camera no longer writes to a surface of the other kind. */
+        /**
+         * Gives the surface the camera writes to.
+         * Runs on the camera thread, when the camera no longer writes to a surface of the other kind.
+         *
+         * @param plan   how the camera will run, with the buffer size of the stream
+         * @param direct true for the encoder's own surface, false for one that is read as a texture
+         */
         protected abstract Surface surface(CameraPlan plan, boolean direct) throws MediaException;
     }
 
+    /** One request to attach or detach. {@code output} is {@code null} for a detach. */
     private static final class Change {
         final Role role;
         final Output output;
@@ -96,6 +113,7 @@ public final class CameraEngine {
             finish(null);
         }
 
+        /** Closes the camera and reports the message, which the operator reads. {@code cause} is for the log only. */
         void fail(String message, Exception cause) {
             if (!isCurrent()) return;
             MediaLog.w(COMPONENT, requestId, message, cause);
@@ -120,8 +138,11 @@ public final class CameraEngine {
 
     // Everything below belongs to the camera thread.
     private final ArrayDeque<Change> changes = new ArrayDeque<>();
+    /** The outputs of the last change that worked. */
     private Map<Role, Output> active = new EnumMap<>(Role.class);
+    /** A change is being carried out, so the next one waits in {@link #changes}. */
     private boolean changing;
+    /** The attempt that runs, or {@code null} when none does. */
     private Attempt attempt;
     private CameraDevice device;
     private CameraCaptureSession session;
@@ -137,7 +158,12 @@ public final class CameraEngine {
         handler = new Handler(thread.getLooper());
     }
 
-    /** Adds the output, or replaces the one in the same role. Done means the camera is running with it. */
+    /**
+     * Adds the output, or replaces the one in the same role. Done means the camera is running with it.
+     * If it fails, the outputs from before are restored.
+     *
+     * @param requestId the request behind it, for the log
+     */
     public void attach(Role role, Output output, String requestId, Completion completion) {
         enqueue(new Change(role, output, requestId, completion));
     }
@@ -147,6 +173,7 @@ public final class CameraEngine {
         enqueue(new Change(role, null, requestId, error -> done.run()));
     }
 
+    /** Closes the camera and ends the thread. Nothing may be attached or detached afterwards. */
     public void release() {
         handler.post(this::closeDevice);
         thread.quitSafely();
@@ -159,6 +186,7 @@ public final class CameraEngine {
         });
     }
 
+    /** Takes the next change if none is running, and works towards the outputs it asks for. */
     private void nextChange() {
         if (changing || changes.isEmpty()) return;
         changing = true;
@@ -195,6 +223,7 @@ public final class CameraEngine {
         });
     }
 
+    /** Restores the outputs from before a failed attach. If that fails too, their owners get a fault. */
     private void rollBack(Map<Role, Output> before) {
         CameraPlan plan;
         try {
@@ -220,11 +249,13 @@ public final class CameraEngine {
         callbackHandler.post(() -> change.completion.done(error));
     }
 
+    /** Every change must end here once, or all later ones wait forever. */
     private void continueWithNext() {
         changing = false;
         nextChange();
     }
 
+    /** Closes the camera and tells the owner of each output that its video has ended. */
     private void endAll(Map<Role, Output> outputs, Error error) {
         closeDevice();
         active = new EnumMap<>(Role.class);
@@ -242,7 +273,11 @@ public final class CameraEngine {
         return output == null ? null : output.video;
     }
 
-    /** {@code plan} is null when nothing wants the camera. */
+    /**
+     * Makes the camera run as planned. An open device is used again where possible, because opening is slow.
+     *
+     * @param plan {@code null} when nothing wants the camera
+     */
     private void apply(CameraPlan plan, Map<Role, Output> outputs, Completion completion) {
         closeSession();
         if (plan == null) {
@@ -293,6 +328,7 @@ public final class CameraEngine {
         }
     }
 
+    /** The device is gone or failed, while it was being opened, being set up, or running. */
     private void lost(CameraDevice camera, Attempt opening, String message) {
         boolean wasActive = camera == device;
         camera.close();
@@ -308,6 +344,7 @@ public final class CameraEngine {
         }
     }
 
+    /** Asks each output for its surface and makes a capture session with them. */
     private void configure(Attempt configuring) {
         CameraPlan plan = configuring.plan;
         List<Surface> surfaces = new ArrayList<>();
@@ -340,6 +377,7 @@ public final class CameraEngine {
         }
     }
 
+    /** Starts the endless capture into all surfaces. The attempt succeeds here. */
     private void startCapture(Attempt starting, List<Surface> surfaces) {
         CameraPlan plan = starting.plan;
         try {
@@ -382,6 +420,7 @@ public final class CameraEngine {
         device = null;
     }
 
+    /** Turns Android's error code into a text for the operator. */
     private static String openError(int error) {
         switch (error) {
             case CameraDevice.StateCallback.ERROR_CAMERA_IN_USE:

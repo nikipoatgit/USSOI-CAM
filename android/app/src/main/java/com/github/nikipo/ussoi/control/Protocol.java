@@ -6,18 +6,21 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.Ok;
 import ussoi.v1.Response;
 
-/** Shared pieces of the wire contract in proto/README.md. */
+/** Shared pieces of the wire contract in proto/README.md: the version, and builders for common answers and events. */
 public final class Protocol {
 
+    /** The protocol version. App and server must have the same one. */
     public static final int VERSION = 3;
 
     private Protocol() {
     }
 
+    /** The answer for work that is done, not only accepted. */
     public static Response ok() {
         return Response.newBuilder().setOk(Ok.getDefaultInstance()).build();
     }
 
+    /** @param message what went wrong, in plain words for the operator; never secrets or personal data */
     public static Response error(ErrorCode code, String message) {
         return error(errorOf(code, message));
     }
@@ -31,11 +34,18 @@ public final class Protocol {
         return error(ErrorCode.ERROR_CODE_INTERNAL, "The phone app had an internal error. Its log has the details.");
     }
 
+    /** @param message what went wrong, in plain words for the operator; never secrets or personal data */
     public static Error errorOf(ErrorCode code, String message) {
         return Error.newBuilder().setCode(code).setMessage(message).build();
     }
 
-    /** @param requestId the request that led to it, or empty */
+    /**
+     * An event about a problem that no answer can report. Its time is the present.
+     *
+     * @param component the part of the app it comes from, for example {@code "tunnel"}
+     * @param requestId the request that led to it, or empty
+     * @param message   plain words for the operator; viewers see it too
+     */
     public static DeviceEvent warning(String component, String requestId, String message) {
         return DeviceEvent.newBuilder()
                 .setAtMs(System.currentTimeMillis())

@@ -34,9 +34,11 @@ public final class PasswordCheck {
     }
 
     /**
-     * Gives the phone of the call, which has the fields deviceId and password.
+     * Checks the password and gives the phone of the call, which has the fields deviceId and password.
      *
      * @param what the password is for, in words for the log
+     * @return the phone, or a failure: 403 for a wrong password, 404 for a phone that the user may not see
+     * @throws ApiException 429 after 10 wrong attempts in 5 minutes from one address
      */
     CompletableFuture<Device> phone(Call call, String what) {
         String deviceId = call.text("deviceId", Call.MAX_NAME);

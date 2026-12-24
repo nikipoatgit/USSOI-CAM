@@ -17,12 +17,13 @@ import java.util.Arrays;
 import java.util.Base64;
 
 /**
- * Opens what phones and browsers encrypt for this server, and encrypts for them, as described in proto/README.md: X-Wing
- * (ML-KEM-768 and X25519 together) agrees on a key, AES-256-GCM encrypts with it. The key pair of the server is new for each server process and never
- * stored, so a recorded login stays closed even if this computer is taken later.
+ * Opens what phones and browsers encrypt for this server, and encrypts for them, as described in proto/README.md:
+ * X-Wing (ML-KEM-768 and X25519 together) agrees on a key, AES-256-GCM encrypts with it. The key pair of the server is
+ * new for each server process and never stored, so a recorded login stays closed even if this computer is taken later.
  */
 public final class SealedBox {
     private static final int SEED_BYTES = 32;
+    /** Length of the X-Wing ciphertext, which stands before the encrypted message. */
     private static final int ENCAPSULATION_BYTES = 1120;
     private static final int KEY_BYTES = 32;
     private static final int NONCE_BYTES = 12;
@@ -36,6 +37,7 @@ public final class SealedBox {
         this(randomSeed());
     }
 
+    /** With a fixed key pair, for tests. */
     SealedBox(byte[] seed) {
         key = new XWingPrivateKeyParameters(seed);
         publicKey = Base64.getEncoder().encodeToString(key.getPublicKeyParameters().getEncoded());
@@ -47,11 +49,18 @@ public final class SealedBox {
         return seed;
     }
 
+    /** The X-Wing public key of this server in base64. */
     public String publicKey() {
         return publicKey;
     }
 
-    /** @param purpose the API path the message was made for; it does not open for another one */
+    /**
+     * Decrypts a message for this server.
+     *
+     * @param purpose the API path the message was made for; it does not open for another one
+     * @param base64 X-Wing ciphertext, then the encrypted message with its tag
+     * @throws GeneralSecurityException if it is damaged, or made for another key or purpose
+     */
     public byte[] open(String purpose, String base64) throws GeneralSecurityException {
         try {
             byte[] sealed = Base64.getDecoder().decode(base64);
@@ -63,7 +72,14 @@ public final class SealedBox {
         }
     }
 
-    /** @param publicKey of the receiver, who can open the result only with the same purpose */
+    /**
+     * Encrypts a message for a phone or browser.
+     *
+     * @param publicKey of the receiver, who can open the result only with the same purpose
+     * @param purpose what the message is for, see proto/README.md
+     * @return X-Wing ciphertext, then the encrypted message with its tag
+     * @throws GeneralSecurityException if the public key is not usable
+     */
     public static byte[] seal(byte[] publicKey, String purpose, byte[] message) throws GeneralSecurityException {
         try {
             SecretWithEncapsulation shared = new XWingKEMGenerator(new SecureRandom())
@@ -77,6 +93,7 @@ public final class SealedBox {
         }
     }
 
+    /** AES-256-GCM with the key and nonce made from the secret. The purpose is bound to the message but not sent. */
     private static Cipher cipher(int mode, byte[] secret, String purpose) throws GeneralSecurityException {
         byte[] material = expand(secret);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");

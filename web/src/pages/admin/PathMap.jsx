@@ -4,9 +4,21 @@ import { SPEEDS, pathLines, placeAt } from '../../core/track.js'
 import { DOT, createMap } from '../../ui/map.js'
 import css from './Logs.module.css'
 
+/** Shortest time between two drawings of the lines while playing. The dot moves with every frame. */
 const REDRAW_MS = 100
 
-/** The way from one time to another, with the phone at its end. The map follows the phone until someone moves it. */
+/**
+ * The way from one time to another, with the phone at its end. The map follows the phone until someone moves it. At
+ * first it shows the whole track.
+ *
+ * @param {object} props
+ * @param {{points: object[], seen: object}} props.track with at least one point
+ * @param {number} props.from start of the drawn way, in milliseconds since 1970
+ * @param {number} props.to its end, which is where the phone is shown
+ * @param {boolean} props.playing whether `to` moves by itself, so that the lines are drawn less often
+ * @param {boolean} props.following whether the map keeps the phone in view
+ * @param {function(): void} props.onMoved runs when someone drags the map
+ */
 export default function PathMap({ track, from, to, playing, following, onMoved }) {
   const element = useRef(null)
   const parts = useRef(null)

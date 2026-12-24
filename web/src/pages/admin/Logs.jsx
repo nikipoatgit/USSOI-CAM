@@ -11,9 +11,16 @@ import css from './Logs.module.css'
 const MapHistory = lazy(() => import('./MapHistory.jsx'))
 
 const TABS = ['Readings', 'Map history']
+/** Commands in the list before "Show more". */
 const SHOWN = 20
 
-/** Telemetry and commands of one phone, or the way it went, on a day or several. */
+/**
+ * Telemetry and commands of one phone, or the way it went, on a day or several. Days are in this computer's time zone.
+ *
+ * @param {object} props
+ * @param {{deviceId: string, name: string}} props.device
+ * @param {function(): void} props.onClose
+ */
 export default function Logs({ device, onClose }) {
   const today = dayOf(new Date())
   const [first, setFirst] = useState(today)
@@ -61,8 +68,10 @@ export default function Logs({ device, onClose }) {
   )
 }
 
+/** Signal of the network in use, in dBm. */
 const signal = (r) => (r.network === 'Wi-Fi' ? r.wifiDbm : r.cellDbm)
 
+/** Graphs of the readings of the span, with a CSV file of all of them. `days` goes into the file name. */
 function Telemetry({ deviceId, span, days }) {
   const { data, error } = useApi('/api/admin/logs/graph', { body: { deviceId, ...span } })
   return (
@@ -81,6 +90,7 @@ function Telemetry({ deviceId, span, days }) {
   )
 }
 
+/** The commands that users sent to the phone, with a CSV file. `days` goes into the file name. */
 function Commands({ deviceId, span, days }) {
   const { data, error } = useApi('/api/admin/logs/commands', { body: { deviceId, ...span } })
   const [all, setAll] = useState(false)
@@ -112,6 +122,15 @@ function Commands({ deviceId, span, days }) {
   )
 }
 
+/**
+ * A heading with a button that saves a CSV file.
+ *
+ * @param {object} props
+ * @param {string} props.title
+ * @param {boolean} props.empty whether there is nothing to download
+ * @param {string} props.file name of the file
+ * @param {function(): Promise<string[]>} props.load gives the pieces of the file
+ */
 function Head({ title, empty, file, load }) {
   const [error, setError] = useState(null)
   const download = async () => {

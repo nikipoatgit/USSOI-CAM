@@ -2,8 +2,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { loadSaved } from './saved.js'
 
 /**
- * One list: first as it was saved, then from the phone if `live`, its connection, is there. Asked for again on reload()
- * and when `path`, the folder, changes. `entries` is null until something is known, `savedAt` is 0 if nothing was saved.
+ * One list: first as it was saved, then from the phone if its connection is there. It is asked for again on `reload()`
+ * and when the folder changes.
+ *
+ * @param {{browseId: string, live: ?object}} data `live` is the connection to the phone, or null
+ * @param {string} what name of the saved list, as in `loadSaved`
+ * @param {string} request name of the request to the phone, for example `listFolder`
+ * @param {string} [path] the folder, for lists of files only
+ * @returns {{entries: ?object[], error: ?string, savedAt: number, reload: function(): void, round: number}} `entries`
+ *   is null until something is known; `savedAt` is 0 if nothing was saved; `round` counts the reloads
  */
 export function useList({ browseId, live }, what, request, path) {
   const [result, setResult] = useState({ path: null })

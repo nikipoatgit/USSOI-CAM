@@ -13,10 +13,17 @@ import ussoi.v1.ErrorCode;
 /**
  * What the recording is doing. It knows nothing about the stream. Every end passes through STOPPING,
  * where the file is finalised. Not thread-safe: one thread calls it.
+ * {@link RecordingService} owns it and does the work through {@link Actions}. Events that do not fit the state are
+ * ignored.
  */
 final class RecordingFsm {
+    /**
+     * OFF and FAILED mean that nothing is open and a recording may start. FAILED also keeps the error, until the next
+     * start or stop.
+     */
     public enum State {OFF, STARTING, ON, STOPPING, FAILED}
 
+    /** The work behind the transitions. Tests put a fake here. */
     public interface Actions {
         /** Open the file, encoder and camera, then call {@link #opened} or {@link #fail}. */
         void open();
@@ -24,6 +31,7 @@ final class RecordingFsm {
         /** Finalise the file and release everything, then call {@link #closed}. */
         void close();
 
+        /** Called after every transition, before the waiting requests are answered. */
         void onStateChanged();
     }
 
@@ -31,7 +39,9 @@ final class RecordingFsm {
     private final List<Completion> stopReplies = new ArrayList<>();
     private State state = State.OFF;
     private String requestId = "";
+    /** The start request that waits for an answer, or {@code null}. */
     private Completion startReply;
+    /** Why the recording ends or ended, or {@code null} if somebody stopped it. */
     private Error error;
 
     public RecordingFsm(Actions actions) {
@@ -47,7 +57,7 @@ final class RecordingFsm {
         return requestId;
     }
 
-    /** Set only in FAILED. */
+    /** Why the recording failed. {@code null} in every other state. */
     public Error error() {
         return state == State.FAILED ? error : null;
     }
@@ -66,6 +76,7 @@ final class RecordingFsm {
         }
     }
 
+    /** Starts a recording. The reply comes when it runs or has failed, or at once with the {@link #refusal}. */
     public void start(String requestId, Completion reply) {
         Error refusal = refusal();
         if (refusal != null) {
@@ -79,6 +90,10 @@ final class RecordingFsm {
         actions.open();
     }
 
+    /**
+     * Stops the recording. The reply comes when the file is closed. Several requests may wait for the same end.
+     * Without a recording the reply is a success, and FAILED becomes OFF.
+     */
     public void stop(String requestId, Completion reply) {
         switch (state) {
             case OFF:
@@ -97,22 +112,30 @@ final class RecordingFsm {
         }
     }
 
+    /** Ends the recording because the session ends. There is nobody to answer. */
     public void shutdown() {
         if (state == State.STARTING || state == State.ON) tearDown(null, "shutdown", requestId);
     }
 
+    /** Reports that the recording runs, after {@link Actions#open}. */
     public void opened() {
         if (state != State.STARTING) return;
         moveTo(State.ON, "recording", requestId);
         answerStart(null);
     }
 
+    /** Ends the recording because of an error. What was recorded so far is still finalised. */
     public void fail(Error cause) {
         if (state != State.STARTING && state != State.ON) return;
         tearDown(cause, cause.getCode() + ": " + cause.getMessage(), requestId);
     }
 
-    /** @param finaliseError why the file could not be completed, or null */
+    /**
+     * Reports that everything is released, after {@link Actions#close}. An error that ended the recording leads to
+     * FAILED, unless somebody asked for a stop meanwhile and the file is complete.
+     *
+     * @param finaliseError why the file could not be completed, or {@code null}
+     */
     public void closed(Error finaliseError) {
         if (state != State.STOPPING) return;
         if (error == null) error = finaliseError;
@@ -123,6 +146,7 @@ final class RecordingFsm {
         for (Completion reply : replies) reply.done(finaliseError);
     }
 
+    /** Goes to STOPPING and starts closing. A start request that still waits gets its answer here. */
     private void tearDown(Error cause, String reason, String causeRequestId) {
         error = cause;
         moveTo(State.STOPPING, reason, causeRequestId);

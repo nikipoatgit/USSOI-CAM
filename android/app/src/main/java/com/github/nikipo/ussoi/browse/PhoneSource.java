@@ -14,15 +14,22 @@ import ussoi.v1.BrowseRequest;
 import ussoi.v1.Notification;
 import ussoi.v1.NotificationList;
 
-/** The data of this phone, for one session. */
+/**
+ * The data of this phone, for one session. Passes each request to the reader for its kind.
+ * Does not check what the user allows; {@link BrowseRun} does that before.
+ */
 final class PhoneSource implements BrowseSource {
 
     private final SharedFiles files;
     private final MessageReader messages;
     private final ContactReader contacts;
     private final NotificationHistory history;
+    /** Gets notifications after they were listed once. */
     private final Consumer<Notification> later;
 
+    /**
+     * @param later gets each notification that comes or changes after the first list, on the thread of the history
+     */
     PhoneSource(Context context, Settings settings, SharedFiles files, Consumer<Notification> later) {
         this.files = files;
         this.later = later;
@@ -54,6 +61,12 @@ final class PhoneSource implements BrowseSource {
         }
     }
 
+    /**
+     * Sends the notifications after an id, and the ids of all that still show. From then on the session also gets later
+     * ones.
+     *
+     * @param afterId the last one the server has, 0 for none
+     */
     private void notifications(long afterId, Sink sink) throws IOException, InterruptedException {
         List<Notification> all = history.listen(later);
         List<Long> showing = new ArrayList<>();

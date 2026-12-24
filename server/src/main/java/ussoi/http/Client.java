@@ -11,13 +11,25 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.Locale;
 
-/** Who is calling: the address for rate limits, and whether the way here is encrypted. */
+/**
+ * Who is calling: the address for rate limits, and whether the way here is encrypted. Made for each HTTP request.
+ *
+ * @param address IP address as text; behind a trusted proxy that of the visitor, not of the proxy
+ * @param secure true for TLS to this server, or to a trusted proxy in front of it
+ */
 public record Client(String address, boolean secure) {
     static Client of(Channel channel, HttpRequest request, Proxy proxy) {
         InetSocketAddress remote = (InetSocketAddress) channel.remoteAddress();
         return of(remote, channel.pipeline().get(SslHandler.class) != null, request, proxy);
     }
 
+    /**
+     * Headers of a proxy count only if one is configured and the connection comes from this computer. Anybody else
+     * could send them too.
+     *
+     * @param remote the other end of the connection
+     * @param tls whether the connection itself uses TLS
+     */
     static Client of(InetSocketAddress remote, boolean tls, HttpRequest request, Proxy proxy) {
         String address = remote.getAddress().getHostAddress();
         boolean secure = tls;
@@ -36,7 +48,10 @@ public record Client(String address, boolean secure) {
         return all.substring(all.lastIndexOf(',') + 1).strip();
     }
 
-    /** Browsers always send Origin on WebSocket upgrades and POSTs. Phones and serial tools send none. */
+    /**
+     * False if a page of another site sent this request. Browsers always send Origin on WebSocket upgrades and POSTs.
+     * Phones and serial tools send none, so a request without it is fine.
+     */
     static boolean sameOrigin(HttpRequest request) {
         String origin = request.headers().get(HttpHeaderNames.ORIGIN);
         if (origin == null) return true;
@@ -52,6 +67,7 @@ public record Client(String address, boolean secure) {
         }
     }
 
+    /** In lower case and without the default port, which one header may name and the other leave out. */
     private static String withoutSuffix(String authority, String suffix) {
         String lower = authority.toLowerCase(Locale.ROOT);
         return lower.endsWith(suffix) ? lower.substring(0, lower.length() - suffix.length()) : lower;

@@ -21,18 +21,27 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
-/** Looks for a newer app release. Server releases share the repository and are skipped. */
+/**
+ * Looks for a newer app release on GitHub. Server releases share the repository and are skipped, and so are
+ * prereleases. It only tells about a release and never downloads one.
+ */
 public final class VersionChecker {
 
     private static final String RELEASES = "https://api.github.com/repos/nikipoatgit/USSOI-CAM/releases?per_page=30";
     /** One for all checks: each new one loads the certificates again and keeps threads for a while. */
     private static final OkHttpClient CLIENT = new OkHttpClient();
+    /** A release tag, such as {@code 3.1.0} or {@code v3.1}. The last number may be missing. */
     private static final Pattern VERSION = Pattern.compile("v?\\.?(\\d+)\\.(\\d+)(?:\\.(\\d+))?");
 
     private VersionChecker() {
     }
 
-    /** Calls {@code onNewer} on a background thread, only if there is a newer release. */
+    /**
+     * Asks GitHub and returns at once. A failure is only logged.
+     *
+     * @param current the version of this app
+     * @param onNewer gets the newer version on a background thread, only if there is one
+     */
     public static void check(String current, Consumer<String> onNewer) {
         CLIENT.newCall(new Request.Builder().url(RELEASES).build()).enqueue(new Callback() {
             @Override
@@ -65,7 +74,7 @@ public final class VersionChecker {
         return tags;
     }
 
-    /** The highest app version above {@code current}, or null. */
+    /** The highest app version above {@code current}, as {@code x.y.z}, or {@code null}. */
     static String newest(String current, List<String> tags) {
         int[] best = parse(current);
         String newest = null;
@@ -79,6 +88,7 @@ public final class VersionChecker {
         return newest;
     }
 
+    /** The three numbers of a version, or {@code null} if the text is not one. */
     private static int[] parse(String text) {
         Matcher m = VERSION.matcher(text.trim());
         if (!m.matches()) return null;

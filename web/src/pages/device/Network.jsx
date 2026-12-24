@@ -2,7 +2,13 @@ import { turnIds, withTurn } from '../../core/videoSettings.js'
 import { Check, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 
-/** Which TURN servers the video may use. A chosen server that was removed stays ticked, and Start then says so. */
+/**
+ * The Network tab: which TURN servers the video may use. A chosen server that was removed stays ticked, and Start then
+ * says so. The choice cannot change while this browser's stream runs.
+ *
+ * `choices.turnServer` is `auto` for all servers, `none` for a direct path only, or the ids of the ticked servers with
+ * commas between them.
+ */
 export default function Network({ reasons, choices }) {
   const { turnServer: value, turnServers: servers, mine, set } = choices
   if (reasons.viewer) return <p className={ui.muted}>{reasons.general}</p>

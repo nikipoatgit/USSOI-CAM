@@ -25,10 +25,17 @@ import java.util.List;
 
 import ussoi.v1.VideoConfig;
 
-/** WEBRTC mode: media tracks with the library's own encoder and congestion control. */
+/**
+ * WEBRTC mode: media tracks with the library's own encoder and congestion control.
+ * Frames come from the camera through a {@link FrameRelay}. This is the only mode with sound, rotation and a change of
+ * camera.
+ */
 final class WebRtcPath implements VideoPath {
     private static final List<String> STREAM_ID = Collections.singletonList("ussoi");
-    /** Skips the library's slow ramp-up from 300 kbit/s without flooding a mobile uplink. */
+    /**
+     * Limit for the first bitrate, in bit/s. Starting there skips the library's slow ramp-up from 300 kbit/s without
+     * flooding a mobile uplink.
+     */
     private static final int MAX_START_BITRATE = 1_500_000;
 
     private final PeerConnectionFactory factory;
@@ -38,12 +45,19 @@ final class WebRtcPath implements VideoPath {
     private final AudioSource audioSource;
     private final AudioTrack audioTrack;
     private final int fps;
+    /** The connection and its video sender, from the first offer to {@link #disconnect}, otherwise {@code null}. */
     private PeerConnection connection;
     private RtpSender videoSender;
     private int bitrateBps;
     private boolean paused;
     private boolean audioMuted;
 
+    /**
+     * Creates the tracks. They are added to the connection when the offer is applied.
+     * @param video what to send; the bitrate must be set
+     * @param audio whether to send sound from the microphone
+     * @throws MediaException if the phone's graphics system does not start
+     */
     WebRtcPath(RtcRuntime rtc, CameraCatalog catalog, VideoConfig video, boolean audio) throws MediaException {
         factory = rtc.factory();
         fps = video.getFps();
@@ -129,10 +143,12 @@ final class WebRtcPath implements VideoPath {
         }
     }
 
+    /** A pause also silences the sound. */
     private void applyAudio() {
         if (audioTrack != null) audioTrack.setEnabled(!audioMuted && !paused);
     }
 
+    /** Gives the sender its bitrate, frame rate and pause. Does nothing before the offer is applied. */
     private void applySenderLimits() {
         if (videoSender == null) return;
         RtpParameters parameters = videoSender.getParameters();
@@ -144,7 +160,7 @@ final class WebRtcPath implements VideoPath {
         videoSender.setParameters(parameters);
     }
 
-    /** Phones encode H.264 in hardware; VP8 often falls back to the CPU. */
+    /** Puts H.264 first in the answer. Phones encode H.264 in hardware; VP8 often falls back to the CPU. */
     private void preferH264() {
         List<RtpCapabilities.CodecCapability> codecs = factory
                 .getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs;

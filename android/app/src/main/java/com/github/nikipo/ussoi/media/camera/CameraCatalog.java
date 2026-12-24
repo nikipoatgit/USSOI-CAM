@@ -25,11 +25,18 @@ import java.util.TreeSet;
 import ussoi.v1.Camera;
 import ussoi.v1.VideoSize;
 
-/** What each camera can deliver to a video encoder. Read once, then cached. */
+/**
+ * What each camera can deliver to a video encoder. Read once, then cached. Safe on any thread, but the first call is
+ * slow. A size or rate is listed only if both the camera and an encoder of {@link AvcCodecs} can do it.
+ * Except for {@link #cameras} and {@link #supports}, the methods need the id of a camera in this catalog.
+ */
 public final class CameraCatalog implements CameraPlan.Capabilities {
+    /** Frames per second offered in a normal session. High-speed rates come from the camera. */
     private static final int[] NORMAL_RATES = {15, 24, 30, 60};
+    /** Pixels. Smaller sizes are not offered. */
     private static final int MIN_WIDTH = 320;
 
+    /** One camera: Android's description, and the message the browser gets. */
     private static final class Entry {
         final CameraCharacteristics characteristics;
         final Camera camera;
@@ -41,12 +48,17 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
     }
 
     private final CameraManager manager;
+    /** By camera id. {@code null} until the cameras were read. */
     private Map<String, Entry> entries;
 
     public CameraCatalog(Context context) {
         manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
     }
 
+    /**
+     * The usable cameras with their sizes and rates, for {@code DeviceHello}. Empty if Android cannot list them; the
+     * next call tries again.
+     */
     public synchronized List<Camera> cameras() {
         List<Camera> cameras = new ArrayList<>();
         for (Entry entry : entries().values()) cameras.add(entry.camera);
@@ -69,16 +81,22 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
         return degrees == null ? 0 : degrees;
     }
 
+    /** Whether the camera faces the user. An external camera does not count as front. */
     public synchronized boolean isFront(String cameraId) {
         Integer facing = entries().get(cameraId).characteristics.get(CameraCharacteristics.LENS_FACING);
         return facing != null && facing == CameraMetadata.LENS_FACING_FRONT;
     }
 
-    /** The steadiest range that reaches {@code fps}. */
+    /**
+     * The steadiest range that reaches {@code fps}: of all ranges that end there, the one with the highest start.
+     *
+     * @return {@code null} if the camera has no range that ends at {@code fps}
+     */
     synchronized Range<Integer> fpsRange(String cameraId, int fps) {
         return bestRange(entries().get(cameraId).characteristics, fps);
     }
 
+    /** Whether the camera can keep a moving picture in focus by itself. */
     synchronized boolean hasContinuousFocus(String cameraId) {
         int[] modes = entries().get(cameraId).characteristics
                 .get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
@@ -97,6 +115,7 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
         }
     }
 
+    /** Leaves out cameras that cannot be used in the normal way, such as depth sensors. */
     private Map<String, Entry> readEntries() throws CameraAccessException {
         Map<String, CameraCharacteristics> usable = new LinkedHashMap<>();
         List<CameraLabels.Lens> lenses = new ArrayList<>();
@@ -116,6 +135,7 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
         return result;
     }
 
+    /** Builds the message for one camera. High-speed sizes are empty if the camera has no such mode. */
     private static Camera describe(String id, String label, CameraCharacteristics c) {
         StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         Camera.Builder camera = Camera.newBuilder().setCameraId(id).setLabel(label).addAllSizes(normalSizes(c, map));
@@ -129,6 +149,7 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
         return contains(c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES), capability);
     }
 
+    /** Sizes for a normal session, largest first, each with the rates that camera and encoder reach. */
     private static List<VideoSize> normalSizes(CameraCharacteristics c, StreamConfigurationMap map) {
         List<Integer> rates = new ArrayList<>();
         for (int fps : NORMAL_RATES) if (bestRange(c, fps) != null) rates.add(fps);
@@ -146,6 +167,7 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
         return result;
     }
 
+    /** Sizes for a constrained high-speed session, largest first, with their rates. */
     private static List<VideoSize> highSpeedSizes(StreamConfigurationMap map) {
         List<VideoSize> result = new ArrayList<>();
         for (Size size : largestFirst(map.getHighSpeedVideoSizes())) {
@@ -162,6 +184,7 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
         return result;
     }
 
+    /** Drops sizes below {@link #MIN_WIDTH}. {@code sizes} may be {@code null}. */
     private static List<Size> largestFirst(Size[] sizes) {
         List<Size> list = new ArrayList<>();
         if (sizes != null) {
@@ -185,12 +208,14 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
         return best;
     }
 
+    /** "Front", "Back" or "External", the first word of the camera's label. */
     private static String side(CameraCharacteristics c) {
         Integer facing = c.get(CameraCharacteristics.LENS_FACING);
         if (facing == null || facing == CameraMetadata.LENS_FACING_EXTERNAL) return "External";
         return facing == CameraMetadata.LENS_FACING_FRONT ? "Front" : "Back";
     }
 
+    /** Horizontal, in radians, at the first focal length. 0 when unknown. */
     private static double fieldOfView(CameraCharacteristics c) {
         SizeF sensor = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
         float[] focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);

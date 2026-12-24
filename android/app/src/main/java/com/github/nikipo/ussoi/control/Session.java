@@ -44,9 +44,12 @@ import ussoi.v1.StreamState;
 /**
  * Everything that lives between one start and one stop of the service. All fields belong to the control thread;
  * only {@link #start}, {@link #stop}, {@link #permissionsChanged} and {@link #warn} may be called from elsewhere.
+ * It joins the connection, media, tunnels, shell, browsing and telemetry, and holds the {@link DeviceState} that the
+ * server gets as a full snapshot on every change. The service makes one for each run. It is used once.
  */
 public final class Session {
 
+    /** Tells the service what happens in the session. */
     public interface Listener {
         /** Called on the control thread. After STOPPED there are no more calls. */
         void onState(ConnectionFsm.State state, String reason);
@@ -55,17 +58,21 @@ public final class Session {
         void onDeviceState(DeviceState state);
     }
 
+    /** Time between two telemetry readings. */
     private static final long TELEMETRY_MS = 2_000;
+    /** How long a stop may take before the session ends anyway. */
     private static final long RELEASE_LIMIT_MS = 8_000;
     /** Longer, because a recording whose file is not finished cannot be played. */
     private static final long RECORDING_RELEASE_LIMIT_MS = 30_000;
 
+    /** Socket send buffer of a download, in bytes. */
     private static final int DOWNLOAD_SEND_BUFFER = 256 * 1024;
 
     private final Context context;
     private final SessionConfig config;
     private final Listener listener;
     private final ControlThread control = new ControlThread();
+    /** For reads that may block, such as those for {@code get_info}. */
     private final ExecutorService slowReads = Executors.newSingleThreadExecutor(r -> new Thread(r, "device-info"));
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -83,22 +90,33 @@ public final class Session {
     private final Outbox outbox;
     private final LinkGuard linkGuard = new LinkGuard();
 
+    /** The last snapshot. Change it only through {@link #updateState}. */
     private DeviceState state = DeviceState.newBuilder()
             .setStream(StreamState.newBuilder().setPhase(StreamState.Phase.PHASE_OFF))
             .setRecording(RecordingState.newBuilder().setPhase(RecordingState.Phase.PHASE_OFF))
             .build();
+    /** The control socket of the current attempt. {@code null} while there is none. */
     private ServerSocket socket;
-    /** Opens the ICE servers that come over this connection. Null while there is none. */
+    /** Opens the ICE servers that come over this connection. {@code null} while there is none. */
     private SealedBox.Key iceKey;
     private Scheduler.Task retryTimer;
     private Scheduler.Task telemetryTimer;
     private Scheduler.Task linkTimer;
+    /** The share of its bitrate that video may use, in percent, as last given to {@link #media}. */
     private int videoShare = 100;
     private boolean mediaReleased;
+    /** Whether the first connection still has to open the tunnels of the last process. */
     private boolean reopenTunnels;
     private boolean tunnelsReleased;
 
-    /** @param reopenTunnels open the tunnels that were open when Android ended the last process */
+    /**
+     * Builds all parts but starts nothing. Every session needs {@link #start} and later {@link #stop}, which also ends
+     * its threads.
+     *
+     * @param config        what this run uses; must not change
+     * @param settings      only for what may change while running, such as the switches of the shell and the files
+     * @param reopenTunnels open the tunnels that were open when Android ended the last process
+     */
     public Session(Context context, SessionConfig config, Settings settings, boolean reopenTunnels, Listener listener) {
         this.context = context.getApplicationContext();
         this.config = config;
@@ -127,6 +145,7 @@ public final class Session {
         this.reopenTunnels = reopenTunnels;
     }
 
+    /** Starts telemetry and the first connection attempt. Returns at once. Call it once. */
     public void start() {
         control.post(() -> {
             listener.onDeviceState(state);
@@ -136,11 +155,12 @@ public final class Session {
         });
     }
 
+    /** Asks for the end. Returns at once; the listener gets {@code STOPPED} when everything is released. */
     public void stop() {
         control.post(fsm::stop);
     }
 
-    /** A permission was granted while running. */
+    /** A permission was granted while running, so telemetry can read more. */
     public void permissionsChanged() {
         control.post(telemetry::start);
     }
@@ -163,11 +183,15 @@ public final class Session {
         updateState(state.toBuilder().setBrowseOpen(browse.isOpen()).build());
     }
 
-    /** Without a control connection too, so that a download does not stand in the way of the next one. */
+    /**
+     * Whether background traffic should give way. True without a control connection too, so that a download does not
+     * stand in the way of the next one.
+     */
     private boolean isLinkSlow() {
         return !isOnline() || linkGuard.isSlow(SystemClock.elapsedRealtime());
     }
 
+    /** Reads the details of the phone on {@link #slowReads} and replies on the control thread. */
     private void readInfo(Consumer<Response> reply) {
         slowReads.execute(() -> {
             Response answer;
@@ -187,6 +211,7 @@ public final class Session {
         return fsm.state() == ConnectionFsm.State.ONLINE;
     }
 
+    /** Handles one message of the server. Those of an older connection are dropped. */
     private void onEnvelope(int generation, ByteString bytes) {
         if (!isOnline() || !fsm.isCurrent(generation)) return;
         Envelope envelope;
@@ -217,7 +242,11 @@ public final class Session {
         }
     }
 
-    /** The exceptions may hold parts of the message, so they are not logged. */
+    /**
+     * Decrypts the ICE servers of one stream. The exceptions may hold parts of the message, so they are not logged.
+     *
+     * @param requestId the {@code start_stream} request, for which alone the server sealed the list
+     */
     private List<IceServer> openIceServers(String requestId, com.google.protobuf.ByteString sealed)
             throws GeneralSecurityException {
         if (iceKey == null) throw new GeneralSecurityException("Not connected");
@@ -229,6 +258,11 @@ public final class Session {
         }
     }
 
+    /**
+     * Runs on every new connection: sends the greeting with a new key, the state, what was kept and a first reading,
+     * then
+     * starts the regular work. The greeting comes first.
+     */
     private void greetServer() {
         iceKey = new SealedBox.Key();
         outbox.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder()
@@ -251,6 +285,7 @@ public final class Session {
         }
     }
 
+    /** Judges the link, adjusts video and the shell to it, sends the next probe and calls itself again. */
     private void watchLink() {
         long now = SystemClock.elapsedRealtime();
         int share = linkGuard.update(now, state.getStream().getPhase() == StreamState.Phase.PHASE_LIVE);
@@ -271,6 +306,11 @@ public final class Session {
         telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
     }
 
+    /**
+     * Takes a new snapshot and tells the service and the server, if anything changed. After a refusal by the server it
+     * also
+     * ends the session once no recording runs.
+     */
     private void updateState(DeviceState next) {
         if (next.equals(state)) return;
         state = next;
@@ -279,7 +319,10 @@ public final class Session {
         else if (fsm.state() == ConnectionFsm.State.REJECTED) stopUnlessRecording();
     }
 
-    /** The server refused this phone for good. Only a running recording is worth staying for. */
+    /**
+     * The server refused this phone for good. Only a running recording is worth staying for. Without one the session
+     * stops, otherwise only tunnels, browsing and the stream end.
+     */
     private void onRejected() {
         if (stopUnlessRecording()) return;
         tunnels.shutdown(() -> { });
@@ -288,12 +331,14 @@ public final class Session {
         media.onPeerGone(state.getStream().getOwnerPeerId());
     }
 
+    /** Returns whether the session stops. */
     private boolean stopUnlessRecording() {
         if (isRecording()) return false;
         fsm.stop();
         return true;
     }
 
+    /** Logs the event and sends it to the server, now or after the next connect. */
     private void report(DeviceEvent event) {
         String text = event.getComponent() + ": " + event.getMessage();
         if (event.getLevel() == DeviceEvent.Level.LEVEL_INFO) AppLog.i("event", event.getRequestId(), text);
@@ -301,6 +346,7 @@ public final class Session {
         outbox.sendEvent(event);
     }
 
+    /** Ends all parts. {@link #finish} follows when media and tunnels are released, or when the time limit is over. */
     private void releaseAll() {
         network.stop();
         shell.close();
@@ -320,12 +366,14 @@ public final class Session {
         });
     }
 
+    /** Whether a recording file is open or about to be. */
     private boolean isRecording() {
         RecordingState.Phase phase = state.getRecording().getPhase();
         return phase == RecordingState.Phase.PHASE_STARTING || phase == RecordingState.Phase.PHASE_ON
                 || phase == RecordingState.Phase.PHASE_STOPPING;
     }
 
+    /** The time limit is over: ends without waiting for what is still open. */
     private void giveUp() {
         AppLog.w("session", "Release took too long: media=" + mediaReleased + " tunnels=" + tunnelsReleased);
         finish();
@@ -335,6 +383,7 @@ public final class Session {
         if (mediaReleased && tunnelsReleased) finish();
     }
 
+    /** Ends the threads and network clients, then reports {@code STOPPED}. A second call does nothing. */
     private void finish() {
         if (fsm.state() != ConnectionFsm.State.STOPPING) return;
         slowReads.shutdownNow();
@@ -345,6 +394,7 @@ public final class Session {
         fsm.released();
     }
 
+    /** Passes on what stream and recording report. Called on the control thread. */
     private final class MediaEvents implements MediaController.Listener {
 
         @Override
@@ -371,6 +421,7 @@ public final class Session {
         }
     }
 
+    /** Passes on what the tunnels report. Called on the control thread. */
     private final class TunnelEvents implements TunnelManager.Listener {
 
         @Override
@@ -384,6 +435,7 @@ public final class Session {
         }
     }
 
+    /** Does the work for {@link ConnectionFsm}. Answers from other threads are posted to the control thread. */
     private final class Effects implements ConnectionFsm.Effects {
 
         @Override

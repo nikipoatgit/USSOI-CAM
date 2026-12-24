@@ -4,19 +4,27 @@ import java.nio.ByteBuffer;
 import java.util.function.LongSupplier;
 
 /**
- * Decides which frames go onto the data channel. It starts at a keyframe, and after any skipped frame
- * it sends nothing until the next keyframe, because deltas without their reference are useless.
+ * Decides which frames go onto the data channel. It starts at a keyframe, and after any skipped frame it sends nothing
+ * until the next keyframe, because deltas without their reference are useless.
+ * {@link H264UdpPath} creates one for each data channel. Media thread only.
  */
 final class FrameSender {
+    /** Shortest time between two keyframe requests to the encoder. */
     static final long KEYFRAME_INTERVAL_MS = 250;
+    /** How much video, as time at the current bitrate, may wait in the channel before frames are skipped. */
     private static final int MAX_BUFFERED_MS = 150;
 
+    /** The part of a data channel that the sender needs. An interface, so that tests can replace it. */
     interface Channel {
         boolean isOpen();
 
+        /** Bytes that were given to the channel and are not on the network yet. */
         long bufferedAmount();
 
-        /** Must not keep the packet: its memory is used again for the next one. */
+        /**
+         * Sends one packet. Must not keep the packet: its memory is used again for the next one.
+         * @return false if the channel did not take it
+         */
         boolean send(ByteBuffer packet);
     }
 
@@ -25,13 +33,20 @@ final class FrameSender {
     private final LongSupplier clockMs;
     private final H264Packetizer packetizer = new H264Packetizer();
     private int bitrateBps;
+    /** Deltas are of no use to the browser until the next keyframe. */
     private boolean needKeyframe = true;
     private boolean paused;
+    /** Number of the next sent frame. Skipped frames get none. It wraps. */
     private int frameNumber;
-    /** Size of the last keyframe while it may still be waiting in the channel. */
+    /** Bytes of the last keyframe while it may still be waiting in the channel. */
     private long keyframeBacklog;
     private long lastKeyframeRequestMs = -KEYFRAME_INTERVAL_MS;
 
+    /**
+     * @param keyframeRequest asks the encoder for a keyframe
+     * @param clockMs a clock in milliseconds that never goes back
+     * @param bitrateBps the current bitrate, from which the limit of waiting bytes follows
+     */
     FrameSender(Channel channel, Runnable keyframeRequest, LongSupplier clockMs, int bitrateBps) {
         this.channel = channel;
         this.keyframeRequest = keyframeRequest;
@@ -39,17 +54,19 @@ final class FrameSender {
         this.bitrateBps = bitrateBps;
     }
 
+    /** Tells the sender the encoder's new bitrate, so that the limit of waiting bytes follows it. */
     void setBitrate(int bitrateBps) {
         this.bitrateBps = bitrateBps;
     }
 
+    /** Stops or continues sending. After a pause it goes on with a keyframe. */
     void setPaused(boolean paused) {
         if (this.paused == paused) return;
         this.paused = paused;
         needKeyframe = true;
     }
 
-    /** A frame was lost before it got here. */
+    /** Tells the sender that a frame was lost before it got here, so the next one must be a keyframe. */
     void onFrameLost() {
         needKeyframe = true;
     }
@@ -62,6 +79,11 @@ final class FrameSender {
         keyframeRequest.run();
     }
 
+    /**
+     * Sends a frame, or skips it when the channel is closed, paused or too full, or when a keyframe must come first.
+     * @param frame one Annex-B access unit
+     * @param captureEpochMs capture time in epoch milliseconds
+     */
     void offer(byte[] frame, boolean keyframe, long captureEpochMs) {
         if (paused || !channel.isOpen()) {
             needKeyframe = true;

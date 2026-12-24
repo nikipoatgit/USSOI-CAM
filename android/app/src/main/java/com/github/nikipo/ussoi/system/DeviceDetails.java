@@ -21,12 +21,19 @@ import ussoi.v1.DeviceInfo;
 import ussoi.v1.Response;
 import ussoi.v1.StorageVolume;
 
-/** What the phone is, and its memory, storage and cells right now. */
+/**
+ * What the phone is, and its memory, storage and cells right now. {@code Session} sends the first in its hello after
+ * each connection, and the second when somebody asks for it.
+ */
 public final class DeviceDetails {
 
     private DeviceDetails() {
     }
 
+    /**
+     * What does not change while the app runs: maker, model, Android version, processor and SIM. Fast enough for the
+     * control thread.
+     */
     public static DeviceIdentity identity(Context context) {
         TelephonyManager telephony = context.getSystemService(TelephonyManager.class);
         String processor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -46,7 +53,10 @@ public final class DeviceDetails {
         return out.build();
     }
 
-    /** Reads disks and the radio, so call it on a background thread. */
+    /**
+     * Memory, storage and cells at this moment, as the answer to a {@code get_info} request.
+     * Reads disks and the radio, so call it on a background thread.
+     */
     public static Response info(Context context) {
         DeviceInfo.Builder out = DeviceInfo.newBuilder();
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
@@ -60,6 +70,7 @@ public final class DeviceDetails {
         return Response.newBuilder().setInfo(out).build();
     }
 
+    /** Adds the size of one storage, or nothing if it cannot be read. */
     private static void addVolume(DeviceInfo.Builder out, String label, File path) {
         try {
             StatFs stat = new StatFs(path.getPath());
@@ -70,6 +81,7 @@ public final class DeviceDetails {
         }
     }
 
+    /** Adds the cells the phone sees. Android shows them only to apps with precise location. */
     @SuppressLint("MissingPermission")
     private static void addCells(DeviceInfo.Builder out, Context context) {
         TelephonyManager telephony = context.getSystemService(TelephonyManager.class);

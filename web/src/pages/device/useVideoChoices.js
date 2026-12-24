@@ -4,8 +4,23 @@ import { isIdle } from '../../core/StreamSession.js'
 import { VideoMode, camerasWith, fitMode, fitVideo, loadChoices, recordingVideo, saveChoices } from '../../core/videoSettings.js'
 
 /**
- * What the operator last picked for this phone, fitted to what the phone offers. `stream` and `record` are
- * null until the phone reported its cameras; `missing` then says so. A change applies at once when live.
+ * What the operator last picked for this phone, fitted to what the phone offers. The choices are saved in this browser,
+ * one set for each phone. A change of camera or bitrate applies at once when live.
+ *
+ * @param {object} options
+ * @param {string} options.deviceId
+ * @param {import('../../core/DeviceModel.js').DeviceModel} options.model takes the changes while live
+ * @param {object} options.view snapshot of the model
+ * @param {object} options.reasons from `controlReasons`
+ * @returns {object} the saved choices (`turnServer`, `audio`, `recordOwn`, `recordAudio`) and:
+ *   - `cameras`: the phone's cameras that fit the mode, `modes`: keys of the modes this phone can do
+ *   - `turnServers`: `{ id, name }` of the servers to choose from
+ *   - `mine`: whether this browser's stream runs or changes
+ *   - `mode`: key of `VideoMode`, `streamMode`: the same for the phone
+ *   - `sound`: whether the stream carries sound
+ *   - `stream`, `record`: camera, size, fps and bitrate; null until the phone reported its cameras
+ *   - `missing`: text that says so, or null
+ *   - `set(changes)` saves choices, `setStream(changes)` changes the video and applies it when live
  */
 export default function useVideoChoices({ deviceId, model, view, reasons }) {
   const [choices, setChoices] = useState(() => loadChoices(deviceId))

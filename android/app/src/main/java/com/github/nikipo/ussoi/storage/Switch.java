@@ -18,6 +18,7 @@ final class Switch {
         this.key = key;
     }
 
+    /** Fast after the first call. */
     boolean isOn() {
         Boolean known = on;
         return known != null ? known : read();
@@ -28,6 +29,7 @@ final class Switch {
         return on;
     }
 
+    /** Changes the value for all threads and stores it. */
     synchronized void set(boolean value) {
         // Off counts before it is stored, on only afterwards.
         if (!value) on = false;

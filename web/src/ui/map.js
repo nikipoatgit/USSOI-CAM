@@ -1,6 +1,7 @@
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
+/** The tiles to choose from. Each entry makes a new layer, because a Leaflet layer belongs to one map. */
 const LAYERS = {
   Satellite: () =>
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
@@ -15,7 +16,13 @@ const LAYERS = {
     }),
 }
 
-/** A map with a choice of tiles that follows the size of its element. `remove` ends it. */
+/**
+ * Makes a map with a choice of tiles that follows the size of its element. Satellite tiles show first.
+ *
+ * @param {HTMLElement} element an empty element with a size
+ * @param {object} [options] Leaflet map options
+ * @returns {{map: L.Map, remove: function(): void}} call `remove` once to end the map
+ */
 export function createMap(element, options) {
   const map = L.map(element, options).setView([0, 0], 17)
   const layers = Object.fromEntries(Object.entries(LAYERS).map(([name, make]) => [name, make()]))
@@ -32,4 +39,5 @@ export function createMap(element, options) {
   }
 }
 
+/** Leaflet style of the marker that shows where the phone is. */
 export const DOT = { radius: 6, weight: 2, color: '#151515', fillColor: '#fff', fillOpacity: 1 }

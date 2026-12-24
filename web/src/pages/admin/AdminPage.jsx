@@ -8,6 +8,7 @@ import Users from './Users.jsx'
 
 const TABS = { Users, Phones, Connections, Settings }
 
+/** The admin page with its tabs. Only admins reach it. A tab starts fresh each time it is opened. */
 export default function AdminPage() {
   const [tab, setTab] = useState('Users')
   const Tab = TABS[tab]

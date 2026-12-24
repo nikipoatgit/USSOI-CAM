@@ -9,8 +9,16 @@ import { Older } from './Notifications.jsx'
 import { loadSaved, olderThan } from './saved.js'
 import { useList } from './useList.js'
 
+/** The people of a conversation as its title. */
 const titleOf = ({ people }) => people.map(personName).join(', ') || 'Unknown'
 
+/**
+ * The conversations of the phone, or the messages of a chosen one. While it is open, the server saves what is new on
+ * the phone. The tab exists only with PERSONAL_DATA.
+ *
+ * @param {object} props
+ * @param {{browseId: string, live: ?object}} props.data the visit, and the connection to the phone if there is one
+ */
 export default function Messages({ data }) {
   const { entries, error, savedAt, reload, round } = useList(data, 'conversations', 'listConversations')
   const sync = useSync(data, round)
@@ -52,7 +60,13 @@ export default function Messages({ data }) {
   )
 }
 
-/** Lets the server save the messages that are new on the phone. `count` grows with each part that is saved. */
+/**
+ * Lets the server save the messages that are new on the phone. It runs once for each `round`, so again on Reload.
+ *
+ * @param {{browseId: string, live: ?object}} data
+ * @param {number} round
+ * @returns {{running: boolean, count: number, error: ?string}} `count` grows with each part that is saved
+ */
 function useSync({ browseId, live }, round) {
   const [state, setState] = useState({ running: false, count: 0, error: null })
   useEffect(() => {
@@ -77,7 +91,10 @@ function useSync({ browseId, live }, round) {
   return state
 }
 
-/** Always from the server. `count` changes when more was saved. */
+/**
+ * The messages of one conversation, always from the server. They are read again when `count` changes, because more was
+ * saved then.
+ */
 function Conversation({ data: { browseId }, conversation, count, onBack }) {
   const [messages, setMessages] = useState(null)
   const [more, setMore] = useState(false)

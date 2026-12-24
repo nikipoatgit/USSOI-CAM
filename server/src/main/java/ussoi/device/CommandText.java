@@ -8,9 +8,17 @@ import ussoi.v1.VideoConfig;
 import java.util.ArrayList;
 import java.util.List;
 
-/** What a command asked for, in a few words for the log. */
+/**
+ * What a command asked for, in a few words for the command log. {@link DeviceSession} uses it for every request it
+ * logs.
+ */
 final class CommandText {
-    /** @param turnName the chosen TURN servers of a start_stream, if they were chosen by name */
+    /**
+     * Describes the settings of a request, for example "WebRTC, camera 0, 1280x720, 30 fps".
+     *
+     * @param turnName the chosen TURN servers of a start_stream, if they were chosen by name, otherwise empty
+     * @return the parts joined with commas, or an empty string if the command has nothing to add to its name
+     */
     static String describe(Request request, String turnName) {
         List<String> parts = new ArrayList<>();
         switch (request.getCmdCase()) {
@@ -40,6 +48,7 @@ final class CommandText {
         return mode == StreamMode.STREAM_MODE_WEBRTC ? "WebRTC" : mode == StreamMode.STREAM_MODE_H264_UDP ? "H.264" : "unknown mode";
     }
 
+    /** Adds camera, size, frame rate and, unless it is automatic (0), the bitrate. */
     private static void video(List<String> parts, VideoConfig video) {
         parts.add("camera " + video.getCameraId());
         parts.add(video.getWidth() + "x" + video.getHeight());
@@ -47,6 +56,7 @@ final class CommandText {
         if (video.getBitrateBps() != 0) parts.add(kbps(video.getBitrateBps()));
     }
 
+    /** Adds only the settings that the update changes. */
     private static void update(List<String> parts, UpdateStream update) {
         if (update.hasPaused()) parts.add(update.getPaused() ? "pause" : "resume");
         if (update.hasAudioMuted()) parts.add(update.getAudioMuted() ? "mute" : "unmute");
@@ -55,6 +65,7 @@ final class CommandText {
         if (update.hasBitrateBps()) parts.add(update.getBitrateBps() == 0 ? "automatic bitrate" : kbps(update.getBitrateBps()));
     }
 
+    /** Reads the bitrate as unsigned, as it is in the message. */
     private static String kbps(int bps) {
         return Integer.toUnsignedLong(bps) / 1000 + " kbit/s";
     }

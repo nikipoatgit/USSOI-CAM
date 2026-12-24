@@ -9,19 +9,25 @@ import java.util.List;
 
 import ussoi.v1.TunnelState;
 
-/** A serial device the user selected, described so that it can be found again after a restart. */
+/**
+ * A serial device the user selected, described so that it can be found again after a restart.
+ * The settings screen makes them and {@code Settings} keeps the list as JSON. It never changes once made.
+ */
 public final class TunnelConfig {
 
+    /** "bt-" and the address without colons, or "usb-N". The server and the browser use it to name the tunnel. */
     public final String id;
+    /** What people see: the name of the device, or the one the user typed. */
     public final String name;
     public final TunnelState.Kind kind;
-    /** Bluetooth only. */
+    /** The MAC address. Bluetooth only, empty for USB. */
     public final String address;
-    /** USB only, like the fields below. */
+    /** USB only, like the fields below. They are 0 or empty for Bluetooth. */
     public final int vendorId;
     public final int productId;
     /** Empty if the device has none. */
     public final String serialNumber;
+    /** In bits per second. */
     public final int baudRate;
 
     private TunnelConfig(String id, String name, TunnelState.Kind kind, String address,
@@ -36,12 +42,19 @@ public final class TunnelConfig {
         this.baudRate = baudRate;
     }
 
+    /** Describes a paired Bluetooth device. The same address always gives the same id. */
     public static TunnelConfig bluetooth(String address, String name) {
         return new TunnelConfig("bt-" + address.replace(":", ""), name, TunnelState.Kind.KIND_BLUETOOTH, address,
                 0, 0, "", 0);
     }
 
-    /** Takes the first free "usb-N", so that existing tunnels keep their id. */
+    /**
+     * Describes a USB serial adapter. Takes the first free "usb-N", so that existing tunnels keep their id.
+     *
+     * @param existing     the tunnels that are already selected
+     * @param serialNumber null if the adapter has none
+     * @param baudRate     in bits per second
+     */
     public static TunnelConfig usb(List<TunnelConfig> existing, String name, int vendorId, int productId,
                                    String serialNumber, int baudRate) {
         int number = 0;
@@ -50,11 +63,13 @@ public final class TunnelConfig {
                 vendorId, productId, serialNumber == null ? "" : serialNumber, baudRate);
     }
 
+    /** Whether a tunnel with this id is in the list. */
     public static boolean contains(List<TunnelConfig> tunnels, String id) {
         for (TunnelConfig tunnel : tunnels) if (tunnel.id.equals(id)) return true;
         return false;
     }
 
+    /** Turns the list into the text that the settings keep. {@link #listFromJson} reads it. */
     public static String listToJson(List<TunnelConfig> tunnels) {
         try {
             JSONArray array = new JSONArray();
@@ -75,6 +90,12 @@ public final class TunnelConfig {
         }
     }
 
+    /**
+     * Reads what {@link #listToJson} wrote.
+     *
+     * @return a new list that the caller may change
+     * @throws IllegalStateException if the text is damaged
+     */
     public static List<TunnelConfig> listFromJson(String json) {
         List<TunnelConfig> tunnels = new ArrayList<>();
         try {

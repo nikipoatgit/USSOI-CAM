@@ -10,16 +10,21 @@ import java.net.InetSocketAddress;
 import java.util.HashMap;
 import java.util.Map;
 
-/** How many connections may be open, in total and from one address, so that nobody can use up the memory with them. */
+/**
+ * How many connections may be open, in total and from one address, so that nobody can use up the memory with them.
+ * {@code Server} asks it for each new connection, from any event loop.
+ */
 public final class ConnectionLimit {
     private static final int TOTAL = 2_000;
     /** Several phones and browsers may share one address. */
     private static final int PER_ADDRESS = 100;
+    /** A flood of connections gives one warning a minute, not one each. */
     private static final long LOG_EVERY_NS = 60_000_000_000L;
     private static final Logger log = LoggerFactory.getLogger(ConnectionLimit.class);
 
     private final int maxTotal;
     private final int maxPerAddress;
+    /** Open connections of each client, see {@link RateLimiter#client}. Loopback is not in it. */
     private final Map<String, Integer> open = new HashMap<>();
     private int total;
     private long loggedAt = System.nanoTime() - LOG_EVERY_NS;
@@ -42,6 +47,7 @@ public final class ConnectionLimit {
         return true;
     }
 
+    /** Counts a connection, or returns false if there are too many. Loopback counts only for the total. */
     synchronized boolean tryOpen(InetAddress address) {
         // Everybody behind a proxy or tunnel on this computer has the loopback address.
         String client = address.isLoopbackAddress() ? null : RateLimiter.client(address.getHostAddress());
@@ -59,6 +65,7 @@ public final class ConnectionLimit {
         return true;
     }
 
+    /** Must be called once for each {@link #tryOpen} that returned true. */
     synchronized void release(InetAddress address) {
         total--;
         if (!address.isLoopbackAddress()) {

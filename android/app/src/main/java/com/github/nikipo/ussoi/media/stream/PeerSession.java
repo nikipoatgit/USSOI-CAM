@@ -22,27 +22,35 @@ import ussoi.v1.IceServer;
 import ussoi.v1.Signal;
 
 /**
- * One peer connection with one browser, for either stream mode: offer in, answer out, ICE both ways.
- * All methods and listener calls run on the media thread; library callbacks only post to it.
+ * One peer connection with one browser, for either stream mode: offer in, answer out, ICE both ways. All methods and
+ * listener calls run on the media thread; library callbacks only post to it.
+ * {@link StreamService} creates one for each stream and closes it once. The browser may send another offer later.
  */
 final class PeerSession {
 
+    /** What happens on the connection. Nothing is reported after {@link #close}. */
     interface Listener {
         /** The offer is applied: add what this side sends, before the answer is made. */
         void onOfferApplied(PeerConnection connection);
 
+        /** This side of the connection is set up. The answer goes to the browser right after this call. */
         void onAnswerApplied();
 
+        /** The browser opened a data channel. The receiver owns it and must dispose it. */
         void onDataChannel(DataChannel channel);
 
+        /** An answer or ICE candidate for the browser. Candidates come only after the first answer. */
         void onLocalSignal(Signal signal);
 
         void onConnected();
 
+        /** The connection is interrupted. It may come back by itself, which {@link #onConnected} reports. */
         void onDisconnected();
 
+        /** ICE found no path, or lost it for good. */
         void onFailed();
 
+        /** An offer or answer was refused. The error has a message for the operator. */
         void onNegotiationError(Error error);
     }
 
@@ -56,6 +64,12 @@ final class PeerSession {
     private final PendingIce<Signal> localIce;
     private boolean closed;
 
+    /**
+     * Creates the connection and then waits for the browser's offer.
+     * @param iceServers STUN and TURN servers of this stream. They hold credentials: never log them
+     * @param requestId the request that started the stream, for the log
+     * @throws MediaException if the library refuses the configuration
+     */
     PeerSession(Handler media, RtcRuntime rtc, List<IceServer> iceServers, String requestId, Listener listener)
             throws MediaException {
         this.media = media;
@@ -71,6 +85,7 @@ final class PeerSession {
         localIce = new PendingIce<>(listener::onLocalSignal);
     }
 
+    /** Takes an offer or an ICE candidate from the browser. Other signals are logged and ignored. */
     void onSignal(Signal signal) {
         switch (signal.getKindCase()) {
             case OFFER_SDP:
@@ -88,6 +103,7 @@ final class PeerSession {
         }
     }
 
+    /** Ends the connection and frees it. Dispose data channels and drop senders before this. */
     void close() {
         closed = true;
         connection.dispose();
@@ -125,12 +141,17 @@ final class PeerSession {
         }, answer);
     }
 
+    /** Runs work on the media thread, unless the session is closed by then. */
     private void post(Runnable work) {
         media.post(() -> {
             if (!closed) work.run();
         });
     }
 
+    /**
+     * Turns TCP candidates off, because video goes over UDP only, and keeps gathering, so that a network change finds
+     * a new path.
+     */
     private static PeerConnection.RTCConfiguration configuration(List<IceServer> servers) {
         List<PeerConnection.IceServer> ice = new ArrayList<>();
         for (IceServer server : servers) {
@@ -147,14 +168,16 @@ final class PeerSession {
         return config;
     }
 
-    /** One asynchronous step of the negotiation. */
+    /** One asynchronous step of the negotiation. {@code done} runs on the media thread if the step worked. */
     private abstract class Step implements SdpObserver {
         private final String failure;
 
+        /** @param failure text for the operator if the step fails */
         Step(String failure) {
             this.failure = failure;
         }
 
+        /** @param description the created description, or {@code null} after a step that only applies one */
         abstract void done(SessionDescription description);
 
         @Override
@@ -183,6 +206,7 @@ final class PeerSession {
         }
     }
 
+    /** Passes the connection events that matter to the media thread, and ignores the rest. */
     private final class Observer implements PeerConnection.Observer {
         @Override
         public void onConnectionChange(PeerConnection.PeerConnectionState state) {

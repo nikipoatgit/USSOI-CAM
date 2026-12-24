@@ -17,15 +17,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** Started by Android once the user has given notification access. Fills the history while the user allows it. */
+/**
+ * Started by Android once the user has given notification access. Fills the history while the user allows it.
+ * Android runs it also while the service of this app is stopped. Only builds with {@code personalData} have it in their
+ * manifest.
+ */
 public final class NotificationListener extends NotificationListenerService {
 
-    /** Main thread only. */
+    /** The running listener, or {@code null}. Main thread only. */
     private static NotificationListener connected;
 
+    /** Names of apps by package, because looking them up is slow. */
     private final Map<String, String> appNames = new HashMap<>();
 
-    /** The switch was turned on: takes what is showing now. Main thread. */
+    /**
+     * Takes what is showing now, because the switch was turned on. Main thread.
+     * If Android has not connected the listener, it is asked to do so.
+     */
     public static void turnedOn(Context context) {
         if (connected != null) connected.readAll();
         else requestRebind(new ComponentName(context, NotificationListener.class));
@@ -60,6 +68,7 @@ public final class NotificationListener extends NotificationListenerService {
         if (isWanted()) NotificationHistory.of(this).removed(removed.getKey());
     }
 
+    /** Gives the history everything that is showing. */
     private void readAll() {
         if (!isWanted()) return;
         try {
@@ -77,6 +86,7 @@ public final class NotificationListener extends NotificationListenerService {
         }
     }
 
+    /** True while the user allows notifications to be seen. */
     private boolean isWanted() {
         try {
             return Settings.get(this).isShared(Settings.Shared.NOTIFICATIONS);
@@ -85,7 +95,12 @@ public final class NotificationListener extends NotificationListenerService {
         }
     }
 
-    /** Null for what is not worth keeping: ongoing ones, progress bars, group summaries and those of this app. */
+    /**
+     * Takes the name of the app and the texts from a notification.
+     *
+     * @return {@code null} for what is not worth keeping: ongoing ones, progress bars, group summaries, empty ones and
+     * those of this app
+     */
     private NotificationHistory.Posted read(StatusBarNotification posted) {
         Notification notification = posted.getNotification();
         if (posted.isOngoing() || (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0
@@ -106,6 +121,7 @@ public final class NotificationListener extends NotificationListenerService {
         }
     }
 
+    /** The name the user knows, or the package if Android does not tell. */
     private String appName(String packageName) {
         String known = appNames.get(packageName);
         if (known != null) return known;

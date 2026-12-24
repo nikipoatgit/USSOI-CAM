@@ -15,7 +15,11 @@ import java.util.function.Consumer;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.Response;
 
-/** The shell an admin may open, if the user of this phone allows it. One at a time. Control thread only. */
+/**
+ * The shell an admin may open, if the user of this phone allows it. One at a time. Control thread only.
+ * {@code control.Session} creates one, and {@link RequestRouter} calls it for {@code open_shell}. A new shell ends the
+ * old one.
+ */
 public final class RemoteShell implements RequestRouter.Shell {
 
     private final Scheduler control;
@@ -23,7 +27,9 @@ public final class RemoteShell implements RequestRouter.Shell {
     private final Terminal.Launcher launcher;
     private final BiFunction<String, ServerSocket.Listener, ServerSocket> connector;
     private final Runnable onChange;
+    /** The shell, also while it opens, or {@code null}. */
     private ShellRun current;
+    /** The current shell is connected. */
     private boolean open;
 
     /**
@@ -36,6 +42,7 @@ public final class RemoteShell implements RequestRouter.Shell {
         this(control, allowed, () -> ShellProcess.start(context), connector, onChange);
     }
 
+    /** For tests, which have their own terminal. */
     RemoteShell(Scheduler control, BooleanSupplier allowed, Terminal.Launcher launcher,
                 BiFunction<String, ServerSocket.Listener, ServerSocket> connector, Runnable onChange) {
         this.control = control;
@@ -63,7 +70,11 @@ public final class RemoteShell implements RequestRouter.Shell {
         return open;
     }
 
-    /** Called regularly while connected, so that turning the setting off ends an open shell. */
+    /**
+     * Called regularly while connected, so that turning the setting off ends an open shell.
+     *
+     * @param slowLink true to send output slowly, because something more urgent waits for the network
+     */
     public void check(boolean slowLink) {
         if (current == null) return;
         current.setSlowLink(slowLink);
@@ -72,6 +83,7 @@ public final class RemoteShell implements RequestRouter.Shell {
         close();
     }
 
+    /** Ends the shell, if there is one. Returns at once; its thread releases everything. */
     public void close() {
         if (current == null) return;
         current.close();
@@ -79,6 +91,7 @@ public final class RemoteShell implements RequestRouter.Shell {
         setOpen(false);
     }
 
+    /** Calls {@link #onChange} if the result of {@link #isOpen} changes. */
     private void setOpen(boolean now) {
         if (open == now) return;
         open = now;
@@ -86,6 +99,10 @@ public final class RemoteShell implements RequestRouter.Shell {
         onChange.run();
     }
 
+    /**
+     * Brings the events of one shell to the control thread and answers its request exactly once. An old shell may still
+     * end after a new one has begun, so the run is compared with the current one.
+     */
     private final class Joined implements ShellRun.Listener {
         private final Consumer<Response> reply;
         private ShellRun run;

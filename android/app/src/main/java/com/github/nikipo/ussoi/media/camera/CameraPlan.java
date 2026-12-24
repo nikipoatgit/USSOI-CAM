@@ -7,19 +7,24 @@ import ussoi.v1.VideoConfig;
 
 /**
  * How one camera serves the stream, the recording, or both. The camera runs at the recording's rate
- * when there is one, and the stream drops frames down to its own.
+ * when there is one, and the stream drops frames down to its own. Immutable, and without Android code, so tests can
+ * use it. {@link CameraEngine} carries it out; the services call {@link #resolve} to refuse a request early.
  */
 public final class CameraPlan {
 
     /** Android sends the second output of a high-speed session only this many frames. */
     static final int HIGH_SPEED_STREAM_FPS = 30;
 
+    /** What the cameras can do. {@link CameraCatalog} answers it in the app. */
     public interface Capabilities {
+        /** Whether camera and encoder can do exactly this size and rate. False for an unknown camera. */
         boolean supports(String cameraId, int width, int height, int fps, boolean highSpeed);
     }
 
     public final String cameraId;
+    /** The rate the camera runs at, in frames per second. The stream may send fewer. */
     public final int fps;
+    /** The camera needs a constrained high-speed session, because a normal one cannot reach the rate. */
     public final boolean highSpeed;
     /** Both outputs are in use, so the stream must read the camera through a texture. */
     public final boolean shared;
@@ -36,7 +41,14 @@ public final class CameraPlan {
         this.streamHeight = streamHeight;
     }
 
-    /** Either argument may be null, but not both. */
+    /**
+     * Finds the way to run the camera for the given outputs. Either argument may be {@code null}, but not both.
+     * A normal session is preferred to a high-speed one.
+     *
+     * @param stream    size and rate the stream sends
+     * @param recording size and rate of the file
+     * @throws MediaException with a text for the operator, if the camera cannot do it or the two do not fit together
+     */
     public static CameraPlan resolve(VideoConfig stream, VideoConfig recording, Capabilities caps)
             throws MediaException {
         if (stream != null && recording != null) {

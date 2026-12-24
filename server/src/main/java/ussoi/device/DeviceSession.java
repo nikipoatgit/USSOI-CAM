@@ -44,17 +44,24 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * One phone and the browsers that watch it. All state belongs to one event loop: public methods may be
- * called from any thread and only hand over to it.
+ * One phone and the browsers that watch it. It passes messages between them, checks what each may do, and keeps the
+ * last known state of the phone, also while it is offline.
+ *
+ * <p>{@link Devices} creates it. All state belongs to one event loop: public methods may be called from any thread and
+ * only hand over to it.
  */
 public final class DeviceSession {
+    /** How long the phone may take to answer a request. */
     private static final int REQUEST_TIMEOUT_S = 10;
+    /** Longest request id a browser may use, in characters. */
     private static final int MAX_REQUEST_ID = 64;
-    /** Phones send a reading every 2 s. More than this is not stored. */
+    /**
+     * Shortest time between two stored readings. Phones send one every 2 s. More than one in this time is not stored.
+     */
     private static final long TELEMETRY_LOG_MS = 1_000;
     private static final Logger log = LoggerFactory.getLogger("ussoi.Device");
 
-    /** Why a request does not go to the phone. */
+    /** Why a request does not go to the phone. The message is shown to the user. It carries no stack trace. */
     private static final class Refusal extends Exception {
         final ErrorCode code;
 
@@ -74,20 +81,31 @@ public final class DeviceSession {
 
     private final DeviceLink link = new DeviceLink();
     private final PendingRequests pending = new PendingRequests();
-    /** What the server itself asked the phone for, by request id. */
+    /** What the server itself asked the phone for, by request id. See {@link #ask}. */
     private final Map<String, CompletableFuture<Optional<String>>> asked = new HashMap<>();
+    /** The connected browsers by peer id. */
     private final Map<String, Browser> browsers = new LinkedHashMap<>();
+    /** Last stored name of each tunnel, by tunnel id. It avoids a database write for each state. */
     private final Map<String, String> tunnelNames = new HashMap<>();
+    /** The control socket of the phone, or {@code null} while it is offline. */
     private Peer phone;
-    /** Encrypts the ICE servers for the phone. Null until its hello. */
+    /** Public key that encrypts the ICE servers for the phone. {@code null} until its hello. */
     private ByteString phoneKey;
+    /** Last hello of the phone without its key, or {@code null} if there was none. */
     private DeviceHello hello;
+    /** Last state of the phone, or {@code null} if there was none. */
     private DeviceState state;
+    /**
+     * Stream owner that the phone was already told is gone, so that it is told once for each connection. Empty if none.
+     */
     private String orphanedOwner = "";
+    /** True after an admin removed the phone. New connections are then refused. */
     private boolean removed;
     private long telemetryLoggedAt;
+    /** Copy of the link state that other threads may read. */
     private volatile boolean online;
 
+    /** Starts offline, with the hello and state stored for this phone. Stored data that cannot be read is ignored. */
     DeviceSession(DeviceStore.Device device, EventExecutor loop, DeviceStore store, Tunnels tunnels,
                   IceServers ice, EventLog events, TelemetryLog telemetry) {
         this.deviceId = device.deviceId();
@@ -105,16 +123,23 @@ public final class DeviceSession {
         }
     }
 
+    /** True while the control socket of the phone is open. May be called from any thread. */
     public boolean online() {
         return online;
     }
 
+    /** The browsers connected at this moment, as a copy. The future completes on the event loop of the session. */
     public CompletableFuture<List<Browser>> browsers() {
         return CompletableFuture.supplyAsync(() -> List.copyOf(browsers.values()), loop);
     }
 
     // ---- Phone ----
 
+    /**
+     * The control socket of the phone opened. It replaces an older one, whose open requests then fail.
+     *
+     * @param peer the authenticated phone. The same object must be given to the other phone methods
+     */
     public void phoneConnected(Peer peer) {
         loop.execute(() -> {
             if (removed) {
@@ -134,6 +159,7 @@ public final class DeviceSession {
         });
     }
 
+    /** The control socket of the phone closed. Ignored if a newer connection has replaced it. */
     public void phoneDisconnected(Peer peer) {
         loop.execute(() -> {
             if (peer != phone) return;
@@ -145,6 +171,10 @@ public final class DeviceSession {
         });
     }
 
+    /**
+     * Handles one message of the phone. Everything before DeviceHello is ignored, and so are messages of a replaced
+     * connection and those that a phone may not send.
+     */
     public void fromPhone(Peer peer, Envelope envelope) {
         loop.execute(() -> {
             if (peer != phone) return;
@@ -165,6 +195,7 @@ public final class DeviceSession {
         });
     }
 
+    /** Keeps the key in memory only. It is taken out before the hello is stored or passed on. */
     private void onHello(Envelope envelope) {
         transition(DeviceLink.Event.HELLO, "device_hello, app " + Text.clean(envelope.getDeviceHello().getAppVersion(), 20));
         phoneKey = envelope.getDeviceHello().getIceKey();
@@ -185,6 +216,7 @@ public final class DeviceSession {
         releaseOrphanedStream();
     }
 
+    /** Stores tunnels that are new or have another name. */
     private void registerTunnels() {
         for (TunnelState tunnel : state.getTunnelsList()) {
             String name = Text.clean(tunnel.getName(), 64);
@@ -194,7 +226,10 @@ public final class DeviceSession {
         }
     }
 
-    /** The owner may have left while the phone was offline or the server was down; nobody else would tell it. */
+    /**
+     * Tells the phone if the owner of its stream is no longer connected. The owner may have left while the phone was
+     * offline or the server was down; nobody else would tell it.
+     */
     private void releaseOrphanedStream() {
         StreamState stream = state.getStream();
         String owner = stream.getOwnerPeerId();
@@ -208,6 +243,7 @@ public final class DeviceSession {
         sendPeerGone(owner);
     }
 
+    /** Sends the reading to the browsers and logs it, at most once in {@link #TELEMETRY_LOG_MS}. */
     private void onTelemetry(Envelope envelope) {
         broadcast(envelope);
         long now = System.currentTimeMillis();
@@ -216,6 +252,7 @@ public final class DeviceSession {
         telemetry.add(deviceId, now, envelope.getTelemetry());
     }
 
+    /** Sends the event to the browsers. Warnings and errors also go to the log. */
     private void onEvent(Envelope envelope) {
         DeviceEvent event = envelope.getDeviceEvent();
         String rid = PendingRequests.originalId(event.getRequestId());
@@ -230,6 +267,10 @@ public final class DeviceSession {
         broadcast(envelope.toBuilder().setDeviceEvent(event.toBuilder().setRequestId(rid)).build());
     }
 
+    /**
+     * Logs the result, then passes the answer to whoever waits for it: the server itself or one or more browsers. Each
+     * browser gets it with its own request id.
+     */
     private void onResponse(Envelope envelope) {
         String phoneId = envelope.getRequestId();
         // Also if the browser that asked has left meanwhile.
@@ -260,6 +301,7 @@ public final class DeviceSession {
         }
     }
 
+    /** Passes signalling to the one browser it is meant for. */
     private void onPhoneSignal(Envelope envelope) {
         Browser browser = browsers.get(envelope.getPeerId());
         if (browser != null) browser.peer().send(envelope);
@@ -267,10 +309,13 @@ public final class DeviceSession {
     }
 
     /**
-     * Sends a request of the server itself, such as open_shell. Gives why the phone did not do it, or empty once it is
-     * ready.
+     * Sends a request of the server itself, such as open_shell. Browsers may not send these.
      *
-     * @param register makes what is opened known to the server, just before the phone hears of it
+     * @param userId the admin on whose behalf it is sent, for the log
+     * @param register makes what is opened known to the server, just before the phone hears of it. It runs on the event
+     *     loop of the session, and not at all if the phone is offline
+     * @return why the phone did not do it, as text for people, or empty once it is ready. It never fails and is
+     *     answered within the time of {@link #REQUEST_TIMEOUT_S}
      */
     public CompletableFuture<Optional<String>> ask(Request request, String userId, Runnable register) {
         CompletableFuture<Optional<String>> answer = new CompletableFuture<>();
@@ -292,6 +337,7 @@ public final class DeviceSession {
         return answer;
     }
 
+    /** Ends a request of the server with a problem, unless it is already answered. */
     private void askFailed(String rid, String problem) {
         if (!asked.containsKey(rid)) return;
         events.setResult(deviceId, rid, problem);
@@ -305,6 +351,10 @@ public final class DeviceSession {
 
     // ---- Browsers ----
 
+    /**
+     * Adds a browser and greets it with the last known hello and state of the phone. The caller has checked that its
+     * user may see this phone.
+     */
     public void browserConnected(Browser browser) {
         loop.execute(() -> {
             if (removed) {
@@ -317,6 +367,7 @@ public final class DeviceSession {
         });
     }
 
+    /** Removes a browser. The phone is told, so that it ends a stream which this browser owns. */
     public void browserDisconnected(Browser browser) {
         loop.execute(() -> {
             if (browsers.remove(browser.peerId()) == null) return;
@@ -326,6 +377,7 @@ public final class DeviceSession {
         });
     }
 
+    /** Handles one message of a browser: a request or signalling. Anything else is ignored. */
     public void fromBrowser(Browser browser, Envelope envelope) {
         loop.execute(() -> {
             if (!browsers.containsKey(browser.peerId())) return;
@@ -337,6 +389,7 @@ public final class DeviceSession {
         });
     }
 
+    /** Forwards the request, or answers it with an error. Every request gets exactly one response. */
     private void onRequest(Browser browser, Envelope envelope) {
         String command = commandName(envelope.getRequest());
         try {
@@ -346,6 +399,12 @@ public final class DeviceSession {
         }
     }
 
+    /**
+     * Checks a request and sends it to the phone under an id that is unique there. For a start_stream it also chooses
+     * the ICE servers and encrypts them, once for the browser and once for the phone.
+     *
+     * @throws Refusal if the request must not go to the phone
+     */
     private void forward(Browser browser, Envelope envelope, String command) throws Refusal {
         String rid = envelope.getRequestId();
         Request request = envelope.getRequest();
@@ -372,6 +431,7 @@ public final class DeviceSession {
         phone.send(forPhone.setPeerId(browser.peerId()).setRequestId(added.phoneId()).build());
     }
 
+    /** Checks the request id, the command, the role of the user and that the phone is online. */
     private void check(Browser browser, String rid, Request request) throws Refusal {
         if (rid.isEmpty() || !rid.equals(Text.clean(rid, MAX_REQUEST_ID))) {
             throw new Refusal(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "The request has no valid request_id.");
@@ -388,6 +448,10 @@ public final class DeviceSession {
         if (phone == null) throw new Refusal(ErrorCode.ERROR_CODE_DEVICE_OFFLINE, "The phone is offline.");
     }
 
+    /**
+     * Gives the ICE servers for the TURN choice of the browser. It refuses a choice that is not valid or no longer
+     * exists.
+     */
     private IceServers.Choice choose(StartStream start, Browser browser) throws Refusal {
         if (phoneKey == null) {
             throw new Refusal(ErrorCode.ERROR_CODE_DEVICE_OFFLINE, "The phone is still connecting. Try again.");
@@ -399,7 +463,11 @@ public final class DeviceSession {
                 "A TURN server you chose was removed. Choose again under Network."));
     }
 
-    /** The start_stream as the phone gets it. What the browser wrote in the fields of the server does not count. */
+    /**
+     * The start_stream as the phone gets it. What the browser wrote in the fields of the server does not count.
+     *
+     * @param phoneId the request id that the phone sees. It is part of the encryption
+     */
     private StartStream forPhone(Browser browser, StartStream start, IceServers.Choice choice, String phoneId) throws Refusal {
         ByteString box;
         try {
@@ -414,6 +482,14 @@ public final class DeviceSession {
                 .setTakeOver(start.getTakeOver() && browser.role() == Role.ADMIN).build();
     }
 
+    /**
+     * Encrypts the ICE servers for one receiver.
+     *
+     * @param key public key of the receiver
+     * @param purpose the additional data of the box, as in proto/README.md
+     * @param code error code of the refusal if the key cannot be used
+     * @param message text of that refusal
+     */
     private static ByteString seal(ByteString key, String purpose, IceServers.Choice choice, ErrorCode code, String message)
             throws Refusal {
         byte[] servers = ussoi.v1.IceServers.newBuilder().addAllServers(choice.servers()).build().toByteArray();
@@ -424,6 +500,7 @@ public final class DeviceSession {
         }
     }
 
+    /** Answers everyone who still waits for this request with an error. Does nothing if it was answered. */
     private void onTimeout(String phoneId) {
         List<Pending> waiting = pending.take(phoneId);
         if (waiting == null) return;
@@ -432,11 +509,12 @@ public final class DeviceSession {
         }
     }
 
-    /** The proto field name, for logs. */
+    /** The proto field name of the command, such as {@code start_stream}, for logs. */
     static String commandName(Request request) {
         return request.getCmdCase().name().toLowerCase(Locale.ROOT);
     }
 
+    /** Passes signalling to the phone. Viewers may not send any. */
     private void onBrowserSignal(Browser browser, Envelope envelope) {
         if (!browser.role().atLeast(Role.OPERATOR)) {
             log.warn("{}: signal from viewer {}, ignored", deviceId, browser.peerId());
@@ -449,7 +527,9 @@ public final class DeviceSession {
 
     // ---- Both ----
 
-    /** A new greeting brings the new names. It does not disturb a stream. */
+    /**
+     * Greets all browsers again, because a greeting brings the names of the TURN servers. It does not disturb a stream.
+     */
     void turnServersChanged() {
         loop.execute(() -> browsers.values().forEach(this::greetBrowser));
     }
@@ -458,6 +538,7 @@ public final class DeviceSession {
         phone.send(envelope().setServerHello(ServerHello.newBuilder().setServerVersion(Version.SERVER)).build());
     }
 
+    /** Sends a full snapshot: role, peer id, TURN servers to choose from, and what is known of the phone. */
     private void greetBrowser(Browser browser) {
         ServerHello.Builder greeting = ServerHello.newBuilder()
                 .setServerVersion(Version.SERVER)
@@ -471,7 +552,7 @@ public final class DeviceSession {
         browser.peer().send(envelope().setPeerId(browser.peerId()).setServerHello(greeting).build());
     }
 
-    /** The device was deleted. Nothing may use this session afterwards. */
+    /** The phone was deleted by an admin. Closes all its control sockets. Nothing may use this session afterwards. */
     void remove() {
         loop.execute(() -> {
             removed = true;
@@ -482,6 +563,7 @@ public final class DeviceSession {
         });
     }
 
+    /** Applies an event to the link. Logs it, and tells the browsers when the phone goes online or offline. */
     private void transition(DeviceLink.Event event, String reason) {
         DeviceLink.State old = link.state();
         if (!link.on(event)) {
@@ -495,6 +577,7 @@ public final class DeviceSession {
         broadcast(envelope().setDeviceOnline(DeviceOnline.newBuilder().setOnline(online)).build());
     }
 
+    /** Stores the last hello and state, for browsers that come while the phone is offline or after a restart. */
     private void save() {
         store.saveSeen(deviceId, hello == null ? null : hello.toByteArray(), state == null ? null : state.toByteArray())
                 .whenComplete((ok, e) -> {
@@ -502,27 +585,32 @@ public final class DeviceSession {
                 });
     }
 
+    /** Sends a push to all browsers. It is encoded once and the bytes are shared. */
     private void broadcast(Envelope envelope) {
         if (browsers.isEmpty()) return;
         byte[] push = envelope.toBuilder().clearPeerId().clearRequestId().build().toByteArray();
         for (Browser browser : browsers.values()) browser.peer().send(push);
     }
 
+    /** Tells the phone that a browser left. Call it only while the phone is connected. */
     private void sendPeerGone(String peerId) {
         phone.send(envelope().setPeerId(peerId).setPeerGone(PeerGone.getDefaultInstance()).build());
     }
 
+    /** Answers every open request, of browsers and of the server, with this problem. */
     private void failAllPending(String message) {
         for (Pending p : pending.takeAll()) answerError(p, ErrorCode.ERROR_CODE_DEVICE_OFFLINE, message);
         for (String rid : List.copyOf(asked.keySet())) askFailed(rid, message);
     }
 
+    /** Logs the problem as the result of the command and answers the browser, if it is still there. */
     private void answerError(Pending p, ErrorCode code, String message) {
         if (!p.command().equals(PendingRequests.GET_INFO)) events.setResult(deviceId, p.requestId(), message);
         Browser asker = browsers.get(p.peerId());
         if (asker != null) refuse(asker, p.requestId(), p.command(), code, message);
     }
 
+    /** Sends an error response to a browser and logs it. */
     private void refuse(Browser browser, String rid, String command, ErrorCode code, String message) {
         // Browsers also use get_info to test a silent connection, every 15 s while the phone is offline.
         Level level = command.equals(PendingRequests.GET_INFO) ? Level.DEBUG : Level.WARN;
@@ -532,6 +620,7 @@ public final class DeviceSession {
                 .build());
     }
 
+    /** A new envelope with the protocol version set. */
     private static Envelope.Builder envelope() {
         return Envelope.newBuilder().setProtocolVersion(Version.PROTOCOL);
     }

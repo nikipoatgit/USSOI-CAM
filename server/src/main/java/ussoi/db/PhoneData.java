@@ -27,8 +27,11 @@ import java.util.concurrent.CompletableFuture;
  * that is made after it, because the database does one thing after the other.
  */
 public final class PhoneData {
+    /** The content of one folder, a {@code Folder}. This and the next two are the kinds of a saved list. */
     public static final String FOLDER = "folder";
+    /** All contacts, a {@code ContactList}. */
     public static final String CONTACTS = "contacts";
+    /** All conversations without their messages, a {@code ConversationList}. */
     public static final String CONVERSATIONS = "conversations";
     private static final String MESSAGE = "message";
     private static final String NOTIFICATION = "notification";
@@ -36,11 +39,15 @@ public final class PhoneData {
     private static final int MAX_FOLDERS = 2_000;
     private static final Logger log = LoggerFactory.getLogger(PhoneData.class);
 
-    /** data is the protobuf message of the list, fingerprint the one that the phone made. */
+    /**
+     * A list as it was last seen. data is the protobuf message of the list, fingerprint the one that the phone made,
+     * and savedAt the time in ms since 1970 when the phone last sent or confirmed it.
+     */
     public record SavedList(byte[] data, byte[] fingerprint, long savedAt) {}
 
-    /** A place in a list by time. */
+    /** A place in a list by time. Entries with the same time are in the order of their ids. */
     public record Place(long at, long id) {
+        /** Starts a list at its newest entry. */
         public static final Place NEWEST = new Place(Long.MAX_VALUE, Long.MAX_VALUE);
     }
 
@@ -50,7 +57,12 @@ public final class PhoneData {
         this.db = db;
     }
 
-    /** @param key the path of a folder, else empty */
+    /**
+     * Saves a list in place of the one before. Conversations that are no longer on the phone stay in the saved list.
+     *
+     * @param kind {@link #FOLDER}, {@link #CONTACTS} or {@link #CONVERSATIONS}
+     * @param key the path of a folder, else empty
+     */
     public void saveList(String deviceId, String kind, String key, byte[] data, byte[] fingerprint) {
         save(c -> {
             byte[] kept = kind.equals(CONVERSATIONS) ? withDeleted(c, deviceId, data) : data;
@@ -66,12 +78,13 @@ public final class PhoneData {
         });
     }
 
-    /** The phone says that a saved list is still right. */
+    /** Gives a saved list a new time, because the phone says that it is still right. */
     public void confirmList(String deviceId, String kind, String key) {
         save(c -> Sql.update(c, "UPDATE saved_lists SET saved_at=? WHERE device_id=? AND kind=? AND key=?",
                 System.currentTimeMillis(), deviceId, kind, key));
     }
 
+    /** Saves messages. One that is there already is replaced if it has changed. */
     public void saveMessages(String deviceId, List<TextMessage> messages) {
         save(c -> {
             for (TextMessage m : messages) {
@@ -80,11 +93,16 @@ public final class PhoneData {
         });
     }
 
+    /** Saves one notification, with whether it is showing on the phone. */
     public void saveNotification(String deviceId, Notification notification) {
         save(c -> put(c, deviceId, notification));
     }
 
-    /** @param last then all others than the showing ones have been dismissed */
+    /**
+     * Saves a part of the notifications that the phone sends.
+     *
+     * @param last true for the last part: then all others than the showing ones have been dismissed
+     */
     public void saveNotifications(String deviceId, NotificationList list, boolean last) {
         save(c -> {
             for (Notification notification : list.getNotificationsList()) put(c, deviceId, notification);
@@ -99,32 +117,50 @@ public final class PhoneData {
         });
     }
 
+    /**
+     * Gives a saved list, empty if it was never seen.
+     *
+     * @param key the path of a folder, else empty
+     */
     public CompletableFuture<Optional<SavedList>> list(String deviceId, String kind, String key) {
         return db.call(c -> Sql.one(c, rs -> new SavedList(rs.getBytes(1), rs.getBytes(2), rs.getLong(3)),
                 "SELECT data,fingerprint,saved_at FROM saved_lists WHERE device_id=? AND kind=? AND key=?", deviceId, kind, key));
     }
 
-    /** Newest first. */
+    /**
+     * Gives messages of a conversation, newest first.
+     *
+     * @param before only older ones than this, {@link Place#NEWEST} for the first part
+     */
     public CompletableFuture<List<TextMessage>> messages(String deviceId, long conversationId, Place before, int limit) {
         return db.call(c -> items(c, deviceId, MESSAGE, conversationId, before, limit,
                 (data, showing) -> TextMessage.parseFrom(data)));
     }
 
-    /** Newest first. */
+    /**
+     * Gives notifications, newest first.
+     *
+     * @param before only older ones than this, {@link Place#NEWEST} for the first part
+     */
     public CompletableFuture<List<Notification>> notifications(String deviceId, Place before, int limit) {
         return db.call(c -> items(c, deviceId, NOTIFICATION, 0, before, limit,
                 (data, showing) -> Notification.parseFrom(data).toBuilder().setShowing(showing).build()));
     }
 
-    /** The one with the highest id, from which the phone goes on. */
+    /** Gives the message with the highest id, from which the phone goes on. */
     public CompletableFuture<Optional<Place>> lastMessage(String deviceId) {
         return last(deviceId, MESSAGE);
     }
 
+    /** Gives the notification with the highest id, from which the phone goes on. */
     public CompletableFuture<Optional<Place>> lastNotification(String deviceId) {
         return last(deviceId, NOTIFICATION);
     }
 
+    /**
+     * Deletes all that is saved of a phone, also from the write-ahead log. End the browsing first, else what is on its
+     * way is saved again.
+     */
     public CompletableFuture<Void> forget(String deviceId) {
         return db.callAtomic(c -> {
             Sql.update(c, "DELETE FROM saved_lists WHERE device_id=?", deviceId);
@@ -140,10 +176,12 @@ public final class PhoneData {
         void run(Connection c) throws SQLException;
     }
 
+    /** Turns a stored entry back into its message. */
     private interface Reader<T> {
         T read(byte[] data, boolean showing) throws InvalidProtocolBufferException;
     }
 
+    /** Runs a change in one transaction. A failure is only logged, because nobody waits for it. */
     private void save(Change change) {
         db.callAtomic(c -> {
             change.run(c);
@@ -185,7 +223,12 @@ public final class PhoneData {
                 deviceId, kind));
     }
 
-    /** Adds the saved conversations that the phone does not have any more. */
+    /**
+     * Adds the saved conversations that the phone does not have any more.
+     *
+     * @param fresh the {@code ConversationList} from the phone, whose entries win over the saved ones
+     * @return the joined list, newest first
+     */
     private static byte[] withDeleted(Connection c, String deviceId, byte[] fresh) throws SQLException {
         Optional<byte[]> old = Sql.one(c, rs -> rs.getBytes(1),
                 "SELECT data FROM saved_lists WHERE device_id=? AND kind=? AND key=''", deviceId, CONVERSATIONS);

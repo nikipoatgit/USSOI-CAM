@@ -8,11 +8,19 @@ import ui from '../../../ui/ui.module.css'
 
 const Browser = lazy(() => import('./Browser.jsx'))
 
-/** Files of one phone, and with PERSONAL_DATA its messages, notifications and contacts. The password holds until this is closed. */
+/**
+ * Files of one phone, and with PERSONAL_DATA its messages, notifications and contacts. The password holds until this is
+ * closed. Admins can also delete here what the server saved from the phone.
+ *
+ * @param {object} props
+ * @param {{deviceId: string, name: string}} props.device
+ * @param {function(): void} props.onClose
+ */
 export default function Data({ device, onClose }) {
   // { browseId, problem }, where the problem is why the phone did not open it.
   const [opened, setOpened] = useState(null)
   const [failed, setFailed] = useState(null)
+  /** Deletes everything the server saved from this phone, after a question. Nothing on the phone changes. */
   const forget = async () => {
     const lost = PERSONAL_DATA ? ' Messages and notifications that are no longer on the phone are lost.' : ''
     if (!window.confirm(`Delete everything that was saved from this phone?${lost}`)) return

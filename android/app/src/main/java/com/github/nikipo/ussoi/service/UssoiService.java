@@ -23,31 +23,46 @@ import java.util.Collections;
 
 import ussoi.v1.DeviceState;
 
-/** Keeps one {@link Session} running in the foreground. Everything here runs on the main thread. */
+/**
+ * Keeps one {@link Session} running in the foreground. Everything here runs on the main thread.
+ * Use the static methods; each sends a command to {@link #onStartCommand}. The service lives until its session has
+ * ended, and the screens follow it through {@link SessionStatus}.
+ */
 public final class UssoiService extends Service {
 
     static final String ACTION_STOP = "stop";
+    /** The user pressed Start. */
     private static final String ACTION_START = "start";
+    /** A visible app goes on with an earlier run. */
     private static final String ACTION_RESUME = "resume";
+    /** {@link StayConnected} goes on with an earlier run from the background. */
     private static final String ACTION_RESTART = "restart";
+    /** More foreground types may be allowed. */
     private static final String ACTION_REFRESH = "refresh";
     /** How long WakeActivity may take before the operator is told that the camera is blocked. */
     private static final long WAKE_LIMIT_MS = 10_000;
 
+    /** True while the service object exists. */
     private static boolean running;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private ServiceNotification notification;
     private PowerManager.WakeLock wakeLock;
+    /** The running session, or {@code null}. It stays set until the session reports STOPPED. */
     private Session session;
     private boolean stopping;
+    /** A start came during a stop, so a new session follows the old one. */
     private boolean startAgain;
+    /** The server refused the phone, so nothing may start again by itself. */
     private boolean refused;
+    /** Android blocks camera, sound and location, because the start came from the background. */
     private boolean limited;
     private State state = State.IDLE;
+    /** The last problem in plain words, or empty. */
     private String problem = "";
     private DeviceState device = DeviceState.getDefaultInstance();
 
+    /** Starts a new run, after the user pressed Start. During a stop it runs afterwards. */
     public static void start(Context context) {
         ContextCompat.startForegroundService(context, new Intent(context, UssoiService.class).setAction(ACTION_START));
     }
@@ -57,7 +72,11 @@ public final class UssoiService extends Service {
         ContextCompat.startForegroundService(context, new Intent(context, UssoiService.class).setAction(ACTION_RESUME));
     }
 
-    /** The same from the background. */
+    /**
+     * The same as {@link #resume}, from the background.
+     *
+     * @throws IllegalStateException if Android does not allow a start from the background
+     */
     static void restart(Context context) {
         ContextCompat.startForegroundService(context, new Intent(context, UssoiService.class).setAction(ACTION_RESTART));
     }
@@ -67,7 +86,7 @@ public final class UssoiService extends Service {
         return running;
     }
 
-    /** Call only while the service runs. */
+    /** Ends the session and then the service. Call only while the service runs. */
     public static void stop(Context context) {
         context.startService(new Intent(context, UssoiService.class).setAction(ACTION_STOP));
     }
@@ -112,6 +131,12 @@ public final class UssoiService extends Service {
         return session == null || stopping ? START_NOT_STICKY : START_STICKY;
     }
 
+    /**
+     * Enters the foreground and starts a session, unless one runs already.
+     *
+     * @param afterProcessEnd whether it goes on with an earlier run, so that its open tunnels open again
+     * @param fromBackground  whether no screen of the app is visible
+     */
     private void startSession(boolean afterProcessEnd, boolean fromBackground) {
         // Must come first in every case: Android ends an app that starts a foreground service without it.
         if (!enterForeground()) {
@@ -155,6 +180,10 @@ public final class UssoiService extends Service {
         if (limited) regainCamera();
     }
 
+    /**
+     * Tries to get camera, sound and location back by showing {@link WakeActivity} for a moment.
+     * Tells the operator if that has not helped after {@link #WAKE_LIMIT_MS}.
+     */
     private void regainCamera() {
         if (StayConnected.mayShowScreen(this)) {
             startActivity(new Intent(this, WakeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -211,6 +240,7 @@ public final class UssoiService extends Service {
         }
     }
 
+    /** The session has released everything: start the waiting run, or end the service. */
     private void onSessionEnded() {
         session = null;
         stopping = false;
@@ -233,6 +263,7 @@ public final class UssoiService extends Service {
         StayConnected.unwatch(this);
     }
 
+    /** Ends the service without a session and shows the reason. */
     private void end(String reason) {
         AppLog.w("service", "ended: " + reason);
         SessionStatus.publish(State.STOPPED, reason, device);
@@ -240,12 +271,18 @@ public final class UssoiService extends Service {
         leave();
     }
 
+    /** Lets the phone sleep, removes the notification and ends the service. */
     private void leave() {
         if (wakeLock.isHeld()) wakeLock.release();
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
 
+    /**
+     * Tells Android that this is a foreground service, with as many types as it allows. Sets {@link #limited}.
+     *
+     * @return false if Android refuses even the types that are allowed from the background
+     */
     private boolean enterForeground() {
         limited = !tryForeground(ForegroundTypes.allowed(this));
         // From the background Android refuses camera, microphone and location. Serial tunnels still work, and

@@ -10,13 +10,16 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Closes a connection whose request does not arrive completely in time. A client that sends one byte now and then never
- * looks idle, but its unfinished request takes memory. It stands before the HTTP decoder and is removed for a WebSocket.
+ * looks idle, but its unfinished request takes memory. It stands before the HTTP decoder and is removed for a
+ * WebSocket. There is one for each connection, used only on its event loop.
  */
 public final class RequestDeadline extends ChannelInboundHandlerAdapter {
+    /** The time for a whole request, counted from its first bytes. */
     public static final long LIMIT_MS = 15_000;
     private static final Logger log = LoggerFactory.getLogger(RequestDeadline.class);
 
     private final long limitMs;
+    /** Null while no request is on its way. */
     private Future<?> deadline;
 
     public RequestDeadline(long limitMs) {
@@ -34,6 +37,7 @@ public final class RequestDeadline extends ChannelInboundHandlerAdapter {
         ctx.fireChannelRead(bytes);
     }
 
+    /** Stops the clock. {@link HttpHandler} calls it for each complete request. */
     void requestComplete() {
         if (deadline != null) deadline.cancel(false);
         deadline = null;

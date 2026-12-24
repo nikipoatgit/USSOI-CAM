@@ -5,16 +5,24 @@ public final class CloseCodes {
 
     /** Not a real code: the connection broke without one. */
     static final int LOST = 0;
+    /** A normal end. The app uses it to close its own sockets. */
     static final int NORMAL = 1000;
+    /** The device token is not valid. Log in again. */
     public static final int TOKEN_INVALID = 4401;
+    /** The server does not know this phone, tunnel or shell. */
     public static final int UNKNOWN = 4404;
+    /** A newer connection took the place of this one. Do not reconnect. */
     public static final int REPLACED = 4409;
+    /** App and server have different protocol versions. Do not reconnect. */
     public static final int WRONG_VERSION = 4426;
 
     private CloseCodes() {
     }
 
-    /** A proxy or the server may refuse the upgrade instead of closing the socket. */
+    /**
+     * The close code with the same meaning as an HTTP status, or {@link #LOST}. A proxy or the server may refuse the
+     * upgrade instead of closing the socket.
+     */
     static int fromHttpStatus(int status) {
         switch (status) {
             case 401:

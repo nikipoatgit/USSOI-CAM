@@ -16,7 +16,11 @@ public final class SessionCookie {
         return secure ? "__Host-session" : "session";
     }
 
-    /** The token, or an empty string. */
+    /**
+     * The login token from the request, or an empty string.
+     *
+     * @param secure whether the request came over HTTPS, see {@link Client#secure}
+     */
     static String read(HttpRequest request, boolean secure) {
         String header = request.headers().get(HttpHeaderNames.COOKIE);
         if (header == null) return "";
@@ -24,6 +28,12 @@ public final class SessionCookie {
                 .filter(c -> c.name().equals(name(secure))).map(c -> c.value()).findFirst().orElse("");
     }
 
+    /**
+     * The Set-Cookie value for a login. Scripts cannot read the cookie, and other sites cannot make the browser send
+     * it.
+     *
+     * @param secure whether the request came over HTTPS
+     */
     public static String set(String token, long maxAgeSeconds, boolean secure) {
         DefaultCookie cookie = new DefaultCookie(name(secure), token);
         cookie.setPath("/");
@@ -34,6 +44,7 @@ public final class SessionCookie {
         return ServerCookieEncoder.STRICT.encode(cookie);
     }
 
+    /** The Set-Cookie value that deletes the login cookie. */
     public static String clear(boolean secure) {
         return set("", 0, secure);
     }

@@ -14,7 +14,10 @@ import org.webrtc.VideoFrame;
 import org.webrtc.VideoFrameDrawer;
 import org.webrtc.VideoSink;
 
-/** Draws relayed frames into an encoder's input surface. Used and released on the relay's GL thread. */
+/**
+ * Draws relayed frames into an encoder's input surface. Used and released on the relay's GL thread.
+ * {@link H264UdpPath} creates it when the camera can no longer write into the encoder directly.
+ */
 final class EncoderSink implements VideoSink {
     private final EglBase.Context sharedContext;
     private final Surface target;
@@ -24,6 +27,12 @@ final class EncoderSink implements VideoSink {
     private VideoFrameDrawer drawer;
     private boolean failed;
 
+    /**
+     * Creates no GL objects yet: they are made with the first frame, on the GL thread.
+     * @param sharedContext the context that owns the textures of the frames
+     * @param target the encoder's input surface; the encoder releases it
+     * @param onFailure runs once, on the GL thread, if drawing fails. Later frames are ignored
+     */
     EncoderSink(EglBase.Context sharedContext, Surface target, Runnable onFailure) {
         this.sharedContext = sharedContext;
         this.target = target;
@@ -47,6 +56,7 @@ final class EncoderSink implements VideoSink {
         });
     }
 
+    /** Frees the GL objects. Must run on the relay's GL thread, after the last frame. */
     void release() {
         if (egl == null) return;
         withOwnContext(() -> {
@@ -71,7 +81,10 @@ final class EncoderSink implements VideoSink {
         egl.createSurface(target);
     }
 
-    /** The texture helper on this thread needs its own context current for the next camera frame. */
+    /**
+     * Runs work that changes the current GL context, and puts the old one back.
+     * The texture helper on this thread needs its own context current for the next camera frame.
+     */
     private static void withOwnContext(Runnable work) {
         EGLDisplay display = EGL14.eglGetCurrentDisplay();
         EGLSurface draw = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW);

@@ -26,19 +26,30 @@ import ussoi.v1.VideoConfig;
 /**
  * Writes one recording. Files can be slow, so everything runs on the recorder's own thread and results
  * go to the media thread. Long recordings continue in a new file before the 4 GB limit of MP4.
+ * {@link RecordingService} makes one for each recording and calls {@link #prepare}, {@link #start} and {@link #finish}
+ * in this order. {@code finish} must always be called, because it ends the thread.
  */
 final class Recorder {
+    /** What happens without a request. Called on the media thread. */
     interface Listener {
+        /** The recorder stopped by itself. The caller must still call {@link #finish}. */
         void onRecorderFault(Error error);
 
+        /**
+         * A file is complete. Long recordings report several.
+         *
+         * @param name the name asked for, without a folder
+         */
         void onFileSaved(String name);
     }
 
+    /** Receives the result of {@link #prepare} on the media thread. */
     interface Prepared {
         /** Exactly one argument is null. */
         void done(Surface surface, Error error);
     }
 
+    /** One file of the recording, open for writing. */
     private static final class Part {
         final DocumentFile document;
         final ParcelFileDescriptor descriptor;
@@ -52,11 +63,13 @@ final class Recorder {
     }
 
     private static final String COMPONENT = "recorder";
+    /** A little below the 4 GB limit of MP4. */
     private static final long MAX_FILE_BYTES = 3_900_000_000L;
     /** An unfinished file above this size may hold video worth repairing, so it is kept. */
     private static final long LEFTOVER_BYTES = 64 * 1024;
     /** A recorder that is stopped sooner may not have received its first frame yet. */
     private static final long FIRST_FRAME_MS = 1_000;
+    /** From this rate on the encoder must be told how fast it has to run. */
     private static final int HIGH_SPEED_FPS = 100;
     private static final int AUDIO_SAMPLE_RATE = 48_000;
     private static final int AUDIO_BITRATE = 128_000;
@@ -74,11 +87,20 @@ final class Recorder {
     // Recorder thread only.
     private MediaRecorder recorder;
     private Part part;
+    /** The file that takes over when the current one is full, or {@code null}. */
     private Part nextPart;
     private boolean started;
+    /** Time since boot, not the time of day. */
     private long startedAtMs;
     private int partNumber;
 
+    /**
+     * Starts the thread, but opens nothing yet.
+     *
+     * @param folder the videos folder, or {@code null} from it if there is none; asked on the recorder thread
+     * @param mode   first word of the file name, from {@link RecordingName#mode}
+     * @param media  handler of the media thread, where all results go
+     */
     Recorder(Context context, Supplier<DocumentFile> folder, String mode, VideoConfig video, boolean audio,
              Handler media, Listener listener) {
         this.context = context;
@@ -92,6 +114,7 @@ final class Recorder {
         handler = new Handler(thread.getLooper());
     }
 
+    /** Creates the first file and sets up the encoder. The camera then writes to the surface in the result. */
     void prepare(Prepared result) {
         handler.post(() -> {
             try {
@@ -110,6 +133,7 @@ final class Recorder {
         });
     }
 
+    /** Starts writing. Call once the camera runs with the surface of {@link #prepare}. */
     void start(Completion result) {
         handler.post(() -> {
             Error error = null;
@@ -126,7 +150,12 @@ final class Recorder {
         });
     }
 
-    /** Call once the camera no longer writes to the surface. The recorder cannot be used afterwards. */
+    /**
+     * Completes the file and releases everything. Works in every state, also after a failed {@link #prepare}.
+     * Call once the camera no longer writes to the surface. The recorder cannot be used afterwards.
+     *
+     * @param result gets an error if the last file may be missing or damaged
+     */
     void finish(Completion result) {
         handler.post(() -> {
             Error error = null;
@@ -150,7 +179,7 @@ final class Recorder {
         });
     }
 
-    /** Null when there was simply nothing to save yet. */
+    /** The error for a recorder that did not stop cleanly. {@code null} when there was nothing to save yet. */
     private Error stopError(boolean justStarted, RuntimeException cause) {
         if (justStarted && part.document.length() < LEFTOVER_BYTES) {
             MediaLog.i(COMPONENT, "", "stopped before the first frame, so there is no file");
@@ -188,6 +217,10 @@ final class Recorder {
         recorder.prepare();
     }
 
+    /**
+     * Follows the size of the file. Android 8 and later ask for the next file in time and then change to it;
+     * Android 7 only says that the file is full.
+     */
     private void onInfo(int what) {
         if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) {
             fault("The recording reached the largest file size this phone can write and has been stopped.");
@@ -213,6 +246,7 @@ final class Recorder {
                 MediaException.error(ErrorCode.ERROR_CODE_STORAGE, message)));
     }
 
+    /** Creates and opens the next file in the videos folder. */
     private Part createPart() throws MediaException {
         DocumentFile parent = folder.get();
         if (parent == null || !parent.canWrite()) {
@@ -236,6 +270,11 @@ final class Recorder {
         return new Part(document, descriptor, name);
     }
 
+    /**
+     * Closes a file. A complete one is reported, and an unfinished one is deleted if it is too small to be of use.
+     *
+     * @param closing may be {@code null}
+     */
     private void close(Part closing, boolean complete) {
         if (closing == null) return;
         try {

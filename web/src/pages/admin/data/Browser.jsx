@@ -10,8 +10,17 @@ import Files from './Files.jsx'
 import Messages from './Messages.jsx'
 import Notifications from './Notifications.jsx'
 
+/** The tabs, which are also the names of the switches in the phone app. Only files without PERSONAL_DATA. */
 const TABS = PERSONAL_DATA ? { Files, Messages, Notifications, Contacts } : { Files }
 
+/**
+ * Owns the connection to the phone for one visit. When it ends, what the server saved stays readable.
+ *
+ * @param {object} props
+ * @param {string} props.browseId id of the visit from `/api/admin/browse/open`; its socket can be opened once
+ * @param {?string} props.problem why the phone did not open it, or null
+ * @param {function(): void} props.onAgain asks for the password again
+ */
 export default function Browser({ browseId, problem, onAgain }) {
   const [client, setClient] = useState(null)
   const [ended, setEnded] = useState(problem)
@@ -45,9 +54,13 @@ export default function Browser({ browseId, problem, onAgain }) {
   )
 }
 
+/** Stands in for the client while there is none. */
 const NOTHING = { subscribe: () => () => {}, getSnapshot: () => null }
 
-/** A tab that was opened stays, so that nobody loses the place when changing tabs. */
+/**
+ * The tabs of the visit. A tab that was opened stays, so that nobody loses the place when changing tabs. Each tab gets
+ * `data`: `{ browseId, live }`, where `live` is null when the phone or its switch does not allow access.
+ */
 function Tabs({ client, browseId, ended }) {
   const { subscribe, getSnapshot } = client ?? NOTHING
   const access = useSyncExternalStore(subscribe, getSnapshot)

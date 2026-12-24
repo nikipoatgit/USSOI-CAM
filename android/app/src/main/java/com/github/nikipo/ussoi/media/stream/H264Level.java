@@ -19,7 +19,11 @@ final class H264Level {
     private H264Level() {
     }
 
-    /** Returns 0 when no level fits. */
+    /**
+     * Finds the lowest level that allows this video. The smallest level in the table is 3.1.
+     * @param bitrateBps bit/s
+     * @return an {@code AVCLevel} constant of {@link CodecProfileLevel}, or 0 when no level fits
+     */
     static int lowestFor(int width, int height, int fps, int bitrateBps) {
         long perFrame = (long) ((width + 15) / 16) * ((height + 15) / 16);
         for (int[] level : LEVELS) {

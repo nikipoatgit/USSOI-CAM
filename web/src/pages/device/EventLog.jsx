@@ -6,7 +6,7 @@ import css from './Panel.module.css'
 const LEVEL_CLASS = { [Level.WARN]: ui.warn, [Level.ERROR]: ui.bad }
 const LEVEL_WORD = { [Level.WARN]: 'warning', [Level.ERROR]: 'error' }
 
-/** The phone's events and this page's own, newest first. */
+/** The Log tab: the phone's events and this page's own, newest first. */
 export default function EventLog({ view }) {
   if (!view.events.length) return <p className={ui.muted}>No events yet.</p>
   return (

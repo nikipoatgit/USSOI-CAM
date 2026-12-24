@@ -28,14 +28,24 @@ import ussoi.v1.StreamState;
 import ussoi.v1.UpdateStream;
 import ussoi.v1.VideoConfig;
 
-/** Carries out stream requests: the state machine decides, this class builds and drives the parts. */
+/**
+ * Carries out stream requests: the state machine decides, this class builds and drives the parts.
+ * The media controller creates one and calls it on the media thread only. The listener is called there too.
+ */
 public final class StreamService {
 
+    /** What the stream reports. Called on the media thread. */
     public interface Listener {
+        /** Something about the stream changed. The state is a complete snapshot. */
         void onStreamState(StreamState state);
 
+        /** An SDP answer or ICE candidate for the browser that owns the stream. */
         void onLocalSignal(String peerId, Signal signal);
 
+        /**
+         * The stream ended with an error. The state with the same error was sent before.
+         * @param requestId the request that started the stream
+         */
         void onStreamFailed(Error error, String requestId);
     }
 
@@ -44,6 +54,7 @@ public final class StreamService {
     private static final int WEBRTC_MAX_FPS = 60;
     /** Encoders do not follow lower targets, so on a weaker link the video pauses instead. */
     private static final int MIN_LINK_LIMIT_BPS = 150_000;
+    /** The video share, in percent, that sets no limit. */
     private static final int FULL_SHARE = 100;
 
     private final Context context;
@@ -55,20 +66,28 @@ public final class StreamService {
     private final Listener listener;
     private final StreamFsm fsm;
 
+    /** The parts of the open stream, or {@code null}. The path outlives the peer while the camera detaches. */
     private VideoPath path;
     private PeerSession peer;
+    /** A camera change is running. Updates are refused until it is done. */
     private boolean switchingCamera;
 
+    /** What the current or last stream uses. Set on STARTING, and kept for the snapshot of a failed stream. */
     private String requestId = "";
     private StreamMode mode = StreamMode.STREAM_MODE_UNSPECIFIED;
+    /** The wanted video. A limit for a weak link does not change its bitrate. */
     private VideoConfig video = VideoConfig.getDefaultInstance();
     private boolean audio;
     private boolean audioMuted;
     private boolean paused;
     private int rotation;
+    /** Percent of the wanted bitrate that the link leaves for video. 0 pauses the video. */
     private int videoShare = FULL_SHARE;
 
-    /** @param recordingVideo what is being recorded, or null */
+    /**
+     * @param media the media thread, on which every method must be called
+     * @param recordingVideo gives what is being recorded, or {@code null}
+     */
     public StreamService(Context context, Handler media, CameraCatalog catalog, CameraEngine camera,
                          RtcRuntime rtc, Supplier<VideoConfig> recordingVideo, Listener listener) {
         this.context = context;
@@ -81,15 +100,22 @@ public final class StreamService {
         fsm = new StreamFsm(new Lifecycle(), new MediaTimer());
     }
 
-    /** What the camera delivers for the stream, or null when there is none. */
+    /** Returns what the camera delivers for the stream, or {@code null} when there is none. */
     public VideoConfig activeVideo() {
         return isIdle() ? null : video;
     }
 
+    /** Returns true when nothing is open: the stream is off or has failed. */
     public boolean isIdle() {
         return fsm.state() == StreamFsm.State.OFF || fsm.state() == StreamFsm.State.FAILED;
     }
 
+    /**
+     * Checks the command and starts the stream.
+     * @param peerId the browser that will own the stream
+     * @param iceServers for this stream only. They hold credentials: never log them
+     * @param reply called when camera and encoder are ready, or with the reason for the refusal
+     */
     public void start(String peerId, String requestId, StartStream command, List<IceServer> iceServers,
                       Completion reply) {
         VideoConfig resolved = Bitrates.withStreamDefault(command.getVideo());
@@ -103,10 +129,16 @@ public final class StreamService {
                 iceServers, reply));
     }
 
+    /** Stops the stream if this browser owns it. Answered when everything is released. */
     public void stop(String peerId, String requestId, Completion reply) {
         fsm.stop(peerId, requestId, reply);
     }
 
+    /**
+     * Changes a running stream without a new negotiation. Fields that are not set stay as they are.
+     * All fields are checked before the first one is applied. A new camera is opened first, and the other fields
+     * follow only if that worked.
+     */
     public void update(String peerId, String requestId, UpdateStream update, Completion reply) {
         Error refusal = fsm.refusal(peerId);
         if (refusal != null) {
@@ -127,6 +159,7 @@ public final class StreamService {
         switchCamera(requestId, update, reply);
     }
 
+    /** Attaches the other camera to the same path. If that fails, the stream keeps its old settings. */
     private void switchCamera(String requestId, UpdateStream update, Completion reply) {
         VideoConfig wanted = withCamera(update.getCameraId());
         switchingCamera = true;
@@ -143,6 +176,7 @@ public final class StreamService {
         });
     }
 
+    /** Passes a signal to the peer connection. Signals from anybody but the owner are ignored. */
     public void onSignal(String peerId, Signal signal) {
         if (!fsm.isRunning() || !fsm.current().peerId.equals(peerId)) {
             MediaLog.w(COMPONENT, "", "ignored " + signal.getKindCase() + " that is not from the stream's owner", null);
@@ -151,15 +185,20 @@ public final class StreamService {
         peer.onSignal(signal);
     }
 
+    /** Stops the stream if this browser owns it. */
     public void onPeerGone(String peerId) {
         fsm.peerGone(peerId);
     }
 
+    /** Ends the stream because the camera no longer delivers its video. */
     public void onCameraFault(Error error) {
         fsm.fail(error);
     }
 
-    /** @param percent of the wanted bitrate that the link leaves for video; 0 pauses it */
+    /**
+     * Limits the video on a weak link. Ignored when no stream runs.
+     * @param percent of the wanted bitrate that the link leaves for video; 0 pauses it
+     */
     public void setVideoShare(int percent) {
         if (!fsm.isRunning() || path == null || percent == videoShare) return;
         MediaLog.i(COMPONENT, requestId, "weak link control: video share " + videoShare + " % -> " + percent + " %");
@@ -173,16 +212,19 @@ public final class StreamService {
         path.setPaused(paused || videoShare == 0);
     }
 
+    /** Returns the bitrate for the encoder in bit/s: the wanted one, lowered by the video share. */
     private int allowedBitrate() {
         int wanted = video.getBitrateBps();
         long share = (long) wanted * videoShare / FULL_SHARE;
         return (int) Math.min(wanted, Math.max(MIN_LINK_LIMIT_BPS, share));
     }
 
+    /** Stops the stream, whoever owns it. {@link #isIdle} is true once everything is released. */
     public void shutdown() {
         fsm.shutdown();
     }
 
+    /** Refuses what this phone or mode cannot do, before anything is opened or a running stream is taken over. */
     private void validate(StartStream command, VideoConfig resolved) throws MediaException {
         boolean webRtc = command.getMode() == StreamMode.STREAM_MODE_WEBRTC;
         if (!webRtc && command.getMode() != StreamMode.STREAM_MODE_H264_UDP) {
@@ -225,6 +267,7 @@ public final class StreamService {
         return video.toBuilder().setCameraId(cameraId).build();
     }
 
+    /** Applies all fields except the camera, and publishes the new state. */
     private void applyLive(UpdateStream update) {
         if (update.hasBitrateBps()) {
             video = Bitrates.withStreamDefault(video.toBuilder().setBitrateBps(update.getBitrateBps()).build());
@@ -249,6 +292,7 @@ public final class StreamService {
         listener.onStreamState(snapshot());
     }
 
+    /** Builds the complete state for the browsers. */
     private StreamState snapshot() {
         StreamState.Builder state = StreamState.newBuilder().setPhase(phase(fsm.state()));
         if (fsm.state() == StreamFsm.State.OFF) return state.build();
@@ -330,6 +374,7 @@ public final class StreamService {
         }
     }
 
+    /** Passes events of the peer connection to the video path or the state machine. */
     private final class PeerEvents implements PeerSession.Listener {
         @Override
         public void onOfferApplied(PeerConnection connection) {
@@ -372,6 +417,7 @@ public final class StreamService {
         }
     }
 
+    /** The timer of the state machine, on the media thread. */
     private final class MediaTimer implements StreamFsm.Timer {
         private Runnable pending;
 

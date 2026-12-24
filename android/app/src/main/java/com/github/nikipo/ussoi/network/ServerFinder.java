@@ -26,12 +26,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Looks for ground stations that announce themselves on the local network. Main thread only. */
+/**
+ * Looks for ground stations that announce themselves on the local network with mDNS. Main thread only.
+ * It runs only while the setup screen is visible, and can be started and stopped many times.
+ */
 public final class ServerFinder {
 
+    /** The service type that servers announce, see proto/README.md. */
     private static final String TYPE = "_ussoi._tcp";
     /** Waits until the networks have settled, and skips a search that is stopped again at once. */
     private static final long SETTLE_MS = 300;
+    /** Time before a new search after one failed or was ended by Android. */
     private static final long RETRY_MS = 5_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -41,7 +46,9 @@ public final class ServerFinder {
     private final MutableLiveData<List<FoundServer>> servers = new MutableLiveData<>(new ArrayList<>());
     private final MutableLiveData<Boolean> onWifi = new MutableLiveData<>(true);
     private final Runnable searchAgain = this::search;
+    /** {@code null} while the finder is stopped. */
     private WifiWatcher wifi;
+    /** The search that runs. {@code null} between searches. */
     private Search search;
 
     public ServerFinder(Context context) {
@@ -52,14 +59,17 @@ public final class ServerFinder {
         multicast.setReferenceCounted(false);
     }
 
+    /** The servers found so far. The list becomes empty when a search ends. */
     public LiveData<List<FoundServer>> servers() {
         return servers;
     }
 
+    /** Whether the phone has a Wi-Fi network. True until the first search knows better. */
     public LiveData<Boolean> onWifi() {
         return onWifi;
     }
 
+    /** Starts the search. Does nothing if it already runs. */
     public void start() {
         if (wifi != null) return;
         // From Android 14 on the system does this itself.
@@ -70,6 +80,7 @@ public final class ServerFinder {
         searchAfter(SETTLE_MS);
     }
 
+    /** Ends the search and empties the list. Does nothing if none runs. */
     public void stop() {
         if (wifi == null) return;
         connectivity.unregisterNetworkCallback(wifi);
@@ -84,6 +95,7 @@ public final class ServerFinder {
         main.postDelayed(searchAgain, delayMs);
     }
 
+    /** Ends the current search and starts a new one. */
     private void search() {
         endSearch();
         onWifi.setValue(!wifi.networks.isEmpty());
@@ -124,6 +136,7 @@ public final class ServerFinder {
         private final Map<String, FoundServer> found = new LinkedHashMap<>();
         private final ServiceResolver resolver = ServiceResolver.create(nsd, main, this);
 
+        /** Ends this run. Its late callbacks are ignored. */
         void end() {
             resolver.close();
             try {
@@ -182,6 +195,7 @@ public final class ServerFinder {
             if (found.remove(key) != null) servers.setValue(new ArrayList<>(found.values()));
         }
 
+        /** Runs the task on the main thread, unless another search has taken over by then. */
         private void ifCurrent(Runnable task) {
             main.post(() -> {
                 if (search == this) task.run();

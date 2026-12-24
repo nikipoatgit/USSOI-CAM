@@ -26,14 +26,19 @@ import ussoi.v1.Contact;
 import ussoi.v1.ContactList;
 import ussoi.v1.ErrorCode;
 
-/** Names, numbers and e-mail addresses from the contacts of the phone. */
+/**
+ * Names, numbers and e-mail addresses from the contacts of the phone.
+ * Belongs to one session and its thread. Also gives {@link MessageReader} the names for its numbers.
+ */
 final class ContactReader {
 
+    /** Characters that only format a number, such as spaces and brackets. */
     private static final Pattern NOT_DIALLED = Pattern.compile("[^0-9+*#]");
 
     private final Context context;
     private final ContentResolver resolver;
     private final Settings settings;
+    /** Names found so far by number. Empty text for a number without a contact. */
     private final Map<String, String> names = new HashMap<>();
 
     ContactReader(Context context, Settings settings) {
@@ -42,6 +47,12 @@ final class ContactReader {
         this.settings = settings;
     }
 
+    /**
+     * Sends all contacts that have a number or an e-mail address, sorted by name.
+     *
+     * @param known fingerprint of the list the server has, empty for none
+     * @throws BrowseException if the phone does not give out its contacts
+     */
     void list(ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
         Parts<Contact> parts = new Parts<>(sink, known,
                 entries -> BrowseReply.newBuilder().setContacts(ContactList.newBuilder().addAllContacts(entries)));
@@ -73,7 +84,12 @@ final class ContactReader {
         parts.finish();
     }
 
-    /** Empty if unknown, or if contacts are not allowed. */
+    /**
+     * Finds the name of a contact by number.
+     *
+     * @param number as the messages have it; may also be the name of a sender
+     * @return empty if unknown, or if contacts are not allowed
+     */
     String nameOf(String number) {
         if (number.isEmpty() || !settings.isShared(Settings.Shared.CONTACTS)
                 || !Permissions.has(context, Settings.Shared.CONTACTS)) return "";

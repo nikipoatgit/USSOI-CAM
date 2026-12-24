@@ -22,15 +22,21 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 
-/** The two-step HTTP login. Results come on an OkHttp thread, at most one per login. */
+/**
+ * The two-step HTTP login: get the server's key and a challenge, then send the encrypted credentials.
+ * Results come on an OkHttp thread, at most one per login. {@link Session} owns it and starts each login.
+ */
 final class LoginClient {
 
+    /** Gets the result of one login, on an OkHttp thread. */
     interface Listener {
+        /** The login worked. The token opens the control socket and all other sockets of this phone. */
         void onToken(String token);
 
         /** Trying again with the same settings cannot work. */
         void onRefused(String reason);
 
+        /** It did not work this time, but a later try may. */
         void onFailed(String reason);
     }
 
@@ -40,6 +46,7 @@ final class LoginClient {
 
     private final OkHttpClient client;
     private final SessionConfig config;
+    /** The login that runs, or the last one. {@code null} after {@link #cancel()}. */
     private volatile Attempt current;
 
     LoginClient(OkHttpClient client, SessionConfig config) {
@@ -51,6 +58,7 @@ final class LoginClient {
         this.config = config;
     }
 
+    /** Starts a login and cancels an earlier one. Returns at once. */
     void login(Listener listener) {
         cancel();
         Attempt attempt = new Attempt(listener);
@@ -58,16 +66,19 @@ final class LoginClient {
         attempt.fetchKey();
     }
 
+    /** Ends the current login. A result that is being delivered at this moment can still arrive. */
     void cancel() {
         Attempt attempt = current;
         current = null;
         if (attempt != null) attempt.cancel();
     }
 
+    /** What to do with the answer of a successful call. */
     private interface Step {
         void run(JSONObject answer) throws JSONException, GeneralSecurityException;
     }
 
+    /** One login. It is used once, so that a late answer cannot disturb the next login. */
     private final class Attempt {
         private final Listener listener;
         private Call call;
@@ -77,10 +88,12 @@ final class LoginClient {
             this.listener = listener;
         }
 
+        /** First step: asks for the server's public key and a challenge. */
         void fetchKey() {
             post(config.server.key(), new JSONObject(), this::sendCredentials);
         }
 
+        /** Second step: sends the encrypted credentials. The challenge in {@code key} works once. */
         private void sendCredentials(JSONObject key) throws JSONException, GeneralSecurityException {
             byte[] secret = new JSONObject()
                     .put("roomId", config.room)
@@ -97,6 +110,7 @@ final class LoginClient {
                     answer -> listener.onToken(answer.getString("deviceToken")));
         }
 
+        /** Sends one call. Synchronized with {@link #cancel()}, so that no call starts after it. */
         private synchronized void post(HttpUrl url, JSONObject body, Step next) {
             if (cancelled) return;
             Request request = new Request.Builder()
@@ -131,6 +145,7 @@ final class LoginClient {
             if (!cancelled) listener.onFailed(NetworkErrors.describe(error));
         }
 
+        /** Tells apart what cannot work again (401 and 426) from what may work later. */
         private void reportHttpError(Response response, String body) {
             int status = response.code();
             if (status == 401) {
@@ -155,6 +170,7 @@ final class LoginClient {
         }
     }
 
+    /** The {@code error} text of the server's JSON answer, or {@code otherwise} if it has none. */
     private static String serverMessage(String body, String otherwise) {
         try {
             String message = new JSONObject(body).optString("error");

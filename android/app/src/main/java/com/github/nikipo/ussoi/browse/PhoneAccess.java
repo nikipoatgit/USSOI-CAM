@@ -13,6 +13,10 @@ final class PhoneAccess {
     private PhoneAccess() {
     }
 
+    /**
+     * Reads the current state of all four kinds.
+     * Off wins over a missing permission. Without {@code personalData} all but files are always off.
+     */
     static BrowseAccess of(Context context, Settings settings) {
         return BrowseAccess.newBuilder()
                 .setFiles(state(context, settings, Settings.Shared.FILES))
@@ -22,6 +26,7 @@ final class PhoneAccess {
                 .build();
     }
 
+    /** The state of one kind. */
     private static BrowseAccess.State state(Context context, Settings settings, Settings.Shared what) {
         if (!settings.isShared(what)) return BrowseAccess.State.STATE_OFF;
         return Permissions.has(context, what) ? BrowseAccess.State.STATE_READY : BrowseAccess.State.STATE_NO_PERMISSION;

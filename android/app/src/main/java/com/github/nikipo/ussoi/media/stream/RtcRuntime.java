@@ -8,7 +8,10 @@ import org.webrtc.EglBase;
 import org.webrtc.PeerConnectionFactory;
 import org.webrtc.audio.JavaAudioDeviceModule;
 
-/** The WebRTC library objects that outlive one stream. Created on first use, on the media thread. */
+/**
+ * The WebRTC library objects that outlive one stream. Created on first use, on the media thread.
+ * The media controller owns the only one and releases it at shutdown.
+ */
 public final class RtcRuntime {
     private final Context context;
     private EglBase egl;
@@ -19,6 +22,7 @@ public final class RtcRuntime {
         this.context = context;
     }
 
+    /** Returns the factory for connections and tracks. The first call loads the library, which takes a moment. */
     PeerConnectionFactory factory() {
         if (factory != null) return factory;
         PeerConnectionFactory.initialize(
@@ -33,11 +37,13 @@ public final class RtcRuntime {
         return factory;
     }
 
+    /** Returns the GL context that all video textures share. Creates the library objects if needed. */
     EglBase.Context egl() {
         factory();
         return egl.getEglBaseContext();
     }
 
+    /** Frees everything. All connections, tracks and relays must be released before. Does nothing if unused. */
     public void release() {
         if (factory == null) return;
         factory.dispose();

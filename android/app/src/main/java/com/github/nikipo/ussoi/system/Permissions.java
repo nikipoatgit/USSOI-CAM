@@ -18,12 +18,19 @@ import java.util.List;
 
 import ussoi.v1.TunnelState;
 
-/** The runtime permissions the app uses, and what is lost without each. */
+/**
+ * The runtime permissions the app uses, and what is lost without each. The screens ask for them; the rest of the app
+ * only checks them here.
+ */
 public final class Permissions {
 
+    /** A group of permissions that belong to one function, with the words for the user. */
     public static final class Need {
+        /** The Android permissions to ask for together. */
         public final String[] names;
+        /** String resource: what is missing. */
         public final int title;
+        /** String resource: what it is for. */
         public final int reason;
 
         Need(int title, int reason, String... names) {
@@ -36,7 +43,12 @@ public final class Permissions {
     private Permissions() {
     }
 
-    /** @param tunnels the selected ones: Bluetooth matters only if one of them uses it */
+    /**
+     * What the user has not granted yet, out of what this Android version and these tunnels need.
+     *
+     * @param tunnels the selected ones: Bluetooth matters only if one of them uses it
+     * @return empty if nothing is missing
+     */
     public static List<Need> missing(Context context, List<TunnelConfig> tunnels) {
         List<Need> missing = new ArrayList<>();
         for (Need need : all(usesBluetooth(tunnels))) {
@@ -53,16 +65,18 @@ public final class Permissions {
         return missing;
     }
 
+    /** Whether one Android permission is granted. */
     public static boolean has(Context context, String permission) {
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Whether the app has precise or approximate location. */
     public static boolean hasLocation(Context context) {
         return has(context, Manifest.permission.ACCESS_FINE_LOCATION)
                 || has(context, Manifest.permission.ACCESS_COARSE_LOCATION);
     }
 
-    /** To everything in the shared storage, for the remote shell and for downloads. */
+    /** Whether the app has access to everything in the shared storage, for the remote shell and for downloads. */
     public static boolean hasAllFiles(Context context) {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? Environment.isExternalStorageManager()
                 : has(context, Manifest.permission.WRITE_EXTERNAL_STORAGE);
@@ -87,6 +101,7 @@ public final class Permissions {
         return false;
     }
 
+    /** Everything the app asks for on this Android version, granted or not. */
     private static List<Need> all(boolean bluetooth) {
         List<Need> needs = new ArrayList<>();
         needs.add(new Need(R.string.perm_camera, R.string.perm_camera_why, Manifest.permission.CAMERA));

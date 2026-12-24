@@ -6,15 +6,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** A line in the list of servers to choose from. */
+/** A line in the list of servers to choose from, as the setup screen shows it. */
 public final class ServerRow {
 
     public final String name;
+    /** For people, such as "192.168.1.10:8080". */
     public final String address;
+    /** What is saved when the user chooses this line. */
     public final String url;
+    /** Whether app and server have the same protocol version. True for a saved server that is not found. */
     public final boolean compatible;
     /** False for the saved server while the network does not show it. */
     public final boolean found;
+    /** Whether this is the saved server. */
     public final boolean chosen;
 
     private ServerRow(String name, String address, String url, boolean compatible, boolean found, boolean chosen) {
@@ -31,6 +35,8 @@ public final class ServerRow {
      * is one line, with the saved address if that is one of them.
      *
      * @param savedName empty if the saved address was typed; then it gets no line of its own
+     * @param savedUrl  the saved address, or empty
+     * @return a new list; a saved server that the network does not show comes first
      */
     public static List<ServerRow> of(Collection<FoundServer> found, String savedName, String savedUrl) {
         Map<String, FoundServer> merged = new LinkedHashMap<>();

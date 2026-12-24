@@ -5,15 +5,23 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import ussoi.ws.SocketHandler;
 
-/** One socket on a tunnel. */
+/**
+ * One WebSocket on a tunnel, of a phone or of a serial tool. {@link ussoi.http.SocketGate} creates it after its checks.
+ * The work is done by the {@link Tunnel}.
+ */
 public final class TunnelSocket extends SocketHandler {
+    /** Who is at the other end: the phone, a serial tool that may write, or one that only reads. */
     public enum Mode { PHONE, CONTROL, LISTEN }
 
     private final Tunnel tunnel;
     private final Mode mode;
     private final String userId;
 
-    /** userId is the owner of the token, or null for a phone. */
+    /**
+     * Creates the socket for one end of a tunnel.
+     *
+     * @param userId the owner of the token, or {@code null} for a phone
+     */
     public TunnelSocket(Tunnel tunnel, Mode mode, String userId) {
         this.tunnel = tunnel;
         this.mode = mode;
@@ -31,6 +39,7 @@ public final class TunnelSocket extends SocketHandler {
         }
     }
 
+    /** Passes the bytes to the tunnel. What a listener sends is ignored. */
     @Override
     protected void received(Channel channel, ByteBuf payload) {
         if (mode != Mode.LISTEN) tunnel.received(channel, payload.retain());

@@ -14,20 +14,31 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
-/** The telemetry of every phone, as it arrived, unless an admin switched this off. Times are the server's. */
+/**
+ * The telemetry of every phone, as it arrived, unless an admin switched this off.
+ * Times are those of the server, in ms since 1970. A range goes from one time up to, but without, another.
+ */
 public final class TelemetryLog {
+    /** One stored message of telemetry and when it arrived. */
     public record Reading(long at, Telemetry telemetry) {}
 
-    /** Where a phone was, and when the server and the phone say so. Unknown accuracy and speed are null. */
+    /**
+     * Where a phone was, and when the server (at) and the phone (fixAt) say so. Unknown accuracy and speed are
+     * {@code null}, an unknown fixAt is 0.
+     */
     public record Place(long at, long fixAt, double latitude, double longitude, Float accuracyM, Float speedMps) {}
 
-    /** The next part starts at `next`. `more` says whether it has readings already. */
+    /**
+     * A part of a path. The next part starts at {@code next}. {@code more} is true if the limit of readings was
+     * reached, so that there may be more already.
+     */
     public record Path(List<Place> places, long next, boolean more) {}
 
     /** Steps shorter than this, in meters, are left out of a path for up to STILL_MS. */
     private static final double STEP_M = 3;
+    /** A phone that stays where it is still gets a place in the path this often. */
     private static final long STILL_MS = 30_000;
-    /** A real reading has about 100 bytes. */
+    /** Larger readings are not stored. A real reading has about 100 bytes. */
     private static final int MAX_BYTES = 1024;
     private static final Logger log = LoggerFactory.getLogger(TelemetryLog.class);
 
@@ -39,6 +50,7 @@ public final class TelemetryLog {
         this.settings = settings;
     }
 
+    /** Stores a reading, without fields that this server does not know. A failure is only logged. */
     public void add(String deviceId, long at, Telemetry telemetry) {
         if (!settings.logs().telemetry()) return;
         UnknownFieldSet none = UnknownFieldSet.getDefaultInstance();
@@ -52,12 +64,19 @@ public final class TelemetryLog {
         });
     }
 
-    /** The readings from one time up to, but without, another, oldest first. */
+    /**
+     * Gives the readings from one time up to, but without, another, oldest first.
+     *
+     * @param limit the most readings to return; for more, ask again from the last time + 1
+     */
     public CompletableFuture<List<Reading>> read(String deviceId, long from, long to, int limit) {
         return db.call(c -> query(c, deviceId, from, to, limit));
     }
 
-    /** One reading out of each of so many equal parts of the time, for a graph. Parts without any are left out. */
+    /**
+     * Gives the first reading out of each of so many equal parts of the time, for a graph. Parts without any are left
+     * out.
+     */
     public CompletableFuture<List<Reading>> sample(String deviceId, long from, long to, int parts) {
         return db.call(c -> {
             List<Reading> result = new ArrayList<>();
@@ -69,7 +88,11 @@ public final class TelemetryLog {
         });
     }
 
-    /** Where the phone was, oldest first, from at most so many readings. Leaves out what adds nothing to the way. */
+    /**
+     * Gives where the phone was, oldest first. Leaves out what adds nothing to the way.
+     *
+     * @param limit the most readings to look at, not the most places
+     */
     public CompletableFuture<Path> path(String deviceId, long from, long to, int limit) {
         return db.call(c -> {
             List<Reading> readings = query(c, deviceId, from, to, limit);
@@ -78,6 +101,10 @@ public final class TelemetryLog {
         });
     }
 
+    /**
+     * Makes the path from readings, which must be oldest first. It leaves out readings without a location, repeated
+     * fixes, and steps shorter than {@link #STEP_M} within {@link #STILL_MS}. The newest place is always in it.
+     */
     static List<Place> way(List<Reading> readings) {
         List<Place> way = new ArrayList<>();
         long lastFix = 0;
@@ -102,7 +129,7 @@ public final class TelemetryLog {
         return way;
     }
 
-    /** Good enough for a few meters. */
+    /** The distance on a flat map, in meters. Good enough for a few meters. */
     private static double meters(Place a, Place b) {
         double north = b.latitude - a.latitude;
         double east = (b.longitude - a.longitude) * Math.cos(Math.toRadians(a.latitude));
@@ -120,7 +147,10 @@ public final class TelemetryLog {
                 deviceId, from, to, limit);
     }
 
-    /** One phone after the other, so that others can use the database in between. */
+    /**
+     * Deletes readings that are older than the days set by an admin. It takes one phone after the other, so that others
+     * can use the database in between.
+     */
     public void prune() {
         long oldest = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(settings.logs().keepDays());
         db.call(c -> Sql.list(c, rs -> rs.getLong(1), "SELECT nr FROM device_numbers")).thenAccept(devices -> {

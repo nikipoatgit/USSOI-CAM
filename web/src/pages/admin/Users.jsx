@@ -8,6 +8,10 @@ import ui from '../../ui/ui.module.css'
 
 const ROLES = { viewer: 'Viewer', operator: 'Operator', admin: 'Admin' }
 
+/**
+ * The Users tab: who may sign in, with which role and to which rooms. One form is open at a time. Admins have all
+ * rooms, and nobody can remove their own account here.
+ */
 export default function Users() {
   const me = useUser().user
   const { data: users, error, reload } = useApi('/api/admin/users')
@@ -77,6 +81,7 @@ export default function Users() {
   )
 }
 
+/** The form for a new user. The choice of rooms is left out for an admin. */
 function AddUser({ rooms, onDone, onClose }) {
   const [role, setRole] = useState('viewer')
   const [choice, setChoice] = useState(ALL_ROOMS)
@@ -110,6 +115,10 @@ function AddUser({ rooms, onDone, onClose }) {
   )
 }
 
+/**
+ * The form that changes the rooms of a viewer or operator. It carries no password, so it is sent without encryption of
+ * its own.
+ */
 function UserRooms({ user, rooms, onDone, onClose }) {
   const [choice, setChoice] = useState(() => choiceOf(user))
   const role = user.role.toLowerCase()
@@ -128,7 +137,14 @@ function UserRooms({ user, rooms, onDone, onClose }) {
   )
 }
 
-/** Its inputs have no names, so that the form does not post them; the choice goes in `fixed`. */
+/**
+ * All rooms or ticked ones. Its inputs have no names, so that the form does not post them; the choice goes in `fixed`.
+ *
+ * @param {object} props
+ * @param {object[]} [props.rooms] undefined or null while they load
+ * @param {{all: boolean, keys: string[]}} props.choice `keys` are the room keys of the ticked rooms
+ * @param {function(object): void} props.onChange gets the new choice
+ */
 function RoomChoice({ rooms, choice, onChange }) {
   return (
     <>

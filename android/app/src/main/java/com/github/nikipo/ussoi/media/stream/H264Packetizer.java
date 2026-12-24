@@ -2,12 +2,19 @@ package com.github.nikipo.ussoi.media.stream;
 
 import java.nio.ByteBuffer;
 
-/** Splits one Annex-B access unit into the data-channel packets described in proto/README.md. */
+/**
+ * Splits one Annex-B access unit into the data-channel packets described in proto/README.md.
+ * Not thread-safe: all packets share one buffer.
+ */
 final class H264Packetizer {
+    /** Largest packet in bytes, with its header. */
     static final int MAX_PACKET = 1200;
+    /** Size of the packet header in bytes. */
     static final int HEADER = 16;
     private static final int MAX_PAYLOAD = MAX_PACKET - HEADER;
+    /** The packet count has 16 bits in the header. */
     private static final int MAX_PACKETS = 0xFFFF;
+    /** Version of the packet layout. The browser checks it. */
     private static final byte VERSION = 1;
     private static final byte FLAG_KEYFRAME = 1;
 
@@ -17,6 +24,10 @@ final class H264Packetizer {
      */
     private final ByteBuffer packet = ByteBuffer.allocate(MAX_PACKET);
 
+    /**
+     * Returns how many packets a frame needs.
+     * @throws IllegalArgumentException if the frame is empty or needs more than 65535 packets
+     */
     static int count(byte[] frame) {
         int count = (frame.length + MAX_PAYLOAD - 1) / MAX_PAYLOAD;
         if (count == 0 || count > MAX_PACKETS) {
@@ -26,8 +37,12 @@ final class H264Packetizer {
     }
 
     /**
+     * Builds one packet of a frame.
+     * @param index of the packet in the frame, from 0
      * @param count from {@link #count}
-     * @return valid until the next call
+     * @param frameNumber goes up by one for each sent frame, and wraps
+     * @param captureEpochMs capture time in epoch milliseconds, of which the lower 48 bits are sent
+     * @return the packet, valid until the next call
      */
     ByteBuffer packet(byte[] frame, int index, int count, boolean keyframe, int frameNumber, long captureEpochMs) {
         int offset = index * MAX_PAYLOAD;

@@ -8,11 +8,19 @@ import { Button, ErrorText, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Terminal.module.css'
 
-/** For keyboards on a touch screen, which do not have them. */
+/** Buttons for keys that keyboards on a touch screen do not have, with what each sends. */
 const KEYS = { Tab: '\t', Esc: '\x1b', '↑': '\x1b[A', '↓': '\x1b[B' }
 
+/** Reads a colour of `global.css`, because xterm.js does not take CSS variables. */
 const colour = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 
+/**
+ * The terminal of an open shell. Its size follows the page and is sent to the phone. Closing it ends the shell.
+ *
+ * @param {object} props
+ * @param {string} props.shellId id from `/api/admin/shell/open`, good for one connection
+ * @param {function(): void} props.onAgain asks for the password again, to open another shell
+ */
 export default function Terminal({ shellId, onAgain }) {
   const box = useRef(null)
   const session = useRef(null)

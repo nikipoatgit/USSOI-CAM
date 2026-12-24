@@ -26,7 +26,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/** Adds a USB serial adapter to the selected tunnels. */
+/**
+ * Adds a USB serial adapter to the selected tunnels. The user picks one that is plugged in, a baud rate and, if wanted,
+ * a name. Only {@link SettingsActivity} can show it.
+ */
 public final class UsbTunnelDialog extends DialogFragment {
 
     static final String TAG = "usb-tunnel";
@@ -81,6 +84,7 @@ public final class UsbTunnelDialog extends DialogFragment {
         return new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_dropdown_item, items);
     }
 
+    /** The name the adapter gives itself, else its vendor and product id. */
     private static String nameOf(UsbDevice device) {
         if (device.getProductName() != null) return device.getProductName();
         return String.format(Locale.ROOT, "USB %04X:%04X", device.getVendorId(), device.getProductId());

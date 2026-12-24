@@ -2,7 +2,12 @@ package ussoi;
 
 import org.slf4j.LoggerFactory;
 
+/** Starts the ground station: loads the {@link Config}, runs the {@link Server} and stops it when the process ends. */
 public final class Main {
+    /**
+     * Exits with 2 if the settings are not valid, and with 1 if the server cannot start. Otherwise it returns, and the
+     * threads of the server keep the process alive.
+     */
     public static void main(String[] args) {
         Config config;
         try {

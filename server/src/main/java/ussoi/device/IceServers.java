@@ -17,18 +17,28 @@ import java.util.Set;
 import java.util.function.LongSupplier;
 
 /**
- * The STUN servers, and the TURN servers of the config file and of the admins. For a TURN server with a shared secret the
- * credentials follow coturn's use-auth-secret and last 12 hours. The secret itself never leaves this class.
+ * The STUN servers, and the TURN servers of the config file and of the admins. {@link DeviceSession} asks it for the
+ * servers of each stream. For a TURN server with a shared secret the credentials follow coturn's use-auth-secret and
+ * last 12 hours. The secret itself never leaves this class. May be used from any thread.
  */
 public final class IceServers {
     /** How the TURN server of the config file is called, in lists and logs. */
     public static final String CONFIG_NAME = "Config file";
+    /** Choice of STUN and every TURN server. */
     static final String AUTO = "auto";
+    /** Choice of STUN only. */
     static final String NONE = "none";
+    /** Id of the TURN server of the config file. The added ones have numbers. */
     private static final String CONFIG = "config";
+    /** How long credentials made from a shared secret are valid. */
     private static final long LIFETIME_S = 12 * 3600;
 
-    /** What one stream may use. name is that of the chosen TURN servers, empty for AUTO and NONE. */
+    /**
+     * What one stream may use. It holds credentials, so never log the servers.
+     *
+     * @param name names of the chosen TURN servers, empty for {@link #AUTO} and {@link #NONE}
+     * @param servers STUN and TURN servers with their credentials
+     */
     record Choice(String name, List<IceServer> servers) {
         /** The generated one would print the credentials. */
         @Override
@@ -41,8 +51,15 @@ public final class IceServers {
     private final List<String> turnUrls;
     private final String turnSecret;
     private final LongSupplier clockMs;
+    /** The servers added by admins. Replaced as a whole. */
     private volatile List<Turn> added = List.of();
 
+    /**
+     * Takes the servers of the config file. Those of the admins come with {@link #setAdded}.
+     *
+     * @param turnSecret the coturn shared secret of the TURN server in the config file
+     * @param clockMs current time in milliseconds since 1970. Tests give their own
+     */
     public IceServers(List<String> stunUrls, List<String> turnUrls, String turnSecret, LongSupplier clockMs) {
         this.stunUrls = stunUrls;
         this.turnUrls = turnUrls;
@@ -50,10 +67,12 @@ public final class IceServers {
         this.clockMs = clockMs;
     }
 
+    /** Addresses of the TURN server of the config file, empty if there is none. */
     public List<String> turnUrlsOfConfig() {
         return turnUrls;
     }
 
+    /** Replaces the servers added by admins. Streams that run keep what they have. */
     public void setAdded(List<Turn> servers) {
         added = List.copyOf(servers);
     }
@@ -68,11 +87,21 @@ public final class IceServers {
         return choices;
     }
 
+    /**
+     * Checks the form of a choice only, not that the servers exist. It is {@code auto}, {@code none}, or up to 20 ids
+     * with commas between them, such as {@code config,3,7}.
+     */
     static boolean isChoice(String choice) {
         return choice.matches("auto|none|(?:config|\\d+)(?:,(?:config|\\d+)){0,19}");
     }
 
-    /** Empty if one of the chosen TURN servers does not exist, or no longer. Nothing else is used instead. */
+    /**
+     * Gives the servers for one stream, with new credentials.
+     *
+     * @param choice a choice that {@link #isChoice} accepts
+     * @param peerId the browser that starts the stream. It becomes part of the TURN user name
+     * @return empty if one of the chosen TURN servers does not exist, or no longer. Nothing else is used instead
+     */
     Optional<Choice> choose(String choice, String peerId) {
         List<IceServer> servers = new ArrayList<>();
         if (!stunUrls.isEmpty()) servers.add(IceServer.newBuilder().addAllUrls(stunUrls).build());
@@ -96,11 +125,15 @@ public final class IceServers {
         return wanted.isEmpty() ? Optional.of(new Choice(String.join(" + ", names), servers)) : Optional.empty();
     }
 
+    /** A server without a user name has a shared secret as its password. */
     private IceServer credentials(Turn turn, String peerId) {
         if (turn.username().isEmpty()) return withSecret(turn.urls(), turn.password(), peerId);
         return IceServer.newBuilder().addAllUrls(turn.urls()).setUsername(turn.username()).setCredential(turn.password()).build();
     }
 
+    /**
+     * Makes credentials that end by themselves: the user name holds the end time in seconds, the credential signs it.
+     */
     private IceServer withSecret(List<String> urls, String secret, String peerId) {
         String username = (clockMs.getAsLong() / 1000 + LIFETIME_S) + ":" + peerId;
         return IceServer.newBuilder().addAllUrls(urls).setUsername(username).setCredential(sign(username, secret)).build();

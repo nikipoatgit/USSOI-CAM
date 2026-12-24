@@ -9,8 +9,10 @@ import android.os.PowerManager;
 
 import ussoi.v1.Telemetry;
 
+/** Battery level, temperature and current, and how hot the phone is. {@link TelemetryReader} owns it. */
 final class PowerReader {
 
+    /** Android keeps the last message about the battery, so reading it needs no receiver. */
     private static final IntentFilter BATTERY = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
 
     private final Context context;
@@ -23,6 +25,7 @@ final class PowerReader {
         power = context.getSystemService(PowerManager.class);
     }
 
+    /** Adds the values the phone knows. The thermal status needs Android 10. */
     void read(Telemetry.Builder out) {
         Intent status = context.registerReceiver(null, BATTERY);
         if (status != null) {
@@ -40,8 +43,12 @@ final class PowerReader {
     }
 
     /**
+     * Turns a raw reading of the battery current into mA.
      * Phones disagree on the sign and some report mA instead of µA, so the sign comes from the charging state and
-     * the unit from the size. Null if the phone does not measure it.
+     * the unit from the size.
+     *
+     * @param raw as Android gives it, in µA or mA
+     * @return above 0 while charging, below 0 otherwise; null if the phone does not measure it
      */
     static Integer milliamps(int raw, boolean charging) {
         if (raw == Integer.MIN_VALUE || raw == Integer.MAX_VALUE || raw == 0) return null;

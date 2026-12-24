@@ -7,19 +7,33 @@ import java.util.Arrays;
 
 import ussoi.v1.Error;
 
-/** Decides what one tunnel does next. Pure logic; answers from older attempts are ignored by generation. */
+/**
+ * Decides what one tunnel does next. Pure logic; answers from older attempts are ignored by generation.
+ * {@link Tunnel} owns it, does the work through {@link Effects} and calls it on the control thread only.
+ *
+ * <p>The generation is a number that grows with every new attempt and every end. An event carries the generation it
+ * belongs to, so a late one from an earlier attempt changes nothing.
+ */
 final class TunnelFsm {
 
+    /**
+     * CLOSED: not wanted. OPENING: an attempt runs. OPEN: bytes flow. RETRYING: waits for the next attempt.
+     * FAILED: trying again cannot help, so it waits for a new start.
+     */
     enum State {CLOSED, OPENING, OPEN, RETRYING, FAILED}
 
+    /** The work that the state machine asks for. */
     interface Effects {
+        /** Starts a new attempt. Its result comes back with this generation. */
         void open(int generation);
 
         /** Ends the current attempt, if any. */
         void close();
 
+        /** Calls {@link #retryTimerFired} with this generation after the delay. */
         void startRetryTimer(int generation, long delayMs);
 
+        /** Stops the timer. Also called when none runs. */
         void cancelRetryTimer();
 
         /** @param error why, in RETRYING and FAILED; otherwise null */
@@ -33,6 +47,10 @@ final class TunnelFsm {
     private String requestId = "";
     private int generation;
 
+    /**
+     * @param name    the id of the tunnel, for the log
+     * @param backoff the delays between attempts
+     */
     TunnelFsm(String name, Effects effects, Backoff backoff) {
         this.name = name;
         this.effects = effects;
@@ -48,6 +66,11 @@ final class TunnelFsm {
         return requestId;
     }
 
+    /**
+     * Opens the tunnel, also at once from RETRYING or FAILED. Ignored while it is opening or open.
+     *
+     * @param rid the id of the request, or empty if the app starts it by itself
+     */
     void start(String rid) {
         if (state == State.OPENING || state == State.OPEN) {
             ignored("start");
@@ -58,18 +81,30 @@ final class TunnelFsm {
         attempt("start requested");
     }
 
+    /**
+     * The attempt has reached the device and the server.
+     *
+     * @param from the generation of the attempt
+     */
     void opened(int from) {
         if (isStale(from, "opened", State.OPENING)) return;
         backoff.reset();
         enter(State.OPEN, null, "device and server connected");
     }
 
-    /** The attempt runs over a network that is gone, which it would notice only much later. */
+    /**
+     * Ends a running attempt and tries again soon. The attempt runs over a network that is gone, which it would notice
+     * only much later.
+     */
     void networkChanged(Error error) {
         if (state == State.OPENING || state == State.OPEN) lost(generation, error);
     }
 
-    /** The device or the server connection could not be opened or was lost. */
+    /**
+     * The device or the server connection could not be opened or was lost. Another attempt follows after a delay.
+     *
+     * @param from the generation of the attempt
+     */
     void lost(int from, Error error) {
         if (isStale(from, "loss", State.OPENING, State.OPEN)) return;
         end();
@@ -77,13 +112,22 @@ final class TunnelFsm {
         effects.startRetryTimer(generation, backoff.next());
     }
 
-    /** Trying again cannot help. */
+    /**
+     * The attempt ended for a reason that another try cannot fix.
+     *
+     * @param from the generation of the attempt
+     */
     void failed(int from, Error error) {
         if (isStale(from, "failure", State.OPENING, State.OPEN)) return;
         end();
         enter(State.FAILED, error, error.getMessage());
     }
 
+    /**
+     * The delay is over, so the next attempt starts.
+     *
+     * @param from the generation the timer was started with
+     */
     void retryTimerFired(int from) {
         if (isStale(from, "retry timer", State.RETRYING)) return;
         attempt("retry");
@@ -94,6 +138,11 @@ final class TunnelFsm {
         if (state == State.RETRYING) attempt("server reachable");
     }
 
+    /**
+     * Ends the tunnel from any state. Ignored if it is closed already.
+     *
+     * @param rid the id of the request, or empty if the app stops it by itself
+     */
     void stop(String rid) {
         if (state == State.CLOSED) {
             ignored("stop");
@@ -104,12 +153,14 @@ final class TunnelFsm {
         enter(State.CLOSED, null, "stop requested");
     }
 
+    /** Ends what is left of the last attempt and starts a new one. */
     private void attempt(String reason) {
         end();
         enter(State.OPENING, null, reason);
         effects.open(generation);
     }
 
+    /** Ends the attempt and the timer, and makes everything they still report stale. */
     private void end() {
         generation++;
         effects.cancelRetryTimer();
@@ -122,6 +173,7 @@ final class TunnelFsm {
         effects.onState(next, error);
     }
 
+    /** Whether an event comes from an older attempt or does not fit the state. Such an event is logged and ignored. */
     private boolean isStale(int from, String event, State... expected) {
         if (from == generation && Arrays.asList(expected).contains(state)) return false;
         ignored(event);

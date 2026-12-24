@@ -1,6 +1,13 @@
+/** @file Reads what WebCodecs must know from an H.264 stream. */
+
+/** NAL unit type of a sequence parameter set, which holds profile and level. */
 const NAL_SPS = 7
 
-/** WebCodecs codec string ("avc1.PPCCLL") from the SPS of an Annex-B access unit, or null. */
+/**
+ * Finds the codec of a video in the SPS of a keyframe.
+ * @param {Uint8Array} bytes one Annex-B access unit
+ * @returns {string | null} WebCodecs codec string ("avc1.PPCCLL"), or null when there is no SPS
+ */
 export function codecFromAnnexB(bytes) {
   for (let i = 0; i + 6 < bytes.length; i++) {
     const startCode = bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1

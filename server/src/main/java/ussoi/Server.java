@@ -67,10 +67,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-/** Builds the parts, connects them and opens the ports. */
+/**
+ * Builds the parts, connects them and opens the ports. Every object is made here and passed on by constructor; there
+ * are no singletons. {@link Main} creates one, and the tests create their own. It is started once and closed once.
+ */
 public final class Server implements AutoCloseable {
     /** The largest is an encrypted call, see SealedRequests. */
     private static final int MAX_HTTP_BODY = 20 * 1024;
+    /** An HTTP connection without any traffic is closed after this time. */
     private static final int HTTP_IDLE_S = 60;
     private static final int CLOSE_WAIT_S = 4;  // a little longer than SocketHandler waits for its peer
     private static final Logger log = LoggerFactory.getLogger(Server.class);
@@ -78,11 +82,14 @@ public final class Server implements AutoCloseable {
     private final Config config;
     private final Database db = new Database();
     private final Passwords passwords = new Passwords();
+    /** Reads the files of the web UI, because reading a file blocks. */
     private final ExecutorService fileReader = Executors.newFixedThreadPool(2,
             Thread.ofPlatform().name("files-", 0).daemon().factory());
+    /** Accepts connections. {@link #loops} then does all their work. */
     private final EventLoopGroup acceptor = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
     private final EventLoopGroup loops = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
     private final ConnectionLimit limit = new ConnectionLimit();
+    /** All open connections and the listening ports, to close them at the end. */
     private final ChannelGroup connections = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
     /** Null when nothing is announced. */
     private LanAnnouncer lan;
@@ -93,6 +100,12 @@ public final class Server implements AutoCloseable {
         this.config = config;
     }
 
+    /**
+     * Opens the database, builds all parts and listens. Blocks until the ports are open. The first start creates an
+     * admin.
+     *
+     * @throws Exception with a message for the user, for example if a port is in use; call {@link #close} then
+     */
     public void start() throws Exception {
         log.info("USSOI ground station {} starting", Version.SERVER);
         SslContext tls = config.tlsEnabled() ? loadCertificate() : null;
@@ -145,6 +158,7 @@ public final class Server implements AutoCloseable {
         if (!config.tlsRedirectHttp()) openToLan();
     }
 
+    /** Deletes old logs every hour and closes the sockets of expired logins every minute. */
     private void scheduleUpkeep(EventLog events, TelemetryLog telemetry, OpenLogins logins) {
         loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.HOURS);
         loops.scheduleWithFixedDelay(telemetry::prune, 0, 1, TimeUnit.HOURS);
@@ -192,6 +206,14 @@ public final class Server implements AutoCloseable {
         if (lan != null) lan.awaitStopped(3, TimeUnit.SECONDS);
     }
 
+    /**
+     * Opens one port.
+     *
+     * @param port 0 for any free one
+     * @param tls null for plain HTTP
+     * @return the real port
+     * @throws IOException with a message for the user
+     */
     private int listen(String scheme, int port, SslContext tls, HttpHandler.Shared shared) throws IOException {
         InetSocketAddress address = new InetSocketAddress(config.httpBind(), port);
         if (address.isUnresolved()) throw new IOException("http.bind is not a known address: " + config.httpBind());
@@ -233,6 +255,7 @@ public final class Server implements AutoCloseable {
         }
     }
 
+    /** Creates the user "admin" with a random password if there is no user yet. */
     private void createFirstAdmin(UserStore users) {
         if (!users.isEmpty().join()) return;
         String password = Tokens.random(12);

@@ -3,6 +3,14 @@ import { useEffect, useRef } from 'react'
 import { DOT, createMap } from '../../ui/map.js'
 import css from './Panel.module.css'
 
+/**
+ * A map centred on the phone, with a circle for the accuracy. It moves with each new location.
+ *
+ * @param {object} props
+ * @param {number} props.latitude in degrees
+ * @param {number} props.longitude in degrees
+ * @param {number} [props.accuracyM] radius of the circle in metres
+ */
 export default function MapView({ latitude, longitude, accuracyM = 0 }) {
   const element = useRef(null)
   const parts = useRef(null)

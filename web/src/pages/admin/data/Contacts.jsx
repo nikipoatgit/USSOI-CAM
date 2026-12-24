@@ -5,6 +5,12 @@ import ui from '../../../ui/ui.module.css'
 import LongList, { SavedAt } from './LongList.jsx'
 import { useList } from './useList.js'
 
+/**
+ * The contacts of the phone, with a search by name, e-mail address or number.
+ *
+ * @param {object} props
+ * @param {{browseId: string, live: ?object}} props.data the visit, and the connection to the phone if there is one
+ */
 export default function Contacts({ data }) {
   const { entries, error, savedAt } = useList(data, 'contacts', 'listContacts')
   const [typed, setTyped] = useState('')

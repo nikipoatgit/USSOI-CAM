@@ -16,18 +16,28 @@ import java.util.Map;
 
 import ussoi.v1.ErrorCode;
 
+/**
+ * A USB serial adapter, or a device with its own serial USB port. {@link TunnelManager} makes one for each attempt of
+ * a USB tunnel. The line always has 8 data bits, 1 stop bit and no parity; only the baud rate can be chosen.
+ */
 final class UsbLink implements SerialLink {
 
+    /** In bytes. Small, so that the time limit of each write fits slow lines. */
     private static final int WRITE_CHUNK = 256;
 
     private final UsbManager manager;
     private final UsbPermission permission;
     private final Map<String, UsbLink> inUse;
     private final TunnelConfig config;
+    /** Null until {@link #open} is done. */
     private volatile UsbSerialPort port;
+    /** Set by {@link #close}, so that an {@link #open} that runs at the same time closes the port again. */
     private volatile boolean closed;
 
-    /** @param inUse shared by all links, so that two tunnels never open the same device */
+    /**
+     * @param inUse  shared by all links, so that two tunnels never open the same device; the key is the device name
+     * @param config says which device to look for, and its baud rate
+     */
     UsbLink(UsbManager manager, UsbPermission permission, Map<String, UsbLink> inUse, TunnelConfig config) {
         this.manager = manager;
         this.permission = permission;
@@ -35,6 +45,10 @@ final class UsbLink implements SerialLink {
         this.config = config;
     }
 
+    /**
+     * Finds the device and opens its first port. Without access to the device it lets Android ask the user, and fails:
+     * a later attempt sees the answer.
+     */
     @Override
     public void open() throws LinkException {
         UsbDevice device = findDevice();
@@ -63,6 +77,7 @@ final class UsbLink implements SerialLink {
         if (closed) close();
     }
 
+    /** Opens the port and sets the line. Leaves nothing open if it fails. */
     private UsbSerialPort openPort(UsbDevice device, UsbSerialDriver driver) throws LinkException {
         UsbDeviceConnection connection = manager.openDevice(device);
         if (connection == null) {
@@ -128,6 +143,12 @@ final class UsbLink implements SerialLink {
         }
     }
 
+    /**
+     * Looks for the selected device among those that are plugged in and not used by another tunnel.
+     *
+     * @return null if there is none. A device of the same model whose serial number needs access first is the second
+     * choice.
+     */
     private UsbDevice findDevice() {
         UsbDevice sameModel = null;
         for (UsbDevice device : manager.getDeviceList().values()) {

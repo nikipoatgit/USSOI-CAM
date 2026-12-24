@@ -4,7 +4,10 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 
-/** The one thread that owns all session state. */
+/**
+ * The one thread that owns all session state. {@link Session} creates it and ends it with {@link #quit()}.
+ * Never block it with file, camera, serial or network work.
+ */
 final class ControlThread implements Scheduler {
 
     private final HandlerThread thread = new HandlerThread("control");
@@ -15,6 +18,7 @@ final class ControlThread implements Scheduler {
         handler = new Handler(thread.getLooper());
     }
 
+    /** For Android classes that call back on a looper. */
     Looper looper() {
         return thread.getLooper();
     }
@@ -32,6 +36,7 @@ final class ControlThread implements Scheduler {
         return () -> handler.removeCallbacks(once);
     }
 
+    /** Drops all waiting work and ends the thread. The work that runs at this moment still finishes. */
     void quit() {
         handler.removeCallbacksAndMessages(null);
         thread.quitSafely();

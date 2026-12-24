@@ -14,7 +14,10 @@ import ussoi.v1.Request;
 
 import java.util.concurrent.CompletableFuture;
 
-/** Opens a remote shell on a phone. */
+/**
+ * Opens a remote shell on a phone, for admins only. It only prepares: the browser and the phone then open sockets with
+ * the id from the answer, which {@link Shell} joins.
+ */
 public final class ShellApi {
     private static final String OPEN = "/api/admin/shell/open";
 
@@ -30,10 +33,14 @@ public final class ShellApi {
         this.sealed = sealed;
     }
 
+    /** Adds the paths of this class to the table. Called once at the start. */
     public void register(Routes routes) {
         routes.secured(OPEN, Role.ADMIN, sealed.opened(OPEN, this::open));
     }
 
+    /**
+     * Checks the password and asks the phone. Answers with the id once the phone is ready, else 409 with the reason.
+     */
     private CompletableFuture<Reply> open(Call call) {
         return check.phone(call, "a shell").thenCompose(device -> {
             String id = Tokens.random(24);

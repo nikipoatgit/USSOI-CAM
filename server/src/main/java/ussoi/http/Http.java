@@ -17,18 +17,26 @@ import io.netty.util.AttributeKey;
 
 import java.nio.charset.StandardCharsets;
 
-/** Sending responses, one request at a time. */
+/** Builds and sends HTTP responses, one request at a time. The methods may be called from any thread. */
 final class Http {
+    /** True on a channel from {@link #begin} until its answer is written. */
     private static final AttributeKey<Boolean> ANSWERING = AttributeKey.valueOf("ussoi.answering");
 
     /**
-     * False if the last request is not answered yet. Without this a client could send thousands of requests, read no
-     * answer and fill the memory with them. Browsers, phones and proxies wait for each answer.
+     * Marks the channel as busy with a request. False if the last request is not answered yet; the caller then closes
+     * the connection. Without this a client could send thousands of requests, read no answer and fill the memory with
+     * them. Browsers, phones and proxies wait for each answer.
      */
     static boolean begin(Channel channel) {
         return !Boolean.TRUE.equals(channel.attr(ANSWERING).getAndSet(true));
     }
 
+    /**
+     * A response that is not cached, unless the caller changes the header.
+     *
+     * @param type value of Content-Type
+     * @param body used as it is, not copied, so nobody may change it later
+     */
     static FullHttpResponse response(int status, String type, byte[] body) {
         FullHttpResponse response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,
                 HttpResponseStatus.valueOf(status), Unpooled.wrappedBuffer(body));
@@ -47,11 +55,17 @@ final class Http {
         return response;
     }
 
+    /** Sets the headers that every answer needs: no guessing of types, no frames, no referrer. */
     static void protect(HttpHeaders headers) {
         headers.set("X-Content-Type-Options", "nosniff").set("X-Frame-Options", "DENY")
                 .set("Referrer-Policy", "no-referrer");
     }
 
+    /**
+     * Sends the answer and ends the request. For a HEAD the body is left out, but its length is still sent.
+     *
+     * @param response taken over, not to be used again
+     */
     static void send(Channel channel, HttpRequest request, FullHttpResponse response) {
         HttpUtil.setContentLength(response, response.content().readableBytes());
         if (request.method().equals(HttpMethod.HEAD)) response.content().clear();
@@ -70,7 +84,12 @@ final class Http {
         finish(channel, channel.writeAndFlush(response), keepAlive);
     }
 
-    /** @param sent the last part of the answer */
+    /**
+     * Lets the next request in once the answer is written, or closes the connection.
+     *
+     * @param sent the last part of the answer
+     * @param keepAlive false closes the connection
+     */
     static void finish(Channel channel, ChannelFuture sent, boolean keepAlive) {
         sent.addListener(done -> channel.attr(ANSWERING).set(false));
         if (!keepAlive) sent.addListener(ChannelFutureListener.CLOSE);

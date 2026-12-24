@@ -3,6 +3,10 @@ import { useApi } from '../../hooks.js'
 import { ErrorText, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 
+/**
+ * The Connections tab: phones that are connected or watched, with the browsers on each. It is read again every 5
+ * seconds.
+ */
 export default function Connections() {
   const { data: devices, error } = useApi('/api/admin/connections', { everyMs: 5000 })
   return (

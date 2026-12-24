@@ -17,6 +17,7 @@ import ussoi.v1.Telemetry;
 /** Sends messages to the server and keeps those that must survive a lost connection. Control thread only. */
 final class Outbox {
 
+    /** Most events kept while offline. The oldest one makes room for a new one. */
     static final int MAX_EVENTS = 20;
 
     private final BooleanSupplier online;
@@ -26,8 +27,9 @@ final class Outbox {
     private final KeptSignals keptSignals = new KeptSignals();
 
     /**
+     * @param online      whether the control connection is open
      * @param connection  sends one message; false if there is no connection to take it
-     * @param queuedBytes what the network has not taken yet
+     * @param queuedBytes how many bytes the network has not taken yet
      */
     Outbox(BooleanSupplier online, Predicate<ByteString> connection, LongSupplier queuedBytes) {
         this.online = online;
@@ -35,6 +37,7 @@ final class Outbox {
         this.queuedBytes = queuedBytes;
     }
 
+    /** Adds the protocol version and sends the message now. Without a connection it is lost, which is only logged. */
     void send(Envelope.Builder envelope) {
         byte[] bytes = envelope.setProtocolVersion(Protocol.VERSION).build().toByteArray();
         if (!connection.test(ByteString.of(bytes))) {
@@ -60,6 +63,11 @@ final class Outbox {
         unsentEvents.add(event);
     }
 
+    /**
+     * Sends the signal now if possible, and keeps it if a new connection needs it, see {@link KeptSignals}.
+     *
+     * @param peerId the browser it is for
+     */
     void sendSignal(String peerId, Signal signal) {
         Envelope.Builder envelope = Envelope.newBuilder().setPeerId(peerId).setSignal(signal);
         boolean now = online.getAsBoolean();
@@ -72,7 +80,7 @@ final class Outbox {
         keptSignals.clear();
     }
 
-    /** Sends what was kept, over a new connection. */
+    /** Sends what was kept, over a new connection. Call it after the greeting to the server. */
     void sendKept() {
         keptSignals.takeForNewConnection().forEach(this::send);
         while (!unsentEvents.isEmpty()) send(Envelope.newBuilder().setDeviceEvent(unsentEvents.poll()));

@@ -4,12 +4,24 @@ import { Button, ErrorText } from './ui.jsx'
 import css from './ui.module.css'
 
 /**
- * A form that posts its named fields, together with `fixed`, to an API path and closes when that worked.
- * `send` is how: encrypted unless told otherwise, because most forms carry a password.
- * `toBody` makes the request out of the fields, when they are not sent as they are. What it throws shows as an error.
- * `onDone` gets the answer. Without `onClose`, but with `onCancel`, the page decides what follows.
- * `validate` returns why the form cannot be sent yet, or null; the text shows below the last field.
- * `label` names the form and its submit button. It cannot be sent again while an answer is pending.
+ * A form that posts its named inputs to an API path and closes when that worked. It cannot be sent again while an
+ * answer is pending.
+ *
+ * @param {object} props
+ * @param {string} props.label name of the form and text of its submit button
+ * @param {string} props.path the API path
+ * @param {object} [props.fixed] fields to send besides the inputs; an input with the same name wins
+ * @param {function(): ?string} [props.validate] why the form cannot be sent yet, or null; the text shows below the last
+ *   field
+ * @param {function(object): object} [props.toBody] makes the request out of the fields, when they are not sent as they
+ *   are; what it throws shows as an error
+ * @param {function(string, object): Promise<any>} [props.send] how to send: encrypted unless told otherwise, because
+ *   most forms carry a password
+ * @param {function(any): any} props.onDone gets the server's answer and is awaited before the form closes
+ * @param {function(): void} [props.onClose] closes the form after a success; without it, but with `onCancel`, the page
+ *   decides what follows
+ * @param {function(): void} [props.onCancel] runs on Cancel; the same as `onClose` by default
+ * @param {import('react').ReactNode} props.children the fields
  */
 export default function ApiForm({ label, path, fixed, validate, toBody = (fields) => fields, send = sealedApi, onDone, onClose, onCancel = onClose, children }) {
   const [error, setError] = useState(null)

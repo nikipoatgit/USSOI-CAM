@@ -6,14 +6,16 @@ import android.os.SystemClock;
 
 import ussoi.v1.Telemetry;
 
-/** This app's own traffic since the session started. */
+/** This app's own traffic since the session started. It counts all traffic of the app, so also video and downloads. */
 final class TrafficMeter {
 
     private long sent = TrafficStats.getUidTxBytes(Process.myUid());
     private long received = TrafficStats.getUidRxBytes(Process.myUid());
+    /** Time of the last reading, in ms since the phone started. */
     private long atMs = SystemClock.elapsedRealtime();
     private long total;
 
+    /** Adds the speed since the last call and the total of the session. */
     void read(Telemetry.Builder out) {
         long nowSent = TrafficStats.getUidTxBytes(Process.myUid());
         long nowReceived = TrafficStats.getUidRxBytes(Process.myUid());

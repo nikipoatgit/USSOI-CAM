@@ -8,6 +8,10 @@ import css from './Panel.module.css'
 
 const MODES = { [StreamMode.WEBRTC]: 'WebRTC', [StreamMode.H264_UDP]: 'H.264 over UDP' }
 
+/**
+ * The Details tab: numbers of the running stream, all telemetry, and what the phone is. Memory, storage and cells are
+ * asked from the phone when the tab opens, when the phone comes back, and on Refresh.
+ */
 export default function Details({ model, view, reasons, stats }) {
   const [info, setInfo] = useState(null)
   const { device, telemetry } = view
@@ -54,6 +58,13 @@ export default function Details({ model, view, reasons, stats }) {
   )
 }
 
+/**
+ * Rows about the live stream, or none when nothing is live.
+ *
+ * @param {object} [stream] stream part of the phone's state
+ * @param {?object} stats from `useStats`, null when this browser does not play the stream
+ * @returns {Array<[string, ?string]>}
+ */
 function videoRows(stream, stats) {
   if (stream?.phase !== Phase.LIVE) return []
   const { video, mode } = stream
@@ -65,7 +76,10 @@ function videoRows(stream, stats) {
   ]
 }
 
-/** Rows of [label, value, alert]; those without a value are left out, and so is an empty group. */
+/**
+ * A titled group of rows of [label, value, alert]. Rows without a value are left out, and so is an empty group.
+ * `extra` stands beside the title. A row with `alert` is red.
+ */
 function Rows({ title, extra, rows }) {
   const known = rows.filter(([, value]) => value)
   if (!known.length) return null

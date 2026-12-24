@@ -28,7 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** What admins can change while the server runs. It counts for all phones, at once. */
+/** What admins can change while the server runs: the logs and the TURN servers. It counts for all phones, at once. */
 public final class SettingsApi {
     private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
     private static final String ADD_TURN = "/api/admin/settings/turn/add";
@@ -37,7 +37,7 @@ public final class SettingsApi {
     private static final int MAX_TURN_SERVERS = 5;
     private static final int MAX_ADDRESSES = 10;
     private static final int MAX_TURN_NAME = 32;
-    /** Other entries of the same menu. */
+    /** Names of other entries in the same menu. */
     private static final List<String> RESERVED_NAMES = List.of(IceServers.CONFIG_NAME, "Automatic", "None");
     /** One wrong address would make browsers and phones refuse every stream, so it is checked here. */
     private static final Pattern SERVER_URL = Pattern.compile(
@@ -60,6 +60,7 @@ public final class SettingsApi {
         this.sealed = sealed;
     }
 
+    /** Adds the paths of this class to the table. Called once at the start. */
     public void register(Routes routes) {
         routes.secured("/api/admin/settings", Role.ADMIN, this::show);
         routes.secured("/api/admin/settings/logs", Role.ADMIN, this::setLogs);
@@ -67,7 +68,7 @@ public final class SettingsApi {
         routes.secured("/api/admin/settings/turn/remove", Role.ADMIN, this::removeTurn);
     }
 
-    /** Credentials stay on the server, and a user name is part of them. */
+    /** Answers with the settings. Credentials stay on the server, and a user name is part of them. */
     private CompletableFuture<Reply> show(Call call) {
         return settings.turnServers().thenApply(added -> {
             Logs logs = settings.logs();
@@ -85,6 +86,7 @@ public final class SettingsApi {
         });
     }
 
+    /** Changes the log settings and deletes logs that are too old by them. */
     private CompletableFuture<Reply> setLogs(Call call) {
         JsonNode on = call.body().path("logTelemetry");
         JsonNode days = call.body().path("keepDays");
@@ -100,7 +102,10 @@ public final class SettingsApi {
         });
     }
 
-    /** Several at once, because one answer of a provider can hold servers with different logins. */
+    /**
+     * Adds TURN servers, all or none. Several at once, because one answer of a provider can hold servers with different
+     * logins.
+     */
     private CompletableFuture<Reply> addTurn(Call call) {
         JsonNode given = call.body().path("servers");
         if (!given.isArray() || given.isEmpty() || given.size() > MAX_TURN_SERVERS) throw tooMany();
@@ -122,6 +127,10 @@ public final class SettingsApi {
         });
     }
 
+    /**
+     * Reads one server. With STUN addresses only, a login is ignored. An empty user name means that the password is a
+     * coturn shared secret.
+     */
     private static Turn server(Call fields) {
         String name = fields.text("name", MAX_TURN_NAME);
         Turn stun = new Turn(0, name, urls(fields.body().path("urls")), "", "");
@@ -147,7 +156,7 @@ public final class SettingsApi {
         });
     }
 
-    /** Browsers get the new list now. Streams that run keep their path. */
+    /** Puts a changed list into use. Browsers get the new list now. Streams that run keep their path. */
     private CompletableFuture<Reply> apply() {
         return settings.turnServers().thenApply(all -> {
             ice.setAdded(all);
@@ -156,6 +165,7 @@ public final class SettingsApi {
         });
     }
 
+    /** Reads and checks the addresses of one server. Double ones are left out. */
     private static List<String> urls(JsonNode typed) {
         if (!typed.isArray() || typed.isEmpty() || typed.size() > MAX_ADDRESSES) {
             throw new ApiException(400, "A server needs 1 to " + MAX_ADDRESSES + " addresses.");
@@ -165,7 +175,12 @@ public final class SettingsApi {
         return urls.stream().distinct().toList();
     }
 
-    /** Also accepts an address without "turn:". */
+    /**
+     * Checks an address and gives it in its normal form, such as {@code turn:turn.example.com:3478}. Also accepts an
+     * address without "turn:", or with slashes after it.
+     *
+     * @throws ApiException 400 if it is not a STUN or TURN address
+     */
     static String url(String typed) {
         if (typed.length() > 255) throw new ApiException(400, "An address is too long.");
         String url = typed.matches("(?i)(stun|turn)s?:.*") ? typed : "turn:" + typed;

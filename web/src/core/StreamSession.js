@@ -7,6 +7,7 @@ import { Media, MediaConnection } from './MediaConnection.js'
 import { newKeyPair, open } from './sealedBox.js'
 import { StateMachine } from './StateMachine.js'
 
+/** States of this browser's own stream. */
 export const Session = Object.freeze({
   IDLE: 'IDLE',
   REQUESTING: 'REQUESTING', // waiting for the phone to open its camera
@@ -31,15 +32,20 @@ const TRANSITIONS = {
 }
 
 const COMPONENT = 'stream'
+/** How long offer, answer and ICE may take. */
 const CONNECT_TIMEOUT_MS = 15_000
+/** How long lost media may come back by itself, and then the time between two tries. */
 const RECOVER_TIMEOUT_MS = 10_000
 /** How long a lost stream is started again by itself. Later nobody may be watching, and the camera should stay off. */
 const RETRY_LIMIT_MS = 5 * 60_000
+/** The wait after an automatic start that failed. */
 const RETRY_GAP_MS = 3_000
 /** What another try can cure: the network, not a missing permission or another owner. */
 const RETRYABLE = new Set([ErrorCode.NO_UDP_PATH, ErrorCode.TIMEOUT, ErrorCode.DEVICE_OFFLINE, ErrorCode.UNSPECIFIED])
 const STALL_CHECK_MS = 1_000
+/** How long live H264_UDP video may show no new picture before it is connected again. */
 const STALLED_MS = 5_000
+/** The shortest time between two such restarts. */
 const STALL_RESTART_GAP_MS = 15_000
 
 const lostError = () => new OperatorError(ErrorCode.UNSPECIFIED, 'The video connection to the phone was lost.')
@@ -55,8 +61,18 @@ function openIceServers(secretKey, box) {
  *
  * Everything belonging to one try lives in an `attempt`. Callbacks of an old attempt do nothing,
  * and #release() closes all it holds, so no exit path can leak a connection.
+ *
+ * DeviceModel owns it, passes it the news of the control link and the phone, and reads snapshot() after each change.
  */
 export class StreamSession {
+  /**
+   * @param {object} options
+   * @param {ControlClient} options.control sends the requests and signals
+   * @param {() => void} options.onChange called when snapshot() may have changed
+   * @param {(config: RTCConfiguration) => RTCPeerConnection} [options.createPeer] replaced in tests, like the next two
+   * @param {(options: object) => H264Player} [options.createPlayer]
+   * @param {() => string | null} [options.checkH264] why H264_UDP cannot run here, or null
+   */
   constructor({
     control,
     onChange,
@@ -72,16 +88,21 @@ export class StreamSession {
     this.machine = new StateMachine(COMPONENT, Session.IDLE, TRANSITIONS)
     this.error = null
     this.attempt = null
-    this.cleanup = Promise.resolve()
+    this.cleanup = Promise.resolve() // settles when the phone was told to stop; the next start waits for it
     this.peerId = ''
     this.linkUp = false
     this.online = false
-    this.stopping = Promise.resolve()
+    this.stopping = Promise.resolve() // the result of the last stop()
     this.phonePhase = Phase.UNSPECIFIED
     this.held = false // the phone sends no video on purpose
-    this.stallRestartAt = -Infinity
+    this.stallRestartAt = -Infinity // when a picture that stood still last led to a restart
   }
 
+  /**
+   * What the page needs to draw the stream. `mediaStream` is set only in WEBRTC mode, `player` only in H264_UDP mode.
+   * @returns {{state: string, error: OperatorError | null, mode: number, mediaStream: MediaStream | null,
+   *   player: H264Player | null}}
+   */
   snapshot() {
     return {
       state: this.machine.state,
@@ -94,12 +115,24 @@ export class StreamSession {
 
   // ---- Operator ----
 
-  /** `config` is { mode, video, audio, takeOver, turnServer }. */
+  /**
+   * Starts a stream. Does nothing unless the state is `IDLE` or `FAILED`.
+   * @param {object} config
+   * @param {number} config.mode a proto `StreamMode`
+   * @param {object} config.video camera, size, frame rate and bitrate
+   * @param {boolean} config.audio ignored in H264_UDP mode, which has no sound
+   * @param {boolean} config.takeOver takes the stream from another operator. Admins only
+   * @param {string} config.turnServer the TURN choice, see proto/README.md
+   */
   start(config) {
     if (this.#fire('START', `mode ${StreamMode[config.mode]}`)) this.#begin(config)
   }
 
-  /** Resolves when the stream has stopped, also if it was already stopping. */
+  /**
+   * Stops the stream and the phone's camera for it.
+   * @returns {Promise<void>} resolves when the stream has stopped, also if it was already stopping. Never rejects: a
+   *   phone that did not confirm leads to `FAILED`
+   */
   stop() {
     if (!this.#in(Session.STOPPING)) this.stopping = this.#stop()
     return this.stopping
@@ -115,18 +148,27 @@ export class StreamSession {
     else this.#fire('STOPPED', 'phone confirmed')
   }
 
+  /**
+   * @param {number} nowMs the time of this reading
+   * @returns {Promise<object | null>} the totals for summarise(), or null without a stream
+   */
   async readTotals(nowMs) {
     return (await this.attempt?.media?.readTotals(nowMs)) ?? null
   }
 
   // ---- Control link ----
 
+  /**
+   * The control link is up. A stream that was lost with the link starts again if the phone is free.
+   * @param {{peerId: string}} view `peerId` is the id the server gave this browser
+   */
   linkReady({ peerId }) {
     this.peerId = peerId
     this.linkUp = true
     this.#restartIfPhoneFree()
   }
 
+  /** The control link is down. Calls while it is already down do nothing. */
   linkLost() {
     if (!this.linkUp) return
     this.linkUp = false
@@ -142,7 +184,10 @@ export class StreamSession {
 
   // ---- Phone ----
 
-  /** Whether the phone is connected to the ground station. Its state is known only then. */
+  /**
+   * Whether the phone is connected to the ground station. Its state is known only then.
+   * @param {boolean} online
+   */
   phoneOnline(online) {
     // It may have found a new path already, so give that a moment.
     if (online && !this.online && this.#in(Session.RECOVERING)) this.#waitForPhone(this.attempt, RECOVER_TIMEOUT_MS)
@@ -150,6 +195,10 @@ export class StreamSession {
     if (!online) this.phonePhase = Phase.UNSPECIFIED
   }
 
+  /**
+   * Takes the phone's own view of the stream and follows it: ends, fails or restarts this session.
+   * @param {object} [stream] a proto `StreamState`, only while the phone is online
+   */
   deviceState(stream) {
     this.phonePhase = stream?.phase ?? Phase.UNSPECIFIED
     this.held = Boolean(stream?.paused || stream?.linkPaused)
@@ -179,7 +228,10 @@ export class StreamSession {
     }
   }
 
-  /** The phone starts every stream with sound, unpaused and not turned. */
+  /**
+   * Sends the phone what the operator had changed live in the attempt before.
+   * The phone starts every stream with sound, unpaused and not turned.
+   */
   async #restoreLive(attempt) {
     if (attempt.restoring) return
     attempt.restoring = true
@@ -199,6 +251,10 @@ export class StreamSession {
     attempt.restoring = false
   }
 
+  /**
+   * Takes an SDP answer or an ICE candidate of the phone.
+   * @param {{kind: {case: string, value: *}}} signal a proto `Signal`
+   */
   async signal({ kind }) {
     const { attempt } = this
     if (!attempt?.media) return
@@ -215,6 +271,12 @@ export class StreamSession {
 
   // ---- One attempt ----
 
+  /**
+   * Makes a new attempt and asks the phone to start.
+   * @param {object} config as for start()
+   * @param {object | null} [wanted] the last live state of the attempt before, to restore
+   * @param {number} [retryUntil] epoch milliseconds, or 0 when the operator started it
+   */
   #begin(config, wanted = null, retryUntil = 0) {
     this.error = null
     const attempt = {
@@ -241,6 +303,7 @@ export class StreamSession {
     this.onChange()
   }
 
+  /** Sends start_stream once the phone has stopped the stream before, then opens the ICE servers and negotiates. */
   async #requestStart(attempt) {
     await this.cleanup
     if (!this.#current(attempt)) return
@@ -280,6 +343,7 @@ export class StreamSession {
     }
   }
 
+  /** Creates the media connection, starts the time limit and sends the offer. */
   async #negotiate(attempt, iceServers) {
     const { mode, audio, turnServer } = attempt.config
     attempt.media = new MediaConnection({
@@ -298,6 +362,7 @@ export class StreamSession {
     if (this.#current(attempt)) this.control.signal('offerSdp', sdp)
   }
 
+  /** Follows the media path: up, interrupted or lost. */
   #mediaChanged(attempt, state) {
     if (state === Media.UP) {
       if (this.#in(Session.LIVE)) return
@@ -335,6 +400,7 @@ export class StreamSession {
     }, STALL_CHECK_MS)
   }
 
+  /** Asks the phone to stop. When it reports that it is free, deviceState() starts the stream again. */
   async #reconnect(attempt) {
     log('warn', COMPONENT, 'no picture, connecting again')
     attempt.restart = true
@@ -351,6 +417,7 @@ export class StreamSession {
     }
   }
 
+  /** Goes to `RECOVERING` and gives the media a moment to come back before a new start. */
   #recover(attempt, reason) {
     this.#fire('INTERRUPTED', reason)
     attempt.retryUntil = Date.now() + RETRY_LIMIT_MS
@@ -376,7 +443,10 @@ export class StreamSession {
     }, delayMs)
   }
 
-  /** Whether a failed automatic start is tried again. */
+  /**
+   * Plans another try after an automatic start failed.
+   * @returns {boolean} false when the time is over or another try cannot cure the error
+   */
   #tryAgain(attempt, error) {
     if (Date.now() >= attempt.retryUntil || !RETRYABLE.has(error.code)) return false
     // A new object, so that callbacks of the failed one do nothing.
@@ -387,6 +457,10 @@ export class StreamSession {
     return true
   }
 
+  /**
+   * Begins the same stream again if a restart is wanted and link and phone are ready. Keeps what was changed live, and
+   * never takes over a stream.
+   */
   #restartIfPhoneFree() {
     const { attempt } = this
     if (!this.linkUp || !this.online || !attempt?.restart || !this.#in(Session.LIVE, Session.RECOVERING)) return
@@ -397,6 +471,7 @@ export class StreamSession {
 
   // ---- Leaving ----
 
+  /** Ends the attempt after an error: closes its media, stops the phone, and tries again or goes to `FAILED`. */
   #fail(error) {
     const { attempt } = this
     this.#release(attempt)
@@ -409,7 +484,10 @@ export class StreamSession {
     this.#fire('FAIL', error.message, error.requestId)
   }
 
-  /** Returns the error if the phone did not stop, otherwise undefined. */
+  /**
+   * Tells the phone to stop if it may be streaming for this attempt.
+   * @returns {Promise<OperatorError | undefined>} the error if the phone did not stop
+   */
   async #stopPhone(attempt) {
     if (this.#in(Session.STOPPING)) await attempt.starting
     if (!attempt.phoneActive || attempt.orphaned || !this.linkUp) return undefined
@@ -423,6 +501,7 @@ export class StreamSession {
     return undefined
   }
 
+  /** Closes all that an attempt holds in this browser. The phone is not told. */
   #release(attempt) {
     clearTimeout(attempt.timer)
     clearInterval(attempt.stallTimer)
@@ -430,10 +509,12 @@ export class StreamSession {
     if (this.attempt === attempt) this.attempt = null
   }
 
+  /** Whether the phone says that it has no stream. False while its state is not known. */
   #phoneFree() {
     return this.phonePhase === Phase.OFF || this.phonePhase === Phase.FAILED
   }
 
+  /** Whether this attempt still counts. Check it after every await. */
   #current(attempt) {
     return this.attempt === attempt
   }

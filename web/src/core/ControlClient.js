@@ -4,8 +4,10 @@ import { OperatorError, fromProtoError } from './errors.js'
 import { log } from './log.js'
 import { StateMachine } from './StateMachine.js'
 
+/** Version of the messages. Every envelope carries it, and server and phone must have the same. */
 export const PROTOCOL_VERSION = 3
 
+/** States of the control connection. */
 export const Link = Object.freeze({
   STOPPED: 'STOPPED',
   CONNECTING: 'CONNECTING', // until ServerHello
@@ -30,6 +32,7 @@ export const CloseCode = Object.freeze({
   WRONG_VERSION: 4426,
 })
 
+/** What the operator reads after each final close code. */
 const FINAL_CLOSE = {
   [CloseCode.SIGNED_OUT]: 'Your session has ended. Sign in again.',
   [CloseCode.UNKNOWN_DEVICE]: 'The ground station does not know this device.',
@@ -38,9 +41,12 @@ const FINAL_CLOSE = {
 }
 
 const COMPONENT = 'control'
+/** Longer than the 10 s in which the server answers every request. */
 const REQUEST_TIMEOUT_MS = 12_000
 const HELLO_TIMEOUT_MS = 10_000
+/** After this long without a message the link is tested, see #expectTraffic(). */
 const SILENCE_LIMIT_MS = 15_000
+/** The longest wait before the first retry. It doubles with each failure up to RETRY_MAX_MS. */
 const RETRY_MIN_MS = 500
 const RETRY_MAX_MS = 10_000
 
@@ -52,35 +58,53 @@ function newRequestId() {
 /**
  * The browser end of the control socket: connects, reconnects with backoff, and matches
  * responses to requests. Pushed envelopes go to `onMessage(body)`.
+ *
+ * A DeviceModel owns it. One client serves one phone and can be started again after stop() or `ENDED`.
  */
 export class ControlClient {
+  /**
+   * @param {object} options
+   * @param {string} options.url address of `/ws/user` with the `deviceId`
+   * @param {(body: {case: string, value: *}) => void} options.onMessage gets every message that is not a response
+   * @param {(state: string) => void} options.onState gets the new Link state after each change
+   * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
+   */
   constructor({ url, onMessage, onState, createSocket = (u) => new WebSocket(u) }) {
     this.url = url
     this.onMessage = onMessage
     this.onState = onState
     this.createSocket = createSocket
     this.machine = new StateMachine(COMPONENT, Link.STOPPED, TRANSITIONS)
-    this.endReason = null
-    this.endCode = 0
-    this.pending = new Map()
+    this.endReason = null // text for the operator, only while ENDED
+    this.endCode = 0 // the close code that belongs to it
+    this.pending = new Map() // request id to { command, resolve, reject, timer }
     this.socket = null
-    this.timer = null
-    this.attempts = 0
+    this.timer = null // one at a time: greeting, silence or retry
+    this.attempts = 0 // tries since the last greeting
   }
 
+  /** @returns {string} one of Link */
   get state() {
     return this.machine.state
   }
 
+  /** Connects. Does nothing unless the state is `STOPPED` or `ENDED`. */
   start() {
     if (this.#fire('START')) this.#connect()
   }
 
+  /** Closes the socket, rejects all open requests and ends the retries. */
   stop() {
     if (this.#fire('STOP')) this.#dropSocket('This page closed the connection.')
   }
 
-  /** Resolves with the response's `info` or `ok` message; rejects with an OperatorError. */
+  /**
+   * Sends one command and waits for its response.
+   * @param {string} command the case name in the proto, for example `startStream`
+   * @param {object} [value] the fields of the command
+   * @returns {Promise<object>} the response's `info` or `ok` message. Rejects with an OperatorError, also when the link
+   *   is not ready or breaks
+   */
   request(command, value = {}) {
     if (this.state !== Link.READY) {
       return Promise.reject(new OperatorError(ErrorCode.UNSPECIFIED, 'Not connected to the ground station.'))
@@ -98,7 +122,12 @@ export class ControlClient {
     })
   }
 
-  /** `kind` is offerSdp, answerSdp or ice. Returns false when the link is down. */
+  /**
+   * Sends an SDP or an ICE candidate to the phone. There is no answer to wait for.
+   * @param {'offerSdp' | 'answerSdp' | 'ice'} kind
+   * @param {string | object} value the SDP, or the fields of the candidate
+   * @returns {boolean} false when the link is down, and then nothing is sent
+   */
   signal(kind, value) {
     if (this.state !== Link.READY) return false
     this.#send({ body: { case: 'signal', value: { kind: { case: kind, value } } } })
@@ -178,6 +207,7 @@ export class ControlClient {
     }
   }
 
+  /** Ends one open request through `finish(pending)`. Does nothing if it has already ended. */
   #settle(requestId, finish) {
     const pending = this.pending.get(requestId)
     if (!pending) return
@@ -186,6 +216,7 @@ export class ControlClient {
     finish(pending)
   }
 
+  /** The server said not to come back: closes without a retry and keeps the reason. */
   #refuse(code) {
     this.endReason = FINAL_CLOSE[code]
     this.endCode = code
@@ -193,6 +224,10 @@ export class ControlClient {
     this.#fire('REFUSED', `code ${code}`)
   }
 
+  /**
+   * Closes a connection that broke and plans the next try. The wait is partly random, so that not all pages come back
+   * at the same moment.
+   */
   #lost(reason) {
     if (this.state !== Link.CONNECTING && this.state !== Link.READY) return
     this.#dropSocket('The connection to the ground station was lost.')
@@ -204,6 +239,7 @@ export class ControlClient {
     }, ceiling * (0.5 + Math.random() / 2))
   }
 
+  /** Lets go of the socket and the timer, and rejects all open requests with this reason. */
   #dropSocket(reason) {
     clearTimeout(this.timer)
     const socket = this.socket

@@ -10,16 +10,24 @@ import java.util.UUID;
 
 import ussoi.v1.ErrorCode;
 
-/** Classic Bluetooth serial (SPP) to a device that is already paired in Android's settings. */
+/**
+ * Classic Bluetooth serial (SPP) to a device that is already paired in Android's settings.
+ * {@link TunnelManager} makes one for each attempt of a Bluetooth tunnel. The baud rate is not set here, because the
+ * Bluetooth device decides it.
+ */
 final class BluetoothLink implements SerialLink {
 
+    /** The standard service id of the Serial Port Profile. */
     private static final UUID SERIAL_PORT = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
     private final Context context;
     private final String address;
+    /** Null until {@link #open} made it. Set by the reader thread, closed from any thread. */
     private volatile BluetoothSocket socket;
+    /** Set by {@link #close}, so that an {@link #open} that runs at the same time ends too. */
     private volatile boolean closed;
 
+    /** @param address the MAC address of the paired device */
     BluetoothLink(Context context, String address) {
         this.context = context;
         this.address = address;

@@ -4,9 +4,17 @@ import { useNow } from '../../hooks.js'
 import ui from '../../ui/ui.module.css'
 import css from './KeyValues.module.css'
 
+/** Telemetry older than this is marked as old, in milliseconds. */
 const STALE_MS = 6000
 
-/** The few values an operator needs all the time. The rest is in the panel, unless something is wrong with it. */
+/**
+ * The few values an operator needs all the time. The rest is in the panel, unless something is wrong with it.
+ *
+ * @param {object} props
+ * @param {?object} props.telemetry the last telemetry message, or null before the first
+ * @param {number} props.atMs when it arrived, on this computer's clock
+ * @param {boolean} props.online whether the phone is online
+ */
 export default function KeyValues({ telemetry, atMs, online }) {
   const now = useNow()
   if (!telemetry) return <p className={`${css.values} ${ui.muted}`}>{online && 'Waiting for telemetry…'}</p>

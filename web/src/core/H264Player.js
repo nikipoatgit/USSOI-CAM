@@ -5,15 +5,25 @@ import { codecFromAnnexB } from './h264.js'
 import { log } from './log.js'
 
 const COMPONENT = 'h264'
+/** How often a keyframe is asked for until one arrives. */
 const KEYFRAME_REQUEST_MS = 300
+/** Frames that may wait in the decoder. With more, the picture would be late. */
 const MAX_DECODER_BACKLOG = 8
+/** After so many failures in a row the browser counts as unable to decode this video. */
 const MAX_FAILURES_WITHOUT_PICTURE = 5
 
 /**
  * Turns H264_UDP packets into pictures on a canvas. Always shows the newest decoded frame and never
  * queues: when the decoder falls behind or fails, it starts again at the next keyframe.
+ *
+ * A MediaConnection creates one for each attempt and closes it. It runs on the main thread.
  */
 export class H264Player {
+  /**
+   * @param {object} options
+   * @param {() => void} options.requestKeyframe asks the phone for a keyframe. Called again and again until one arrives
+   * @param {(error: OperatorError) => void} options.onFatal called when this browser cannot decode the video
+   */
   constructor({ requestKeyframe, onFatal }) {
     this.requestKeyframe = requestKeyframe
     this.onFatal = onFatal
@@ -23,9 +33,9 @@ export class H264Player {
     })
     this.decoder = null
     this.codec = null
-    this.failures = 0
+    this.failures = 0 // since the last picture
     this.canvas = null
-    this.latest = null
+    this.latest = null // decoded but not drawn yet
     this.drawRequest = 0
     this.keyframeTimer = null
     this.framesDecoded = 0
@@ -38,17 +48,29 @@ export class H264Player {
     this.#setWaiting(this.assembler.waiting)
   }
 
+  /**
+   * Takes one packet from the data channel.
+   * @param {ArrayBuffer} buffer
+   */
   push(buffer) {
     if (this.closed) return
     this.bytesReceived += buffer.byteLength
     this.assembler.push(buffer)
   }
 
+  /**
+   * Sets the canvas to draw on. It gets the size of the video.
+   * @param {HTMLCanvasElement | null} canvas null when the page has none; decoding goes on
+   */
   attach(canvas) {
     this.canvas = canvas
     if (canvas && this.latest) this.#scheduleDraw()
   }
 
+  /**
+   * @returns {{framesDecoded: number, bytesReceived: number, framesLost: number, waiting: boolean}} totals since the
+   * start. `waiting` is true until the next keyframe
+   */
   counters() {
     return {
       framesDecoded: this.framesDecoded,
@@ -58,6 +80,7 @@ export class H264Player {
     }
   }
 
+  /** Ends decoding and frees the last picture. The player cannot be used again. */
   close() {
     this.closed = true
     clearInterval(this.keyframeTimer)
@@ -68,6 +91,7 @@ export class H264Player {
     this.canvas = null
   }
 
+  /** Asks for a keyframe at once and then regularly while waiting, or stops asking. */
   #setWaiting(waiting) {
     clearInterval(this.keyframeTimer)
     if (!waiting || this.closed) return
@@ -118,6 +142,7 @@ export class H264Player {
     return true
   }
 
+  /** Starts again at the next keyframe, or gives up after too many failures without a picture. */
   #decoderFailed(error) {
     log('error', COMPONENT, `decoder failed: ${error.message}`)
     this.#closeDecoder()
@@ -133,6 +158,7 @@ export class H264Player {
     if (decoder && decoder.state !== 'closed') decoder.close()
   }
 
+  /** Keeps only the newest picture. Each VideoFrame must be closed, or the decoder runs out of them. */
   #show(picture) {
     if (this.closed) {
       picture.close()

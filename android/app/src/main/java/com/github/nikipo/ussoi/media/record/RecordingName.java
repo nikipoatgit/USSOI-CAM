@@ -13,6 +13,11 @@ final class RecordingName {
     private RecordingName() {
     }
 
+    /**
+     * The first word of the name: the video mode the operator has chosen.
+     *
+     * @param highSpeed whether the camera runs a high-speed session
+     */
     static String mode(StreamMode mode, boolean highSpeed) {
         switch (mode) {
             case STREAM_MODE_WEBRTC:
@@ -24,7 +29,13 @@ final class RecordingName {
         }
     }
 
-    /** @param part counts from 1; long recordings have several */
+    /**
+     * The full file name.
+     *
+     * @param mode from {@link #mode}
+     * @param time when the file begins, written in the phone's time zone
+     * @param part counts from 1; long recordings have several
+     */
     static String of(String mode, Date time, VideoConfig video, int part) {
         return mode + "_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(time) + "_" + video.getWidth() + "x"
                 + video.getHeight() + "_" + video.getFps() + "fps" + (part == 1 ? "" : "_part" + part) + ".mp4";

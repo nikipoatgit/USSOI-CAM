@@ -8,21 +8,38 @@ import ussoi.device.Peer;
 import ussoi.ws.OpenLogins;
 import ussoi.ws.SocketHandler;
 
-/** One socket of a shell, of browsing, or of a download. */
+/**
+ * One WebSocket of a shell, of browsing, or of a download. {@link ussoi.http.SocketGate} creates it after its checks.
+ * The work is done by its {@link Target}.
+ */
 public final class RelaySocket extends SocketHandler {
-    /** What the socket belongs to. Called on the event loop of the socket. */
+    /**
+     * What the socket belongs to: a {@link Relay} or a {@link ussoi.browse.Download}. Called on the event loop of the
+     * socket, so an implementation hands over to its own.
+     */
     public interface Target {
+        /**
+         * The socket is open.
+         *
+         * @param isPhone true for the socket of the phone, false for that of the browser
+         */
         void attach(Channel channel, boolean isPhone);
 
-        /** The bytes are released after the call. */
+        /**
+         * One whole message came.
+         *
+         * @param payload released after the call
+         */
         void received(Channel from, ByteBuf payload);
 
+        /** The socket can take more bytes again, or no longer. Used to stop and start the reading of the other side. */
         void writabilityChanged();
 
+        /** The socket is closed. Called once for each {@link #attach}. */
         void detach(Channel channel);
     }
 
-    /** Lets the end of a login close the socket. */
+    /** Lets the end of a login close the socket. It sends nothing. */
     private record Browser(Channel channel) implements Peer {
         @Override
         public void send(byte[] envelope) {}
@@ -34,6 +51,7 @@ public final class RelaySocket extends SocketHandler {
     }
 
     private final Target target;
+    /** The login of the admin, or {@code null} for the socket of a phone. */
     private final Session login;
     private final OpenLogins logins;
 
@@ -43,10 +61,16 @@ public final class RelaySocket extends SocketHandler {
         this.logins = logins;
     }
 
+    /** Makes the socket of a phone, whose token is already checked. */
     public static RelaySocket ofPhone(Target target) {
         return new RelaySocket(target, null, null);
     }
 
+    /**
+     * Makes the socket of an admin.
+     *
+     * @param logins closes the socket when this login ends
+     */
     public static RelaySocket ofBrowser(Target target, Session login, OpenLogins logins) {
         return new RelaySocket(target, login, logins);
     }

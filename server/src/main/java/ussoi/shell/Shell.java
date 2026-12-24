@@ -14,15 +14,25 @@ import ussoi.ws.CloseCode;
 
 import java.util.List;
 
-/** One remote shell. The lines typed go to the command log. */
+/**
+ * One remote shell of a phone. It passes keys and the window size to the phone, and output and the exit to the browser.
+ * The lines typed go to the command log, the output does not. {@link ussoi.relay.Relays} creates it for
+ * {@link ussoi.api.ShellApi}.
+ */
 public final class Shell extends Relay {
+    /** Largest number of columns or rows that the phone gets. */
     private static final int MAX_CELLS = 500;
-    /** Small, because output that waits here delays the effect of Ctrl C. */
+    /** How much may wait for a slow side. Small, because output that waits here delays the effect of Ctrl C. */
     private static final WriteBufferWaterMark BUFFER = new WriteBufferWaterMark(16 * 1024, 64 * 1024);
 
     private final EventLog events;
     private final TypedLines typed = new TypedLines();
 
+    /**
+     * Creates the relay for one shell.
+     *
+     * @param events gets the typed lines
+     */
     public Shell(Owner owner, EventExecutor loop, EventLog events, Runnable onEnd) {
         super(owner, loop, BUFFER, onEnd);
         this.events = events;
@@ -50,13 +60,19 @@ public final class Shell extends Relay {
         }
     }
 
-    /** One entry for each message, so that pasted text does not fill the log with its lines. */
+    /**
+     * Logs the finished lines. One entry for each message, so that pasted text does not fill the log with its lines.
+     */
     private void record(ByteString data) {
         List<String> lines = typed.feed(data.toByteArray());
         if (!lines.isEmpty()) events.addSent("shell", String.join("; ", lines), owner.deviceId(), owner.userId());
     }
 
-    /** Null if it is not readable, and then the shell has ended. */
+    /**
+     * Reads a message.
+     *
+     * @return {@code null} if it is not readable, and then the shell has ended
+     */
     private ShellMessage parse(ByteBuf bytes) {
         try {
             return ShellMessage.parseFrom(bytes.nioBuffer());

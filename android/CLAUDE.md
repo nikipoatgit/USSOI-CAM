@@ -15,6 +15,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 ./gradlew lintDebug            # must stay at 0 errors
 ./gradlew installDebug         # install on a connected device
 ./gradlew assembleRelease      # unsigned: there is no signingConfig
+doxygen                        # website of the code comments, in build/docs/html
 ```
 
 - min / target / compile SDK: 24 / 36 / 36. Java 11 source, AGP 8.13.2, Gradle wrapper 8.13. No Kotlin sources.
@@ -102,6 +103,7 @@ OFF -> STARTING -> ON -> STOPPING -> OFF or FAILED
 CLOSED -> OPENING -> OPEN
 OPENING, OPEN -> RETRYING -> OPENING                 device or server lost; 1 to 5 s
 OPENING, OPEN -> FAILED                              retrying cannot help (unsupported, or replaced)
+RETRYING, FAILED -> OPENING                          the operator starts it again
 any -> CLOSED                                        stop
 ```
 
@@ -142,6 +144,7 @@ any -> CLOSED                                        stop
 | `ussoi-recorder` | MediaRecorder and its files |
 | `FrameRelay`'s GL thread | textures, `EncoderSink` |
 | `<tunnel id>-read`, `-write`, `tunnel-close` | blocking serial I/O of one attempt, and letting go of its device |
+| `tunnel-release` | waits until stopped tunnels have let go of their devices, then answers or ends the shutdown |
 | `shell`, `shell-write`, `shell-wait` | one remote shell: output and lifetime, input, waiting for its end |
 | `browse`, `download` | one session: reading and sending. One download |
 | `notifications` | `NotificationHistory` and its file |

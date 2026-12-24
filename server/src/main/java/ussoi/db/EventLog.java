@@ -8,13 +8,25 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
-/** What happened and who did it, in the events table. Telemetry has a table of its own. */
+/**
+ * What happened and who did it, in the events table. Telemetry has a table of its own, see {@link TelemetryLog}.
+ * Writing never fails for the caller: a problem goes to the log of the server. Texts from outside are cleaned and cut.
+ * Never pass passwords, tokens or data of a phone.
+ */
 public final class EventLog {
     public enum Level { INFO, WARN, ERROR }
 
-    /** A command that went to the phone. result is null if no answer was seen. */
+    /**
+     * A command that went to the phone.
+     *
+     * @param at in ms since 1970
+     * @param command the name of the request
+     * @param detail its settings in words
+     * @param result {@code ok}, {@code sent}, the error, or {@code null} if no answer was seen
+     */
     public record Command(long id, long at, String userId, String command, String detail, String result) {}
 
+    /** The component of all rows that are commands. */
     private static final String COMMAND = "request";
     /** Longer than any request waits for its answer. */
     private static final long ANSWER_LIMIT_MS = 30_000;
@@ -28,6 +40,7 @@ public final class EventLog {
         this.settings = settings;
     }
 
+    /** Stores a request to the phone. Its result follows with {@link #setResult} under the same requestId. */
     public void addCommand(String command, String detail, String deviceId, String userId, String requestId) {
         db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,detail,device_id,user_id,request_id)"
                         + " VALUES(?,?,?,?,?,?,?,?)", System.currentTimeMillis(), Level.INFO.name(), COMMAND,
@@ -36,7 +49,10 @@ public final class EventLog {
         });
     }
 
-    /** What went to the phone on a socket of its own, such as lines typed in a shell. Nobody reports what became of it. */
+    /**
+     * Stores what went to the phone on a socket of its own, such as lines typed in a shell. Nobody reports what became
+     * of it, so the result is {@code sent}.
+     */
     public void addSent(String command, String text, String deviceId, String userId) {
         db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,detail,device_id,user_id,result)"
                         + " VALUES(?,?,?,?,?,?,?,?)", System.currentTimeMillis(), Level.INFO.name(), COMMAND,
@@ -45,6 +61,11 @@ public final class EventLog {
         });
     }
 
+    /**
+     * Stores the answer to a command. Only a command of the last 30 s without a result gets it.
+     *
+     * @param result {@code ok} or the error
+     */
     public void setResult(String deviceId, String requestId, String result) {
         db.call(c -> Sql.update(c, "UPDATE events SET result=? WHERE at>? AND component=? AND device_id=? AND request_id=?"
                         + " AND result IS NULL", Text.clean(result, 300), System.currentTimeMillis() - ANSWER_LIMIT_MS, COMMAND,
@@ -53,7 +74,13 @@ public final class EventLog {
         });
     }
 
-    /** Newest first. Pass the id of the last one to get the ones before it. */
+    /**
+     * Gives the commands of a phone, newest first.
+     *
+     * @param from in ms since 1970
+     * @param to in ms since 1970, not included
+     * @param beforeId the id of the last one to get the ones before it, {@link Long#MAX_VALUE} for the newest
+     */
     public CompletableFuture<List<Command>> commands(String deviceId, long from, long to, long beforeId, int limit) {
         return db.call(c -> Sql.list(c, rs -> new Command(rs.getLong("id"), rs.getLong("at"), rs.getString("user_id"),
                         rs.getString("message"), rs.getString("detail"), rs.getString("result")),
@@ -61,6 +88,12 @@ public final class EventLog {
                 from, to, beforeId, COMMAND, deviceId, limit));
     }
 
+    /**
+     * Stores an event that is not a command, such as a login or a change by an admin.
+     *
+     * @param component the part it is about, such as {@code login}, {@code device} or {@code admin}
+     * @param deviceId may be {@code null}, and so may userId and requestId
+     */
     public void add(Level level, String component, String message, String deviceId, String userId, String requestId) {
         db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,device_id,user_id,request_id)"
                         + " VALUES(?,?,?,?,?,?,?)", System.currentTimeMillis(), level.name(), component,
@@ -69,6 +102,7 @@ public final class EventLog {
         });
     }
 
+    /** Deletes events that are older than the days set by an admin. */
     public void prune() {
         db.call(c -> Sql.update(c, "DELETE FROM events WHERE at<?", System.currentTimeMillis() - TimeUnit.DAYS.toMillis(settings.logs().keepDays())))
                 .whenComplete((n, e) -> {

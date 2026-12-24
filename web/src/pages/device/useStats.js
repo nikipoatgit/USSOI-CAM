@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react'
 import { summarise } from '../../core/streamStats.js'
 
-/** Stream statistics once a second while `running`, otherwise null. */
+/**
+ * Stream statistics once a second while `running`, otherwise null. Rates come from the difference of two readings, so
+ * they are 0 in the first one.
+ *
+ * @param {import('../../core/DeviceModel.js').DeviceModel} model
+ * @param {boolean} running whether this browser's stream is live or recovering
+ * @returns {?{fps: number, bitrateBps: number, framesLost: number, waiting: boolean, path: ?string, rttMs: ?number}}
+ */
 export default function useStats(model, running) {
   const [stats, setStats] = useState(null)
   useEffect(() => {

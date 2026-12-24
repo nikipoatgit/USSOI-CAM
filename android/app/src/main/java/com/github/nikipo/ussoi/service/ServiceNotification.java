@@ -15,8 +15,13 @@ import com.github.nikipo.ussoi.control.ConnectionFsm.State;
 import com.github.nikipo.ussoi.ui.MainActivity;
 import com.github.nikipo.ussoi.ui.StateText;
 
+/**
+ * The notifications of the service: one with a Stop button while it runs, and one that says why it ended by itself.
+ * {@link UssoiService} owns one; {@link StayConnected} makes its own to report a refused start.
+ */
 final class ServiceNotification {
 
+    /** Id of the notification that belongs to the running service. */
     static final int ID = 1;
     private static final int STOPPED_ID = 2;
     private static final String CHANNEL = "connection";
@@ -26,6 +31,7 @@ final class ServiceNotification {
     private final PendingIntent open;
     private final PendingIntent stop;
 
+    /** Also creates the notification channel, which Android 8 and later need. */
     ServiceNotification(Context context) {
         this.context = context;
         manager = context.getSystemService(NotificationManager.class);
@@ -39,6 +45,11 @@ final class ServiceNotification {
         }
     }
 
+    /**
+     * Builds the notification that Android requires for a foreground service.
+     *
+     * @param problem the last problem in plain words, or empty
+     */
     Notification running(State state, String problem) {
         return base(context.getString(StateText.of(state)), problem)
                 .setOngoing(true)
@@ -46,6 +57,7 @@ final class ServiceNotification {
                 .build();
     }
 
+    /** Changes the text of the notification that is shown. */
     void update(State state, String problem) {
         manager.notify(ID, running(state, problem));
     }
@@ -55,10 +67,12 @@ final class ServiceNotification {
         manager.notify(STOPPED_ID, base(context.getString(R.string.service_ended), reason).setAutoCancel(true).build());
     }
 
+    /** Removes the reason of an earlier end, because the service runs again. */
     void clearStopped() {
         manager.cancel(STOPPED_ID);
     }
 
+    /** The parts both notifications share. A tap opens the app. */
     private NotificationCompat.Builder base(String title, String text) {
         return new NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_ussoi_notification_icon)

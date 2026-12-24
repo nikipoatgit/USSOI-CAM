@@ -12,8 +12,14 @@ import ussoi.Version;
 import ussoi.device.Peer;
 import ussoi.v1.Envelope;
 
-/** Turns frames into envelopes for a phone or a browser. */
+/**
+ * Turns frames into envelopes for a phone or a browser. {@code SocketGate} makes one for each control socket and
+ * connects it to the session of the phone. A peer with another protocol version is closed.
+ */
 public final class ControlSocket extends SocketHandler {
+    /**
+     * Receives the events of one socket, on its event loop: {@code opened} first, then messages, {@code closed} last.
+     */
     public interface Endpoint {
         void opened(Peer peer);
 
@@ -22,6 +28,7 @@ public final class ControlSocket extends SocketHandler {
         void closed(Peer peer);
     }
 
+    /** The other end of the socket. It may be used from any thread. */
     private record ChannelPeer(Channel channel) implements Peer {
         @Override
         public void send(byte[] envelope) {

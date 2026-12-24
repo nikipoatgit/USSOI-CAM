@@ -3,28 +3,40 @@ import { ControlClient, Link } from './ControlClient.js'
 import { log } from './log.js'
 import { StreamSession } from './StreamSession.js'
 
+/** Older events are dropped from the log. */
 const MAX_EVENTS = 300
 
-/** Everything the device page shows, as one immutable snapshot for useSyncExternalStore. */
+/**
+ * Everything the device page shows, as one immutable snapshot for useSyncExternalStore.
+ *
+ * DevicePage creates one for each phone. It owns the ControlClient and the StreamSession, and passes messages between
+ * them.
+ */
 export class DeviceModel {
+  /**
+   * Does not connect yet, see start().
+   * @param {object} options
+   * @param {string} options.url address of `/ws/user` with the `deviceId`
+   * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
+   */
   constructor({ url, createSocket }) {
     this.listeners = new Set()
     this.nextEventId = 1
     this.view = {
       link: Link.STOPPED,
-      linkEndCode: 0,
+      linkEndCode: 0, // close code while the link is ENDED, else 0
       linkEndReason: null,
       serverVersion: '',
-      peerId: '',
+      peerId: '', // this browser, as the owner of a stream
       turnServers: [], // [{ id, name }] to choose from
       role: Role.UNSPECIFIED,
-      online: false,
-      device: null,
-      state: null,
+      online: false, // the phone, not this browser
+      device: null, // the last DeviceHello
+      state: null, // the last DeviceState
       telemetry: null,
-      telemetryAtMs: 0,
-      events: [],
-      session: null,
+      telemetryAtMs: 0, // when it arrived, by this computer's clock
+      events: [], // the oldest first
+      session: null, // StreamSession.snapshot()
     }
     this.client = new ControlClient({
       url,
@@ -36,23 +48,37 @@ export class DeviceModel {
     this.view.session = this.session.snapshot()
   }
 
+  /**
+   * For useSyncExternalStore: calls back after every change.
+   * @param {() => void} listener
+   * @returns {() => void} removes the listener
+   */
   subscribe = (listener) => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
 
+  /** @returns {object} the current snapshot. Every change makes a new object */
   getView = () => this.view
 
+  /** Connects to the ground station. */
   start() {
     this.client.start()
   }
 
+  /** Stops this browser's own stream and closes the connection. */
   stop() {
     this.session.stop()
     this.client.stop()
   }
 
-  /** Sends a command and logs a failure for the operator. Resolves to its info, or undefined if it failed. */
+  /**
+   * Sends a command and logs a failure for the operator. Earlier failures with the same label count as tried again.
+   * @param {string} label what the operator did, for example `Starting the recording`. Used in the failure text
+   * @param {string} name the case name of the command in the proto
+   * @param {object} [value] the fields of the command
+   * @returns {Promise<object | undefined>} its `info` or `ok` message, or undefined if it failed. Never rejects
+   */
   async command(label, name, value) {
     this.#set({ events: this.view.events.map((event) => (event.command === label ? { ...event, retried: true } : event)) })
     try {
@@ -124,6 +150,7 @@ export class DeviceModel {
     }
   }
 
+  /** Adds an event of this browser to the log, beside those that the phone sends. */
   #note(level, component, message, requestId = '', command = undefined) {
     this.#addEvent({ atMs: BigInt(Date.now()), level, component, message, requestId, command })
   }

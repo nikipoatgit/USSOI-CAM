@@ -34,8 +34,10 @@ import ussoi.v1.StreamState;
 import ussoi.v1.VideoConfig;
 
 /**
- * Joins the media parts and moves work between threads: calls come in on the control thread and run on
- * the media thread, and every callback goes back to the control thread.
+ * Joins the media parts and moves work between threads: calls come in on the control thread and run on the media
+ * thread, and every callback goes back to the control thread.
+ * The session creates one for each run of the service and ends it with {@link #shutdown}. It cannot be used again
+ * after that.
  */
 public final class DefaultMediaController implements MediaController {
     private final Handler control;
@@ -49,9 +51,18 @@ public final class DefaultMediaController implements MediaController {
     private final RecordingService recording;
 
     // Media thread only.
+    /** Not empty from the first {@link #shutdown} on. New requests are refused then. */
     private final List<Runnable> shutdownCallbacks = new ArrayList<>();
+    /** The camera and WebRTC are released, and the media thread is ending. */
     private boolean released;
 
+    /**
+     * Starts the media thread and reads the camera list in the background.
+     * @param controlLooper the control thread, on which all callbacks run
+     * @param videosFolder gives the folder for recordings; asked again when it is needed, because the user can change
+     *     it
+     * @param listener gets states, signals and events
+     */
     public DefaultMediaController(Context appContext, Looper controlLooper,
                                   Supplier<DocumentFile> videosFolder, Listener listener) {
         this.control = new Handler(controlLooper);
@@ -85,6 +96,12 @@ public final class DefaultMediaController implements MediaController {
                 completion -> dispatch(requestId, peerId, request, completion));
     }
 
+    /**
+     * Runs a request on the media thread and makes sure that it gets exactly one answer, also after an unexpected
+     * failure or during a shutdown.
+     * @param name the command, for the log
+     * @param work must call its completion when it is done
+     */
     private void run(String requestId, String name, Reply reply, Consumer<Completion> work) {
         AtomicBoolean answered = new AtomicBoolean();
         Completion completion = error -> {
@@ -136,6 +153,7 @@ public final class DefaultMediaController implements MediaController {
         if (!accepted) control.post(done);
     }
 
+    /** Passes a request to the stream or the recording. Media thread. */
     private void dispatch(String requestId, String peerId, Request request, Completion completion) {
         switch (request.getCmdCase()) {
             case STOP_STREAM:
@@ -156,10 +174,12 @@ public final class DefaultMediaController implements MediaController {
         }
     }
 
+    /** A method, because the stream service is created before the recording service it asks. */
     private VideoConfig recordingVideo() {
         return recording.activeVideo();
     }
 
+    /** Tells the stream or the recording that the camera no longer delivers its video. */
     private void onCameraFault(CameraEngine.Role role, Error error) {
         if (role == CameraEngine.Role.STREAM) stream.onCameraFault(error);
         else recording.onCameraFault(error);
@@ -170,6 +190,7 @@ public final class DefaultMediaController implements MediaController {
         if (!shutdownCallbacks.isEmpty()) media.post(this::finishShutdownWhenIdle);
     }
 
+    /** Releases everything and ends the media thread, once neither a stream nor a recording is open. */
     private void finishShutdownWhenIdle() {
         if (released || !stream.isIdle() || !recording.isIdle()) return;
         released = true;
@@ -180,12 +201,14 @@ public final class DefaultMediaController implements MediaController {
         MediaLog.i("media", "", "shut down");
     }
 
+    /** Sends an event for the log that operators read. The message must not hold secrets. */
     private void emit(DeviceEvent.Level level, String component, String message, String requestId) {
         DeviceEvent event = DeviceEvent.newBuilder().setAtMs(System.currentTimeMillis()).setLevel(level)
                 .setComponent(component).setMessage(message).setRequestId(requestId).build();
         control.post(() -> listener.onEvent(event));
     }
 
+    /** @param error {@code null} gives an {@code Ok} */
     private static Response response(Error error) {
         return error == null
                 ? Response.newBuilder().setOk(Ok.getDefaultInstance()).build()
@@ -196,6 +219,7 @@ public final class DefaultMediaController implements MediaController {
         return MediaException.error(ErrorCode.ERROR_CODE_INVALID_STATE, "The phone's service is shutting down.");
     }
 
+    /** Passes what the stream reports to the control thread. */
     private final class StreamEvents implements StreamService.Listener {
         @Override
         public void onStreamState(StreamState state) {
@@ -214,6 +238,7 @@ public final class DefaultMediaController implements MediaController {
         }
     }
 
+    /** Passes what the recording reports to the control thread. */
     private final class RecordingEvents implements RecordingService.Listener {
         @Override
         public void onRecordingState(RecordingState state) {

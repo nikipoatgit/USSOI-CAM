@@ -8,12 +8,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
-/** One answer to the search for servers. It is not proof of identity: anyone on the network can send one. */
+/**
+ * One answer to the search for servers, from {@link ServerFinder}. It is not proof of identity: anyone on the network
+ * can send one.
+ */
 public final class FoundServer {
 
+    /** The name the server announces, by default that of its computer. */
     public final String name;
     /** For people, such as "192.168.1.10:8080". */
     public final String address;
+    /** The protocol version the server announces. 0 if it is missing or not a number. */
     final int protocol;
 
     FoundServer(String name, String address, int protocol) {
@@ -22,7 +27,12 @@ public final class FoundServer {
         this.protocol = protocol;
     }
 
-    /** Null if there is no private IPv4 address in the answer. */
+    /**
+     * Makes a server from an mDNS answer, with its first private IPv4 address.
+     *
+     * @param txt the TXT record of the answer
+     * @return {@code null} if there is no private IPv4 address in the answer
+     */
     static FoundServer from(String name, List<InetAddress> hosts, int port, Map<String, byte[]> txt) {
         for (InetAddress host : hosts) {
             if (host instanceof Inet4Address && host.isSiteLocalAddress() && port > 0) {
@@ -32,10 +42,12 @@ public final class FoundServer {
         return null;
     }
 
+    /** The address for {@link ServerAddress#parse}. Always http, because servers announce their HTTP port. */
     public String url() {
         return "http://" + address;
     }
 
+    /** Whether the server speaks the same protocol version as this app. */
     public boolean isCompatible() {
         return protocol == Protocol.VERSION;
     }

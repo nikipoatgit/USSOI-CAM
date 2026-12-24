@@ -7,21 +7,36 @@ import java.util.List;
 /**
  * Finds the lines in what an admin types, for the command log. It sees keys, not what the shell makes of them: a line
  * finished with Tab or taken from the history is marked, because its full text is known only to the phone.
+ *
+ * <p>One object belongs to one {@link Shell} and keeps the unfinished line between calls. It is not safe for several
+ * threads.
  */
 final class TypedLines {
+    /** Added to a line whose full text is not known. */
     static final String INCOMPLETE = " [Tab, history or cursor keys used]";
+    /** Longest line that is kept, in bytes of UTF-8. The rest of a longer one is left out. */
     private static final int MAX_BYTES = 1000;
     private static final int ESC = 0x1b;
 
+    /**
+     * Where the input is in an escape sequence, which a terminal sends for keys such as the arrows: in none, after ESC,
+     * inside {@code ESC [}, or before the one last byte of {@code ESC O}.
+     */
     private enum Escape { NONE, STARTED, SEQUENCE, ONE_MORE }
 
     private final byte[] line = new byte[MAX_BYTES];
     private int length;
+    /** True if a key was used whose effect only the phone knows. */
     private boolean incomplete;
     private Escape escape = Escape.NONE;
+    /** What came after {@code ESC [}, at most 16 characters. */
     private final StringBuilder sequence = new StringBuilder();
 
-    /** The lines that these bytes finish. Empty ones are left out. */
+    /**
+     * Takes the next typed bytes. A line or a key may be split over several calls.
+     *
+     * @return the lines that these bytes finish, without empty ones
+     */
     List<String> feed(byte[] typed) {
         List<String> finished = new ArrayList<>();
         for (byte b : typed) {
@@ -45,6 +60,7 @@ final class TypedLines {
         return finished;
     }
 
+    /** Takes one byte of an escape sequence. All but the marks around pasted text make the line incomplete. */
     private void inEscape(int key) {
         switch (escape) {
             case STARTED -> {
@@ -67,6 +83,7 @@ final class TypedLines {
         }
     }
 
+    /** Adds the line to the finished ones, with the mark if needed, and starts a new one. */
     private void finish(List<String> finished) {
         String text = new String(line, 0, length, StandardCharsets.UTF_8).strip();
         if (!text.isEmpty() || incomplete) finished.add(incomplete ? (text + INCOMPLETE).strip() : text);
@@ -78,10 +95,12 @@ final class TypedLines {
         incomplete = false;
     }
 
+    /** Deletes the last character, which may have several bytes. */
     private void deleteCharacter() {
         while (length > 0 && (line[--length] & 0xc0) == 0x80) { }  // the later bytes of one UTF-8 character
     }
 
+    /** Deletes the spaces at the end and the word before them, as Ctrl W does. */
     private void deleteWord() {
         while (length > 0 && line[length - 1] == ' ') length--;
         while (length > 0 && line[length - 1] != ' ') length--;

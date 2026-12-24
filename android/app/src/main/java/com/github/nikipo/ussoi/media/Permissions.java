@@ -6,11 +6,16 @@ import android.content.pm.PackageManager;
 
 import ussoi.v1.ErrorCode;
 
-/** The Android permissions video and sound need. */
+/** The Android permissions video and sound need. The app asks for them; this class only checks them. */
 public final class Permissions {
     private Permissions() {
     }
 
+    /**
+     * Checks the camera permission and, for sound, the microphone permission.
+     * @param audio whether sound is wanted
+     * @throws MediaException with {@code PERMISSION} if one is missing
+     */
     public static void require(Context context, boolean audio) throws MediaException {
         if (isMissing(context, Manifest.permission.CAMERA)) {
             throw new MediaException(ErrorCode.ERROR_CODE_PERMISSION,

@@ -24,13 +24,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/** The last handler of an HTTP connection: sends each request to the sockets, the API, or the web files. */
+/**
+ * The last handler of an HTTP connection: sends each request to the sockets, the API, or the web files. There is one
+ * for each connection. It runs on the event loop of the connection and never blocks it. {@link SocketGate} removes it
+ * when the connection becomes a WebSocket.
+ */
 public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
+    /** Name of the idle handler in the pipeline. {@link SocketGate} replaces it for a WebSocket. */
     public static final String IDLE = "idle";
+    /** The one API path that is a GET. */
     private static final String DOWNLOAD = "/api/admin/browse/file";
     private static final Logger log = LoggerFactory.getLogger(HttpHandler.class);
 
-    /** What all connections share. redirectPort is the TLS port to send plain HTTP to, or 0. */
+    /**
+     * What all connections of one port share.
+     *
+     * @param proxy whose headers are believed, see {@link Client}
+     * @param redirectPort the TLS port to send plain HTTP to, or 0
+     */
     public record Shared(Routes routes, SocketGate sockets, Downloads downloads, StaticFiles site, Proxy proxy, int redirectPort) {}
 
     private final Shared shared;
@@ -114,6 +125,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
                 }, channel.eventLoop());
     }
 
+    /** Joins the download to this connection. */
     private void pass(Download found, Channel channel, boolean keepAlive) {
         if (!channel.isActive()) return;  // the browser may still try again
         download = new DownloadAnswer(found, channel, keepAlive, () -> download = null);
@@ -134,6 +146,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
         ctx.fireChannelInactive();
     }
 
+    /** Sends the answer when the work is done, from any thread. Keeps the request until then. */
     private static void respondLater(Channel channel, FullHttpRequest request, CompletableFuture<FullHttpResponse> work) {
         request.retain();
         work.whenComplete((response, error) -> {
@@ -143,6 +156,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
         });
     }
 
+    /** Sends the browser to the same address on HTTPS. The Host header comes from outside, so an odd one is refused. */
     private void redirect(Channel channel, FullHttpRequest request) {
         String host = request.headers().get(HttpHeaderNames.HOST, "").replaceFirst(":\\d+$", "");
         if (!host.matches("[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+]") || !request.uri().startsWith("/")) {

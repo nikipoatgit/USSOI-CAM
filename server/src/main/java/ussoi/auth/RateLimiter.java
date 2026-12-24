@@ -11,13 +11,19 @@ import java.util.function.LongSupplier;
 /**
  * Allows a number of attempts per client address in a fixed window. IPv6 customers often have a whole /48, so all
  * clients of one /48 together get only a few times as many: otherwise each of its 65,536 networks could guess anew.
+ * Each kind of attempt has a limiter of its own. Safe to use from any thread.
  */
 public final class RateLimiter {
+    /** Above this the oldest window is forgotten, to limit the memory. */
     private static final int MAX_WINDOWS = 10_000;
+    /** A /48 gets this many times the limit of one client. */
     private static final int CLIENTS_PER_SITE = 5;
+    /** A /64. */
     private static final int CLIENT_BYTES = 8;
+    /** A /48. */
     private static final int SITE_BYTES = 6;
 
+    /** The attempts of one client or site. The time starts with the first one. */
     private static final class Window {
         final long startedAt;
         int used;
@@ -33,13 +39,22 @@ public final class RateLimiter {
     /** Oldest first. */
     private final Map<String, Window> windows = new LinkedHashMap<>();
 
+    /**
+     * @param limit attempts per client in one window
+     * @param windowMs length of a window in ms
+     * @param clock time in ms
+     */
     public RateLimiter(int limit, long windowMs, LongSupplier clock) {
         this.limit = limit;
         this.windowMs = windowMs;
         this.clock = clock;
     }
 
-    /** Counts an attempt before it is checked, so parallel attempts cannot pass the limit. */
+    /**
+     * Counts an attempt before it is checked, so parallel attempts cannot pass the limit. False if there were too many.
+     *
+     * @param address IP address as text
+     */
     public synchronized boolean tryAcquire(String address) {
         long now = clock.getAsLong();
         dropExpired(now);

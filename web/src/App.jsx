@@ -5,6 +5,10 @@ import HomePage from './pages/HomePage.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import RequireUser from './RequireUser.jsx'
 
+/**
+ * The routes of the website. All pages but the login need a signed-in user, and `/admin` needs an admin.
+ * Unknown addresses go to the home page.
+ */
 export default function App() {
   return (
     <BrowserRouter>

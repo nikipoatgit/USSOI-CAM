@@ -1,4 +1,13 @@
-/** Raw totals from an RTCStatsReport, plus the player's counters in H264_UDP mode. */
+/** @file Bitrate, frame rate and network path of the running stream. */
+
+/**
+ * Raw totals from an RTCStatsReport, plus the player's counters in H264_UDP mode.
+ * @param {RTCStatsReport} report
+ * @param {object} [player] H264Player.counters(), or undefined in WEBRTC mode
+ * @param {number} nowMs the time of this reading
+ * @returns {{atMs: number, frames: number, bytes: number, lost: number, waiting: boolean,
+ *   path: 'relayed' | 'direct' | null, rttMs: number | null}} null means not known yet
+ */
 export function readTotals(report, player, nowMs) {
   let video = null
   let transport = null
@@ -27,7 +36,13 @@ function findSelectedPair(report) {
   return null
 }
 
-/** What the operator sees, from two readings. */
+/**
+ * What the operator sees, from two readings.
+ * @param {object | null} previous an earlier result of readTotals(). Without it the rates are 0
+ * @param {object} current
+ * @returns {{fps: number, bitrateBps: number, framesLost: number, waiting: boolean, path: string | null,
+ *   rttMs: number | null}} `framesLost` is the total, not a rate
+ */
 export function summarise(previous, current) {
   const seconds = previous ? (current.atMs - previous.atMs) / 1000 : 0
   const rate = (key) => (seconds > 0 ? Math.max(0, current[key] - previous[key]) / seconds : 0)

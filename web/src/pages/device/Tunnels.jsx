@@ -7,6 +7,7 @@ import { Button, ErrorText, Field, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
 
+/** Tone and word of each phase. Any other phase shows as closed. */
 const PHASES = {
   [Phase.OPENING]: ['warn', 'Opening'],
   [Phase.OPEN]: ['good', 'Open'],
@@ -15,6 +16,7 @@ const PHASES = {
 }
 const KINDS = { [Kind.USB]: 'USB', [Kind.BLUETOOTH]: 'Bluetooth' }
 
+/** The Tunnels tab: the serial devices at the phone and the state of their tunnels. Viewers see only the state. */
 export default function Tunnels({ model, view, reasons, deviceId }) {
   const tunnels = view.state?.tunnels ?? []
   if (!tunnels.length) return <p className={ui.muted}>No USB or Bluetooth serial device is attached to the phone.</p>
@@ -22,7 +24,10 @@ export default function Tunnels({ model, view, reasons, deviceId }) {
   return <TunnelsWithTools tunnels={tunnels} model={model} general={reasons.general} deviceId={deviceId} />
 }
 
-/** Adds the controls and the tool addresses, which only operators and admins may use. */
+/**
+ * Adds the controls and the tool addresses, which only operators and admins may use. The addresses are read again every
+ * 5 seconds, and at once when the phase of a tunnel changes.
+ */
 function TunnelsWithTools({ tunnels, model, general, deviceId }) {
   const { data: routes, error, reload } = useApi('/api/device/tunnels', { body: { deviceId }, everyMs: 5000 })
   const phases = tunnels.map((tunnel) => `${tunnel.tunnelId}:${tunnel.phase}`).join()
@@ -58,6 +63,7 @@ function TunnelsWithTools({ tunnels, model, general, deviceId }) {
   )
 }
 
+/** Name, state and error of one tunnel. `button` stands beside the name and `children` below. */
 function Tunnel({ tunnel, button, children }) {
   const [tone, text] = PHASES[tunnel.phase] ?? ['muted', 'Closed']
   return (
@@ -76,6 +82,7 @@ function Tunnel({ tunnel, button, children }) {
   )
 }
 
+/** The addresses for serial tools and how many are connected. */
 function Tools({ route }) {
   return (
     <>
@@ -89,6 +96,14 @@ function Tools({ route }) {
   )
 }
 
+/**
+ * A WebSocket address to copy into a serial tool. The token in it gives access, so it must not be logged.
+ *
+ * @param {object} props
+ * @param {string} props.label
+ * @param {string} props.token token of the tunnel
+ * @param {('control'|'listen')} props.mode whether the tool may also send
+ */
 function Address({ label, token, mode }) {
   const input = useRef(null)
   const [copied, setCopied] = useState(false)

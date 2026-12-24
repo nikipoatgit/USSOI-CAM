@@ -20,7 +20,10 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Adds a paired Bluetooth serial device to the selected tunnels. Pairing itself is left to Android. */
+/**
+ * Adds a paired Bluetooth serial device to the selected tunnels. Pairing itself is left to Android.
+ * Only {@link SettingsActivity} can show it, after it got the Bluetooth permission.
+ */
 public final class BluetoothTunnelDialog extends DialogFragment {
 
     static final String TAG = "bluetooth-tunnel";

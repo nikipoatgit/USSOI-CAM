@@ -42,7 +42,11 @@ import java.util.Map;
 
 import ussoi.v1.TunnelState;
 
-/** What is rarely needed, and what needs attention. */
+/**
+ * What is rarely needed, and what needs attention: the {@link Needs}, the phone's name, the recordings folder, tunnels,
+ * and the switches for remote access. {@link MainActivity} opens it. Changes are saved at once. The phone's name and
+ * the tunnels are locked while a session runs, because they apply only to the next one.
+ */
 public final class SettingsActivity extends AppCompatActivity {
 
     /** Their own setting decides whether an app may start by itself, and no app can read it. */
@@ -52,7 +56,9 @@ public final class SettingsActivity extends AppCompatActivity {
     private ActivitySettingsBinding view;
     private Settings settings;
     private StorageFolder folder;
+    /** The rows of what can be shared. Kinds that this build leaves out have no row. */
     private final Map<Settings.Shared, RowShareBinding> shares = new EnumMap<>(Settings.Shared.class);
+    /** Whether a session runs, from the last {@link SessionStatus}. */
     private boolean running;
 
     private final ActivityResultLauncher<String[]> permissions = registerForActivityResult(
@@ -134,6 +140,7 @@ public final class SettingsActivity extends AppCompatActivity {
         if (running) UssoiService.refresh(this);
     }
 
+    /** Locks what must not change while a session runs. */
     private void showStatus(SessionStatus status) {
         running = status.isRunning();
         view.lockedHint.setVisibility(running ? View.VISIBLE : View.GONE);
@@ -143,6 +150,7 @@ public final class SettingsActivity extends AppCompatActivity {
         showTunnels();
     }
 
+    /** Draws the list of the selected tunnels again. */
     private void showTunnels() {
         List<TunnelConfig> tunnels = settings.tunnels();
         view.tunnels.removeAllViews();
@@ -160,7 +168,7 @@ public final class SettingsActivity extends AppCompatActivity {
         }
     }
 
-    /** Called by the two dialogs. */
+    /** Saves a new tunnel and shows it. Called by the two dialogs. */
     void addTunnel(TunnelConfig tunnel) {
         List<TunnelConfig> tunnels = settings.tunnels();
         tunnels.add(tunnel);
@@ -176,6 +184,7 @@ public final class SettingsActivity extends AppCompatActivity {
         showNeeds();
     }
 
+    /** Opens the Bluetooth dialog. From Android 12 on it first asks for the permission; the user then presses again. */
     private void addBluetooth() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 && !Permissions.has(this, Manifest.permission.BLUETOOTH_CONNECT)) {
@@ -212,6 +221,13 @@ public final class SettingsActivity extends AppCompatActivity {
         view.folder.title.setText(folder.name());
     }
 
+    /**
+     * Adds one row.
+     *
+     * @param title  string resource, like {@code reason} and {@code action}
+     * @param action the word on the button
+     * @param fix    runs when the button is pressed
+     */
     private void addNeed(int title, int reason, int action, Runnable fix) {
         RowActionBinding row = RowActionBinding.inflate(getLayoutInflater(), view.needs, true);
         row.title.setText(title);
@@ -222,12 +238,14 @@ public final class SettingsActivity extends AppCompatActivity {
         row.action.setOnClickListener(v -> fix.run());
     }
 
+    /** Asks Android to leave the app out of its battery saving. */
     // Remote access has to survive a dark screen for hours, which is what this setting is for.
     @SuppressLint("BatteryLife")
     private void askForBackgroundUse() {
         startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri()));
     }
 
+    /** Shows the new state. If Android will not ask again, it offers the way to the app's settings. */
     private void onPermissionsAnswered(Map<String, Boolean> answers) {
         showNeeds();
         showShellFiles();
@@ -242,6 +260,7 @@ public final class SettingsActivity extends AppCompatActivity {
         }
     }
 
+    /** @param tree the chosen folder, or null if the user went back */
     private void onFolderPicked(@Nullable Uri tree) {
         if (tree == null) return;
         folder.choose(tree);
@@ -249,12 +268,20 @@ public final class SettingsActivity extends AppCompatActivity {
         showNeeds();
     }
 
+    /** Shows the row about access to all files, if the remote shell is allowed but that access is missing. */
     private void showShellFiles() {
         view.shellFiles.getRoot().setVisibility(
                 settings.remoteShell() && !Permissions.hasAllFiles(this) ? View.VISIBLE : View.GONE);
     }
 
-    /** A switch, and below it what Android still has to allow. */
+    /**
+     * Adds a switch, and below it what Android still has to allow. Does nothing for a kind that this build leaves out.
+     *
+     * @param name string resource of the switch
+     * @param need string resource that names the missing access
+     * @param why  string resource that says what the access is for
+     * @param ask  asks for the access, or opens the screen of Android for it
+     */
     private void addShare(Settings.Shared what, int name, int need, int why, Runnable ask) {
         if (!what.exists) return;
         RowShareBinding row = RowShareBinding.inflate(getLayoutInflater(), view.shares, true);
@@ -280,6 +307,7 @@ public final class SettingsActivity extends AppCompatActivity {
         row.need.action.setOnClickListener(v -> ask.run());
     }
 
+    /** Shows below each switch whether Android still blocks it. */
     private void showShares() {
         for (Map.Entry<Settings.Shared, RowShareBinding> share : shares.entrySet()) {
             share.getValue().need.getRoot().setVisibility(isMissing(share.getKey()) ? View.VISIBLE : View.GONE);
@@ -290,10 +318,12 @@ public final class SettingsActivity extends AppCompatActivity {
         view.restricted.getRoot().setVisibility(mayBeRestricted ? View.VISIBLE : View.GONE);
     }
 
+    /** Whether the user shares this, but Android does not allow it yet. */
     private boolean isMissing(Settings.Shared what) {
         return settings.isShared(what) && !Permissions.has(this, what);
     }
 
+    /** Opens Android's list of apps that may read notifications, or the app's details if there is no such list. */
     private void askForNotificationAccess() {
         try {
             startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
@@ -302,6 +332,7 @@ public final class SettingsActivity extends AppCompatActivity {
         }
     }
 
+    /** Asks for access to all files. Before Android 11 this is a normal permission, later a screen of Android. */
     private void askForAllFiles() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             permissions.launch(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE,

@@ -9,6 +9,7 @@ public final class StateText {
     private StateText() {
     }
 
+    /** @return the string resource for the state */
     public static int of(State state) {
         switch (state) {
             case IDLE:

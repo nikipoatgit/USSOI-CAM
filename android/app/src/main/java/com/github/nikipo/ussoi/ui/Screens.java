@@ -14,7 +14,7 @@ import androidx.core.view.WindowInsetsCompat;
 
 import java.util.function.Consumer;
 
-/** What both screens do in the same way. */
+/** What both screens do in the same way: {@link MainActivity} and {@link SettingsActivity}. */
 final class Screens {
 
     private Screens() {
@@ -30,6 +30,7 @@ final class Screens {
         });
     }
 
+    /** Keeps the screen from going dark while this activity is visible, or stops doing so. */
     static void keepScreenOn(Activity activity, boolean on) {
         if (on) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -41,7 +42,11 @@ final class Screens {
         view.setVisibility(text == null || text.length() == 0 ? View.GONE : View.VISIBLE);
     }
 
-    /** Fills the field and reports every change the user makes. */
+    /**
+     * Fills the field and reports every change the user makes.
+     *
+     * @param onEdit gets the whole text after each change
+     */
     static void bind(EditText field, String value, Consumer<String> onEdit) {
         field.setText(value);
         field.addTextChangedListener(new TextWatcher() {

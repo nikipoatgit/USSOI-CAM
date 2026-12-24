@@ -10,13 +10,22 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.Map;
 
-/** Announces the server on one address, as described in proto/README.md. */
+/**
+ * Announces the server on one address, as described in proto/README.md. This is the only class that knows JmDNS. Each
+ * address has its own instance, so that a phone never gets an address of another network.
+ */
 final class MdnsAnnouncement implements Announcement {
     private static final String TYPE = "_ussoi._tcp.local.";
 
     private final JmDNS dns;
+    /** Whether the look before found a finished announcement. True at first, to give a new one time. */
     private boolean announcedBefore = true;
 
+    /**
+     * Starts to announce. Blocks for seconds.
+     *
+     * @throws IOException if mDNS cannot be used on this address
+     */
     MdnsAnnouncement(Inet4Address address, String name, int port) throws IOException {
         // Not the computer's own name, which the system's mDNS service may announce. The port keeps two servers on one
         // computer apart: they would otherwise end each other's address when they stop.
@@ -32,7 +41,10 @@ final class MdnsAnnouncement implements Announcement {
         }
     }
 
-    /** One look without a finished announcement is normal: JmDNS starts over after a name clash or a network error. */
+    /**
+     * False after two looks in a row without a finished announcement. One is normal: JmDNS starts over after a name
+     * clash or a network error.
+     */
     @Override
     public boolean works() {
         boolean announced = ((DNSStatefulObject) dns).isAnnounced();

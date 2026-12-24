@@ -16,6 +16,9 @@ import useStats from './useStats.js'
 import useVideoChoices from './useVideoChoices.js'
 import VideoStage from './VideoStage.jsx'
 
+/**
+ * Tone and text of the top line for each state of the link. READY is missing, because then the phone's state counts.
+ */
 const LINK_TEXT = {
   [Link.STOPPED]: ['muted', 'Not connected'],
   [Link.CONNECTING]: ['warn', 'Connecting'],
@@ -23,11 +26,19 @@ const LINK_TEXT = {
   [Link.ENDED]: ['bad', 'Disconnected'],
 }
 
+/**
+ * The page of one phone, from the address `/device/:deviceId`. The key makes a fresh page for each phone, so that
+ * nothing of one phone is kept for another.
+ */
 export default function DevicePage() {
   const { deviceId } = useParams()
   return <Device key={deviceId} deviceId={deviceId} />
 }
 
+/**
+ * Owns the DeviceModel of the page: connects it when the page opens and stops it when the page closes. All parts of the
+ * page draw from its snapshot.
+ */
 function Device({ deviceId }) {
   const { recheck } = useUser()
   const [model] = useState(() => new DeviceModel({ url: socketUrl('/ws/user', { deviceId }) }))

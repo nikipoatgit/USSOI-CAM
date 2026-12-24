@@ -16,9 +16,13 @@ import com.github.nikipo.ussoi.logging.AppLog;
 import ussoi.v1.Location;
 import ussoi.v1.Telemetry;
 
-/** Keeps the newest GPS and network fix. Control thread only. */
+/**
+ * Keeps the newest GPS and network fix. Control thread only. {@link TelemetryReader} owns it and asks it for each
+ * telemetry message.
+ */
 final class LocationReader {
 
+    /** An older fix is not sent, because the phone may be somewhere else by now. */
     static final long MAX_AGE_MS = 30_000;
 
     private final Context context;
@@ -27,14 +31,20 @@ final class LocationReader {
     private final Fix gps = new Fix();
     private final Fix network = new Fix();
     private boolean running;
+    /** Whether the listeners were registered with precise access. */
     private boolean precise;
 
+    /** @param looper the looper of the control thread, where the fixes arrive */
     LocationReader(Context context, Looper looper) {
         this.context = context;
         this.looper = looper;
         manager = context.getSystemService(LocationManager.class);
     }
 
+    /**
+     * Starts listening, if a location permission is granted. Call it again after the permission changed; otherwise a
+     * second call does nothing.
+     */
     void start() {
         if (manager == null || !Permissions.hasLocation(context)) return;
         // Android keeps blurring the positions of a listener that was registered with approximate access.
@@ -60,6 +70,7 @@ final class LocationReader {
         if (best != null) out.setLocation(toProto(best.location));
     }
 
+    /** Asks for a fix every second from one provider. A provider that is missing is only logged. */
     @SuppressLint("MissingPermission")
     private void listen(String provider, Fix fix) {
         try {
@@ -70,6 +81,7 @@ final class LocationReader {
         }
     }
 
+    /** Leaves out accuracy, speed and altitude if the fix has none. */
     private static Location toProto(android.location.Location fix) {
         Location.Builder out = Location.newBuilder()
                 .setLatitude(fix.getLatitude())
@@ -81,6 +93,7 @@ final class LocationReader {
         return out.build();
     }
 
+    /** The newest fix of one provider. */
     private static final class Fix implements LocationListener {
         android.location.Location location;
 

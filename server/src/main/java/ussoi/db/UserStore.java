@@ -12,17 +12,29 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
-/** Users and their login sessions. */
+/**
+ * Users and their login sessions. Of session tokens only the hashes are stored.
+ * It does not end open connections: the caller does that with {@code OpenLogins} and {@code Tunnels}.
+ */
 public final class UserStore {
+    /** A user. createdAt is in ms since 1970. */
     public record User(String userId, String name, Role role, long createdAt, String passwordHash) {}
 
-    /** Which rooms a user may enter. Admins may enter all, whatever is stored. */
+    /**
+     * Which rooms a user may enter. Admins may enter all, whatever is stored.
+     *
+     * @param keys the room keys, not the IDs that people type; empty if all is true
+     */
     public record Rooms(boolean all, List<String> keys) {
         public static final Rooms ALL = new Rooms(true, List.of());
     }
 
+    /**
+     * A login that is still valid, with the user as stored at the time it was looked up. expiresAt is in ms since 1970.
+     */
     public record Session(String tokenHash, String userId, String name, Role role, long expiresAt) {}
 
+    /** What became of removing a user. The last admin stays, else nobody could manage the server. */
     public enum Removal { REMOVED, NOT_FOUND, LAST_ADMIN }
 
     private final Database db;
@@ -31,6 +43,7 @@ public final class UserStore {
         this.db = db;
     }
 
+    /** True if there is no user at all. */
     public CompletableFuture<Boolean> isEmpty() {
         return db.call(c -> Sql.one(c, rs -> 1, "SELECT 1 FROM users LIMIT 1").isEmpty());
     }
@@ -43,7 +56,11 @@ public final class UserStore {
         return db.call(c -> Sql.list(c, UserStore::user, "SELECT * FROM users ORDER BY user_id"));
     }
 
-    /** False if the id is taken. */
+    /**
+     * Adds a user with the rooms they may enter.
+     *
+     * @return false if the id is taken
+     */
     public CompletableFuture<Boolean> add(User u, Rooms rooms) {
         return db.callAtomic(c -> {
             if (Sql.update(c, "INSERT OR IGNORE INTO users(user_id,name,password_hash,role,created_at,all_rooms)"
@@ -53,12 +70,20 @@ public final class UserStore {
         });
     }
 
-    /** False if there is no such user. */
+    /**
+     * Replaces the rooms a user may enter.
+     *
+     * @return false if there is no such user
+     */
     public CompletableFuture<Boolean> setRooms(String userId, Rooms rooms) {
         return db.callAtomic(c -> storeRooms(c, userId, rooms));
     }
 
-    /** The rooms of each user that may not enter all. */
+    /**
+     * Gives the rooms of each user that may not enter all.
+     *
+     * @return user id to room keys; a user who may enter all is not in it
+     */
     public CompletableFuture<Map<String, List<String>>> selectedRooms() {
         return db.call(c -> {
             Map<String, List<String>> result = new HashMap<>();
@@ -69,7 +94,11 @@ public final class UserStore {
         });
     }
 
-    /** Rooms that are gone meanwhile are left out. */
+    /**
+     * Stores the rooms of a user. Rooms that are gone meanwhile are left out.
+     *
+     * @return false if there is no such user
+     */
     private static boolean storeRooms(Connection c, String userId, Rooms rooms) throws SQLException {
         if (Sql.update(c, "UPDATE users SET all_rooms=? WHERE user_id=?", rooms.all, userId) == 0) return false;
         Sql.update(c, "DELETE FROM user_rooms WHERE user_id=?", userId);
@@ -79,6 +108,7 @@ public final class UserStore {
         return true;
     }
 
+    /** Removes a user with their sessions and tunnel tokens, except the last admin. */
     public CompletableFuture<Removal> remove(String userId) {
         return db.call(c -> {
             Optional<User> user = Sql.one(c, UserStore::user, "SELECT * FROM users WHERE user_id=?", userId);
@@ -89,7 +119,12 @@ public final class UserStore {
         });
     }
 
-    /** Also ends the user's tunnel tokens, and every session except the given one. False if there is no such user. */
+    /**
+     * Changes the password. Also ends the user's tunnel tokens, and every session except the given one.
+     *
+     * @param keepTokenHash the hash of the session that stays, usually that of the caller
+     * @return false if there is no such user
+     */
     public CompletableFuture<Boolean> setPassword(String userId, String passwordHash, String keepTokenHash) {
         return db.call(c -> {
             Sql.update(c, "DELETE FROM sessions WHERE user_id=? AND token_hash<>?", userId, keepTokenHash);
@@ -99,7 +134,11 @@ public final class UserStore {
     }
 
     /**
-     * False if the password changed or the user was removed while it was being checked.
+     * Stores a login and removes the expired ones of all users.
+     *
+     * @param user as it was when the password was checked
+     * @param expiresAt in ms since 1970
+     * @return false if the password changed or the user was removed while it was being checked
      */
     public CompletableFuture<Boolean> addSession(User user, String tokenHash, long expiresAt) {
         return db.call(c -> {
@@ -110,6 +149,7 @@ public final class UserStore {
         });
     }
 
+    /** Finds a login by the hash of its token. Empty if it has ended or expired. */
     public CompletableFuture<Optional<Session>> findSession(String tokenHash) {
         return db.call(c -> Sql.one(c, rs -> new Session(rs.getString("token_hash"), rs.getString("user_id"),
                         rs.getString("name"), Role.parse(rs.getString("role")).orElseThrow(), rs.getLong("expires_at")),

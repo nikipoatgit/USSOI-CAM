@@ -19,7 +19,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
-/** SQLite with one connection, used only by one thread. Callers never block. */
+/**
+ * SQLite with one connection, used only by one thread. Callers never block.
+ * Work runs in the order in which it was given, so a read sees every write that was asked for before it. Futures
+ * complete on the database thread: do nothing slow in their callbacks. {@code Server} creates it, opens it first and
+ * closes it last.
+ */
 public final class Database implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(Database.class);
 
@@ -146,6 +151,7 @@ public final class Database implements AutoCloseable {
             ALTER TABLE devices ADD COLUMN android_id TEXT;
             """);
 
+    /** SQL to run on the database thread. Do not keep the connection after the work is done. */
     @FunctionalInterface
     public interface Work<T> {
         T run(Connection connection) throws SQLException;
@@ -155,7 +161,12 @@ public final class Database implements AutoCloseable {
             Thread.ofPlatform().name("db").factory());
     private Connection connection;
 
-    /** Opens the file and brings its schema up to date. Called once, before the server accepts anyone. */
+    /**
+     * Opens the file and brings its schema up to date. Called once, before the server accepts anyone.
+     *
+     * @param dataDir folder of {@code ussoi.db}; it is created, readable only by its owner, if it is missing
+     * @throws SQLException also if a newer server has written the database
+     */
     public void open(Path dataDir) throws IOException, SQLException {
         createPrivateDirectory(dataDir);
         setAsideVersion2(dataDir);
@@ -179,18 +190,28 @@ public final class Database implements AutoCloseable {
         }
     }
 
-    /** Old pages with a removed password would otherwise stay in the write-ahead log and the file for a while. */
+    /**
+     * Empties the write-ahead log into the database file. Old pages with a removed password would otherwise stay in the
+     * write-ahead log and the file for a while.
+     * Call it on the database thread and outside a transaction.
+     */
     static void forgetDeleted(Connection c) throws SQLException {
         try (Statement st = c.createStatement()) {
             st.execute("PRAGMA wal_checkpoint(TRUNCATE)");
         }
     }
 
-    /** The one this server works for. There is only one so far. */
+    /** Gives the id of the workspace this server works for. There is only one so far. */
     public CompletableFuture<Long> currentWorkspace() {
         return call(c -> Sql.one(c, rs -> rs.getLong(1), "SELECT id FROM workspaces ORDER BY id LIMIT 1").orElseThrow());
     }
 
+    /**
+     * Runs work on the database thread. Each statement is saved on its own, see {@link #callAtomic} for all or nothing.
+     *
+     * @return the result, or a failure: {@link DatabaseException} for a problem with SQL,
+     *     {@link RejectedExecutionException} after {@link #close}
+     */
     public <T> CompletableFuture<T> call(Work<T> work) {
         try {
             return CompletableFuture.supplyAsync(() -> {
@@ -205,7 +226,7 @@ public final class Database implements AutoCloseable {
         }
     }
 
-    /** All of the work or nothing. */
+    /** Runs work like {@link #call}, but in one transaction: all of the work counts or nothing. */
     public <T> CompletableFuture<T> callAtomic(Work<T> work) {
         return call(c -> {
             c.setAutoCommit(false);
@@ -222,6 +243,7 @@ public final class Database implements AutoCloseable {
         });
     }
 
+    /** Takes no more work, waits up to 5 s for what was asked for, and closes the file. */
     @Override
     public void close() {
         executor.shutdown();
@@ -235,7 +257,11 @@ public final class Database implements AutoCloseable {
         }
     }
 
-    /** True if a database that was there before has changed. */
+    /**
+     * Runs the missing entries of {@link #MIGRATIONS}, each in its own transaction.
+     *
+     * @return true if a database that was there before has changed
+     */
     private boolean migrate() throws SQLException {
         int version;
         try (Statement st = connection.createStatement(); ResultSet rs = st.executeQuery("PRAGMA user_version")) {
@@ -265,6 +291,7 @@ public final class Database implements AutoCloseable {
         return changes;
     }
 
+    /** Creates the folder for its owner only, where the file system can do that. An existing one stays as it is. */
     private static void createPrivateDirectory(Path dir) throws IOException {
         if (Files.isDirectory(dir)) return;
         Files.createDirectories(dir);
@@ -287,6 +314,7 @@ public final class Database implements AutoCloseable {
         log.warn("found a version 2 database, renamed to {}. Version 3 starts with empty data.", backup.getFileName());
     }
 
+    /** A failed SQL statement, unchecked so that it can travel through a future. */
     public static final class DatabaseException extends RuntimeException {
         DatabaseException(SQLException cause) {
             super(cause.getMessage(), cause);

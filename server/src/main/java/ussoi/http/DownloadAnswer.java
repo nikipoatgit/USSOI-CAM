@@ -18,8 +18,16 @@ import ussoi.v1.DownloadHead;
 
 import java.nio.charset.StandardCharsets;
 
-/** A file or folder of a phone as an HTTP answer. A failure in the middle closes the connection, so the browser sees it. */
+/**
+ * A file or folder of a phone as an HTTP answer. A failure in the middle closes the connection, so the browser sees it.
+ * {@link HttpHandler} makes one for each download request, and {@link Download} calls it as the bytes arrive from the
+ * phone.
+ */
 final class DownloadAnswer implements Download.Receiver {
+    /**
+     * How much may wait for a slow browser. Above the upper mark the phone is not read until it falls below the lower
+     * one.
+     */
     private static final WriteBufferWaterMark BUFFER = new WriteBufferWaterMark(64 * 1024, 256 * 1024);
     private static final int MAX_NAME = 255;
 
@@ -27,10 +35,14 @@ final class DownloadAnswer implements Download.Receiver {
     private final Channel channel;
     private final boolean keepAlive;
     private final Runnable onEnd;
+    /** The head is sent, so an error can no longer have a status of its own. */
     private boolean started;
     private volatile boolean over;
 
-    /** @param onEnd called on any thread once nothing more is written */
+    /**
+     * @param keepAlive whether the connection stays open after the answer
+     * @param onEnd called on any thread once nothing more is written
+     */
     DownloadAnswer(Download download, Channel channel, boolean keepAlive, Runnable onEnd) {
         this.download = download;
         this.channel = channel;
@@ -38,7 +50,10 @@ final class DownloadAnswer implements Download.Receiver {
         this.onEnd = onEnd;
     }
 
-    /** The silence is that of the phone, whose own socket is watched. Else the browser takes nothing. */
+    /**
+     * True while the browser is ready for more. The silence is then that of the phone, whose own socket is watched.
+     * Else the browser takes nothing.
+     */
     boolean waitsForPhone() {
         return !over && channel.isWritable();
     }
@@ -91,7 +106,12 @@ final class DownloadAnswer implements Download.Receiver {
         return channel.isWritable();
     }
 
-    /** RFC 6266: a plain name for old clients, and the real one in UTF-8. */
+    /**
+     * The Content-Disposition header for a file to save. RFC 6266: a plain name for old clients, and the real one in
+     * UTF-8.
+     *
+     * @param sent name from the phone, not trusted
+     */
     static String disposition(String sent) {
         String name = Text.clean(sent, MAX_NAME).replaceAll("[/\\\\]", "_");
         if (name.isEmpty()) name = "download";

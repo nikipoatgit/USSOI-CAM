@@ -16,22 +16,40 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Finds the address behind a service name, in the way the Android version offers. Main thread only. */
+/**
+ * Finds the address behind a service name, in the way the Android version offers. Main thread only.
+ * {@link ServerFinder} makes one for each search.
+ */
 interface ServiceResolver {
 
+    /** Gets the results, on the main thread. */
     interface Listener {
+        /**
+         * The address of a service is known or has changed.
+         *
+         * @param key  the key given to {@link #add}
+         * @param info the full answer, with port and TXT record
+         */
         void onAddress(String key, List<InetAddress> hosts, NsdServiceInfo info);
 
+        /** The service is no longer there. */
         void onGone(String key);
     }
 
+    /**
+     * Starts to look for the address of a service.
+     *
+     * @param key names the service in all later calls
+     */
     void add(String key, NsdServiceInfo service);
 
+    /** The service is gone, so its address is no longer of use. */
     void remove(String key);
 
     /** Nothing is reported afterwards. */
     void close();
 
+    /** Picks {@link Watching} from Android 14 on and {@link Asking} before. */
     static ServiceResolver create(NsdManager nsd, Handler main, Listener listener) {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
                 ? new Watching(nsd, main, listener) : new Asking(nsd, main, listener);
@@ -101,7 +119,7 @@ interface ServiceResolver {
         }
     }
 
-    /** Asks once for each service. */
+    /** Asks once for each service, one after the other through {@link ResolveQueue}. For Android before 14. */
     final class Asking implements ServiceResolver, ResolveQueue.Worker<NsdServiceInfo> {
 
         private final NsdManager nsd;

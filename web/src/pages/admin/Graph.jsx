@@ -2,7 +2,18 @@ import { useState } from 'react'
 import { graphLines, timeOfDay } from '../../core/logs.js'
 import css from './Logs.module.css'
 
-/** One value over time. Point at it, or use the arrow keys, to read a moment. */
+/**
+ * One value over time. Point at it, or use the arrow keys, to read a moment. It draws nothing when no row has the
+ * value.
+ *
+ * @param {object} props
+ * @param {string} props.label
+ * @param {string} props.unit
+ * @param {[number, number]} [props.range] lowest and highest value of the scale; made from the values when left out
+ * @param {{from: number, to: number}} props.span time shown, in milliseconds since 1970
+ * @param {{at: number}[]} props.rows readings, oldest first
+ * @param {function(object): (number|undefined)} props.value takes the value out of a row, undefined when unknown
+ */
 export default function Graph({ label, unit, range, span, rows, value }) {
   const [chosen, setChosen] = useState(null)
   const points = rows.map((row) => ({ at: row.at, value: value(row) })).filter((point) => point.value !== undefined)

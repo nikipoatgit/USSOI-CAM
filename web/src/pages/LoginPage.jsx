@@ -4,6 +4,7 @@ import { sealedApi } from '../api.js'
 import { Brand, Button, ErrorText, Field } from '../ui/ui.jsx'
 import ui from '../ui/ui.module.css'
 
+/** Signs a user in and goes to the home page. The password travels encrypted, also on plain HTTP. */
 export default function LoginPage() {
   const navigate = useNavigate()
   const [error, setError] = useState(null)

@@ -18,47 +18,67 @@ import ussoi.v1.ShellMessage;
 /**
  * One shell joined to one socket, used once. It ends when either side ends. Output waits in the shell while the network
  * is busy, so nothing is lost and little is queued in front of commands and telemetry.
+ * {@link RemoteShell} creates it and calls {@link #start} once. It has three threads: {@code shell} for output and
+ * lifetime, {@code shell-write} for input, and {@code shell-wait} for the end of the shell.
  */
 final class ShellRun {
 
     /** Called on the threads of the shell. */
     interface Listener {
+        /** The shell runs and its socket is open. */
         void onOpen();
 
-        /** Always, once everything is released. @param problem why it did not open or broke, or empty */
+        /**
+         * Always called, once everything is released.
+         *
+         * @param problem why it did not open or broke, or empty
+         */
         void onEnd(String problem);
     }
 
+    /** Most output that is sent. */
     static final int BYTES_PER_S = 256 * 1024;
+    /** Most output that is sent while something more urgent waits for the network. */
     static final int BYTES_PER_S_ON_SLOW_LINK = 8 * 1024;
     private static final int READ_BUFFER = 4096;
+    /** Bytes that may wait in the socket before the terminal is read again. */
     private static final int MAX_QUEUED = 16 * 1024;
+    /** Bytes of input that may wait for the shell. More ends it. */
     private static final int MAX_INPUT = 256 * 1024;
-    /** Shorter than the server waits for the answer. */
+    /** How long the socket may take to open. Shorter than the server waits for the answer. */
     private static final long SOCKET_OPEN_LIMIT_MS = 7_000;
     /** What the shell printed at its end is still sent, but something it left behind must not keep it open. */
     private static final long LAST_OUTPUT_LIMIT_MS = 5_000;
+    /** How long to wait for each of the other two threads at the end. */
     private static final long THREAD_END_LIMIT_MS = 3_000;
 
     private final Terminal.Launcher launcher;
     private final Function<ServerSocket.Listener, ServerSocket> connector;
     private final Listener listener;
     private final ByteQueue input = new ByteQueue(MAX_INPUT);
+    /** Released once the socket is open or this run is over. */
     private final CountDownLatch socketDecided = new CountDownLatch(1);
     private volatile boolean socketOpen;
+    /** Somebody wants the end. */
     private volatile boolean over;
+    /** The shell has ended. {@link #exitCode} and {@link #exitedAt} are set before. */
     private volatile boolean exited;
     private volatile int exitCode;
+    /** From {@link System#nanoTime}. */
     private volatile long exitedAt;
     private volatile int bytesPerS = BYTES_PER_S;
     private volatile Terminal terminal;
 
+    /**
+     * @param connector opens the socket and gives it the listener
+     */
     ShellRun(Terminal.Launcher launcher, Function<ServerSocket.Listener, ServerSocket> connector, Listener listener) {
         this.launcher = launcher;
         this.connector = connector;
         this.listener = listener;
     }
 
+    /** Starts the shell and its threads. Call once. */
     void start() {
         new Thread(this::run, "shell").start();
     }
@@ -69,10 +89,12 @@ final class ShellRun {
         socketDecided.countDown();
     }
 
+    /** Changes the speed of the output, from any thread. */
     void setSlowLink(boolean slow) {
         bytesPerS = slow ? BYTES_PER_S_ON_SLOW_LINK : BYTES_PER_S;
     }
 
+    /** The life of the shell: start it, open the socket, send output until either side ends, release. */
     private void run() {
         String problem = "";
         ServerSocket socket = null;
@@ -111,6 +133,7 @@ final class ShellRun {
         }
     }
 
+    /** Ends what still runs and waits for the other threads before the terminal is closed. */
     private void release(Thread waiter, Thread writer) {
         if (terminal == null) return;
         if (!exited) terminal.kill();
@@ -123,6 +146,7 @@ final class ShellRun {
         terminal.close();
     }
 
+    /** Sends output until the shell has ended and nothing is left, or the run is over. */
     private void sendOutput(ServerSocket socket) throws IOException, InterruptedException {
         byte[] buffer = new byte[READ_BUFFER];
         while (!over) {
@@ -136,6 +160,7 @@ final class ShellRun {
         }
     }
 
+    /** Sends the exit code, so that the browser knows that the shell ended by itself. */
     private void sayGoodbye(ServerSocket socket, Thread waiter) throws InterruptedException {
         waiter.join(THREAD_END_LIMIT_MS);
         send(socket, ShellMessage.newBuilder().setExit(ShellExit.newBuilder().setCode(exitCode)));
@@ -145,6 +170,7 @@ final class ShellRun {
         socket.send(ByteString.of(message.build().toByteArray()));
     }
 
+    /** Passes input to the shell, on a thread of its own, because a write waits while the program does not read. */
     private void writeInput() {
         try {
             for (byte[] chunk = input.take(); chunk != null; chunk = input.take()) terminal.write(chunk);
@@ -155,6 +181,7 @@ final class ShellRun {
         }
     }
 
+    /** Takes input and sizes from the browser, on the thread of the socket. */
     private final class FromServer implements ServerSocket.Listener {
         @Override
         public void onOpen() {

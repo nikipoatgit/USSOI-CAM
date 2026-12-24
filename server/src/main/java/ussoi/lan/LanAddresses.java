@@ -11,9 +11,17 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Finds the addresses under which phones and browsers on the local network reach this computer. */
+/**
+ * Finds the addresses under which phones and browsers on the local network reach this computer. Only private IPv4
+ * addresses count.
+ */
 public final class LanAddresses {
-    /** The parts of a network interface that decide. {@code label} is the readable name, which matters on Windows. */
+    /**
+     * The parts of a network interface that decide. A plain record, so that tests can make their own.
+     *
+     * @param index number given by the system; lower ones come first in the result
+     * @param label the readable name, which matters on Windows
+     */
     record Link(int index, String name, String label, boolean up, boolean loopback, boolean pointToPoint,
                 boolean multicast, List<InetAddress> addresses) {
         static Link of(NetworkInterface nic) {
@@ -28,13 +36,22 @@ public final class LanAddresses {
         }
     }
 
-    /** Container, virtual machine and VPN interfaces that look like a LAN. No phone is on them. */
+    /**
+     * Container, virtual machine and VPN interfaces that look like a LAN. No phone is on them. Java cannot tell them
+     * from a real network, so their names decide.
+     */
     private static final Pattern VIRTUAL_NAME = Pattern.compile(
             "(docker|br-[0-9a-f]{12}|veth|podman|cni|flannel|cali|virbr|lxcbr|lxdbr|vboxnet|vmnet|tun|tap|wg|zt|tailscale).*");
+    /** The same for Windows, where only the readable name tells. */
     private static final Pattern VIRTUAL_LABEL = Pattern.compile(
             ".*(virtualbox|vmware|openvpn|tap-windows|zerotier|wireguard).*");
 
-    /** @param bind the address the server listens on, may be the wildcard */
+    /**
+     * Reads the network interfaces as they are at this moment.
+     *
+     * @param bind the address the server listens on, may be the wildcard
+     * @return in the order of the interfaces, empty if there is no LAN
+     */
     public static Set<Inet4Address> find(InetAddress bind) throws SocketException {
         return select(NetworkInterface.networkInterfaces().map(Link::of).toList(), bind);
     }

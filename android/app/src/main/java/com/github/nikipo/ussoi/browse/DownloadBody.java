@@ -16,25 +16,40 @@ import java.util.zip.ZipOutputStream;
 import ussoi.v1.DownloadHead;
 import ussoi.v1.ErrorCode;
 
-/** What a download sends: one file as it is, or a folder as a ZIP file that is made on the way. */
+/**
+ * What a download sends: one file as it is, or a folder as a ZIP file that is made on the way.
+ * Used once by {@link DownloadRun}, on the thread of the download.
+ */
 abstract class DownloadBody implements AutoCloseable {
 
+    /** In bytes. */
     private static final int BUFFER = 64 * 1024;
 
+    /** Name and size for the browser. The size is missing for a folder, because it is not known before the end. */
     abstract DownloadHead head();
 
-    /** Any exception means that the download is not complete. */
+    /**
+     * Writes the whole content. Does not close {@code out}.
+     *
+     * @throws IOException any exception means that the download is not complete
+     */
     abstract void write(OutputStream out) throws IOException;
 
     @Override
     public void close() throws IOException {
     }
 
+    /**
+     * Opens what the browser named. The caller closes the result.
+     *
+     * @throws BrowseException if it is gone, may not be seen or cannot be read
+     */
     static DownloadBody of(SharedFiles files, String path) throws IOException {
         File file = files.resolve(path);
         return file.isDirectory() ? new OfFolder(files, file) : new OfFile(files.nameOf(file), file);
     }
 
+    /** One file. Sends as many bytes as it had when it was opened, because the head has already named that size. */
     private static final class OfFile extends DownloadBody {
         private final String name;
         private final long size;
@@ -73,9 +88,15 @@ abstract class DownloadBody implements AutoCloseable {
         }
     }
 
+    /**
+     * A folder with everything in it. What cannot be read is left out and named in {@code not-included.txt} inside the
+     * ZIP file.
+     */
     private static final class OfFolder extends DownloadBody {
+        /** Names in {@code not-included.txt}. The rest is only counted. */
         private static final int MAX_MISSING_LINES = 1000;
 
+        /** A file or folder and its name inside the ZIP file. */
         private static final class Item {
             final File file;
             final String name;
@@ -86,7 +107,10 @@ abstract class DownloadBody implements AutoCloseable {
             }
         }
 
-        /** Without its own buffer of 512 bytes, which would cut every file into pieces of that size. */
+        /**
+         * Stores without compression, so that the phone has little work.
+         * Without its own buffer of 512 bytes, which would cut every file into pieces of that size.
+         */
         private static final class PlainZip extends ZipOutputStream {
             PlainZip(OutputStream out) {
                 super(out);
@@ -99,6 +123,7 @@ abstract class DownloadBody implements AutoCloseable {
         private final List<String> basePaths;
         private final File top;
         private final String name;
+        /** Names of what was left out, one on each line. */
         private final StringBuilder missing = new StringBuilder();
         private int missingCount;
 
@@ -149,6 +174,7 @@ abstract class DownloadBody implements AutoCloseable {
             zip.finish();
         }
 
+        /** True if it is no link and may be seen. */
         private boolean isPlain(File file) {
             try {
                 return file.getCanonicalPath().equals(file.getPath()) && files.isShared(file, basePaths);
@@ -157,6 +183,7 @@ abstract class DownloadBody implements AutoCloseable {
             }
         }
 
+        /** Adds one file, or notes it as left out if it cannot be opened. */
         private void add(ZipOutputStream zip, Item item, byte[] buffer) throws IOException {
             InputStream in;
             try {
@@ -175,7 +202,11 @@ abstract class DownloadBody implements AutoCloseable {
             }
         }
 
-        /** Only a failed read is forgiven, not a failed write. */
+        /**
+         * Reads the next bytes of a file. Only a failed read is forgiven, not a failed write.
+         *
+         * @return the number of bytes, or -1 at the end and after a failed read
+         */
         private int read(InputStream in, byte[] buffer, Item item) {
             try {
                 return in.read(buffer);
@@ -191,6 +222,7 @@ abstract class DownloadBody implements AutoCloseable {
             return entry;
         }
 
+        /** Notes a name for {@code not-included.txt}. */
         private void leaveOut(String what) {
             if (++missingCount <= MAX_MISSING_LINES) missing.append(what).append('\n');
         }

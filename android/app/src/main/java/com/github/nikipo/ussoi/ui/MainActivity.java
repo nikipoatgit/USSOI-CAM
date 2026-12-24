@@ -31,7 +31,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** Start and stop. Stopped it asks where to connect, running it shows what is going on. */
+/**
+ * Start and stop. Stopped it asks where to connect, running it shows what is going on.
+ * It is the first screen of the app. It follows {@link SessionStatus} and passes the work to {@link UssoiService},
+ * {@link ServerPicker} and {@link StatusView}.
+ */
 public final class MainActivity extends AppCompatActivity {
 
     private static final String START_AFTER_PERMISSIONS = "startAfterPermissions";
@@ -42,8 +46,11 @@ public final class MainActivity extends AppCompatActivity {
     private ServerFinder finder;
     private ServerPicker picker;
     private StatusView statusView;
+    /** Between {@code onStart} and {@code onStop}. The search for servers runs only then. */
     private boolean visible;
+    /** Whether a session runs, from the last {@link SessionStatus}. */
     private boolean running;
+    /** The user pressed Start and Android's permission questions are open. Survives a rotation. */
     private boolean startAfterPermissions;
 
     private final ActivityResultLauncher<String[]> permissions = registerForActivityResult(
@@ -105,6 +112,7 @@ public final class MainActivity extends AppCompatActivity {
         state.putBoolean(TYPING_ADDRESS, picker.isTyping());
     }
 
+    /** Switches between the setup and the running view. */
     private void showStatus(SessionStatus status) {
         running = status.isRunning();
         view.setup.setVisibility(running ? View.GONE : View.VISIBLE);
@@ -116,11 +124,13 @@ public final class MainActivity extends AppCompatActivity {
         searchIfUseful();
     }
 
+    /** Searches for servers only while the user can see the list. */
     private void searchIfUseful() {
         if (visible && !running) finder.start();
         else finder.stop();
     }
 
+    /** Shows how many things need attention, as a link to the settings. */
     private void showAttention() {
         int count = Needs.of(this).count();
         view.attention.setText(getResources().getQuantityString(R.plurals.attention, count, count));
@@ -131,6 +141,7 @@ public final class MainActivity extends AppCompatActivity {
         startActivity(new Intent(this, SettingsActivity.class));
     }
 
+    /** Stops a running session. Otherwise checks the fields, asks for missing permissions and then starts. */
     private void onStartStop() {
         if (running) {
             UssoiService.stop(this);
@@ -153,6 +164,7 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** Shows what is missing next to its field. */
     private void showMissing(SessionConfig.Missing missing) {
         switch (missing) {
             case ROOM:
@@ -190,6 +202,7 @@ public final class MainActivity extends AppCompatActivity {
         view.showPassword.setText(hidden ? R.string.hide : R.string.show);
     }
 
+    /** Fills a field, saves every change and hides its error while the user types. */
     private static void bind(EditText field, String value, TextView error, Consumer<String> save) {
         Screens.bind(field, value, text -> {
             error.setVisibility(View.GONE);

@@ -17,13 +17,19 @@ import ussoi.v1.Telemetry;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/** What was logged about one phone. For admins only, because it shows where the phone was and who used it. */
+/**
+ * What was logged about one phone. For admins only, because it shows where the phone was and who used it.
+ * Each call names a phone and a time from {@code from} up to, but without, {@code to}, in ms since 1970.
+ */
 public final class LogsApi {
+    /** The most entries in one answer. The browser asks again for more. */
     private static final int MAX_READINGS = 5_000;
+    /** The most readings one part of a path is made from. */
     private static final int PATH_READINGS = 20_000;
     private static final int MAX_COMMANDS = 1_000;
     private static final int GRAPH_POINTS = 300;
 
+    /** The phone and the time that a call asks for. */
     private record Span(String deviceId, long from, long to) {}
 
     private final TelemetryLog telemetry;
@@ -34,6 +40,7 @@ public final class LogsApi {
         this.events = events;
     }
 
+    /** Adds the paths of this class to the table. Called once at the start. */
     public void register(Routes routes) {
         routes.secured("/api/admin/logs/graph", Role.ADMIN, call -> {
             Span span = span(call);
@@ -50,6 +57,7 @@ public final class LogsApi {
         routes.secured("/api/admin/logs/commands", Role.ADMIN, this::commands);
     }
 
+    /** Reads and checks the phone and the time of a call. */
     private static Span span(Call call) {
         JsonNode from = call.body().path("from");
         JsonNode to = call.body().path("to");
@@ -59,6 +67,7 @@ public final class LogsApi {
         return new Span(call.text("deviceId", Call.MAX_NAME), from.asLong(), to.asLong());
     }
 
+    /** Answers with the commands, newest first. The optional field {@code beforeId} asks for the ones before it. */
     private CompletableFuture<Reply> commands(Call call) {
         Span span = span(call);
         long beforeId = call.body().path("beforeId").asLong(Long.MAX_VALUE);
@@ -72,7 +81,10 @@ public final class LogsApi {
         });
     }
 
-    /** Lists instead of named fields, because a day can have 40,000 places. */
+    /**
+     * Writes each place as {@code [at, fixAt, latitude, longitude, accuracyM, speedMps]}. Lists instead of named
+     * fields, because a day can have 40,000 places.
+     */
     private static Reply path(TelemetryLog.Path path) {
         ObjectNode result = Reply.object().put("next", path.next()).put("more", path.more()).put("now", System.currentTimeMillis());
         ArrayNode places = result.putArray("places");
@@ -84,7 +96,7 @@ public final class LogsApi {
         return Reply.of(result);
     }
 
-    /** Values the phone did not know are left out. */
+    /** Writes readings with named fields. Values the phone did not know are left out. */
     private static Reply readings(List<Reading> readings) {
         ArrayNode result = Reply.array();
         for (Reading r : readings) {
@@ -111,6 +123,11 @@ public final class LogsApi {
         return Reply.of(result);
     }
 
+    /**
+     * Rounds to a fraction, so that the answer stays short.
+     *
+     * @param parts 10 for one decimal, 100 for two
+     */
     private static double rounded(double value, int parts) {
         return (double) Math.round(value * parts) / parts;
     }

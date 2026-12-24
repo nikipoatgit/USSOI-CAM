@@ -12,22 +12,39 @@ import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 import okio.ByteString;
 
-/** One WebSocket to the server, used once. Listener calls come from OkHttp's thread; {@code onEnd} comes at most once. */
+/**
+ * One WebSocket to the server, used once. Listener calls come from OkHttp's thread; {@code onEnd} comes at most once.
+ * Control, tunnels, shell, browsing and downloads each have their own. Its owner must call {@link #close()} or
+ * {@link #abort()} when it needs it no more.
+ */
 public final class ServerSocket {
 
+    /** Events of one socket, on OkHttp's thread. None starts after {@link #close()} or {@link #abort()}. */
     public interface Listener {
         void onOpen();
 
         void onMessage(ByteString bytes);
 
-        /** @param code a WebSocket close code, or 0 (LOST) if the connection broke */
+        /**
+         * The socket did not open or has ended. No more calls follow.
+         *
+         * @param code   a WebSocket close code, or 0 (LOST) if the connection broke
+         * @param reason the server's reason, which may be empty, or words for the user
+         */
         void onEnd(int code, String reason);
     }
 
+    /** Set when the end was reported or the owner closed the socket. Nothing is reported afterwards. */
     private final AtomicBoolean ended = new AtomicBoolean();
     private final WebSocket socket;
     private volatile boolean opened;
 
+    /**
+     * Starts to connect and returns at once. The listener may be called before the constructor returns.
+     *
+     * @param url   an address from {@link ServerAddress}
+     * @param token the device token of the login
+     */
     public ServerSocket(OkHttpClient client, HttpUrl url, String token, Listener listener) {
         Request request = new Request.Builder().url(url).header("Authorization", "Bearer " + token).build();
         socket = client.newWebSocket(request, new WebSocketListener() {
@@ -64,11 +81,16 @@ public final class ServerSocket {
         });
     }
 
-    /** False if the socket is closed or its queue is full: the message was not taken. */
+    /**
+     * Queues one binary message and returns at once.
+     *
+     * @return false if the socket is closed or its queue is full: the message was not taken
+     */
     public boolean send(ByteString bytes) {
         return socket.send(bytes);
     }
 
+    /** How many bytes wait in the app because the network has not taken them yet. */
     public long queuedBytes() {
         return socket.queueSize();
     }

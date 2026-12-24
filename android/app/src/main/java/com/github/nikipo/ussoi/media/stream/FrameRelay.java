@@ -18,8 +18,9 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.VideoConfig;
 
 /**
- * Takes camera frames through an off-screen texture and hands them on at the stream's size and rate,
- * upright as the sensor sees them. The sink runs on the relay's GL thread.
+ * Takes camera frames through an off-screen texture and hands them on at the stream's size and rate, upright as the
+ * sensor sees them. The sink runs on the relay's GL thread.
+ * {@link WebRtcPath} always uses one. {@link H264UdpPath} needs it only when a recording shares the camera.
  */
 final class FrameRelay {
     private final CameraCatalog catalog;
@@ -28,9 +29,17 @@ final class FrameRelay {
     private final VideoConfig video;
     private final FpsLimiter limiter;
     private final VideoSink sink;
+    /** Clockwise degrees written into each frame: 0, 90, 180 or 270. The picture itself is not turned. */
     private volatile int rotation;
+    /** Undoes what the system does to texture frames. Depends on the camera. */
     private volatile Matrix sensorCorrection = new Matrix();
 
+    /**
+     * Creates the texture and its GL thread.
+     * @param egl the shared context of {@link RtcRuntime}
+     * @param video size and frame rate of the frames to hand on
+     * @param sink gets the frames. It must retain a frame to keep it after the call
+     */
     FrameRelay(CameraCatalog catalog, EglBase.Context egl, VideoConfig video, VideoSink sink) throws MediaException {
         this.catalog = catalog;
         this.video = video;
@@ -44,7 +53,10 @@ final class FrameRelay {
         texture.startListening(this::onFrame);
     }
 
-    /** Prepares the texture for the plan's camera and returns the surface the camera writes to. */
+    /**
+     * Prepares the texture for the plan's camera and returns the surface the camera writes to.
+     * Call it again for another camera. The surface stays the same, and the relay owns it.
+     */
     Surface surfaceFor(CameraPlan plan) {
         Matrix correction = new Matrix();
         // The system turns texture frames to portrait and mirrors the front camera. Undo both.
@@ -58,11 +70,18 @@ final class FrameRelay {
         return surface;
     }
 
+    /**
+     * Sets the rotation the receiver should show the video with.
+     * @param degrees 0, 90, 180 or 270, clockwise
+     */
     void setRotation(int degrees) {
         rotation = degrees;
     }
 
-    /** @param onGlThread runs after the last frame, for sinks that own GL objects */
+    /**
+     * Stops the frames and frees the texture and surface. Waits for the GL thread.
+     * @param onGlThread runs after the last frame, for sinks that own GL objects
+     */
     void release(Runnable onGlThread) {
         texture.stopListening();
         ThreadUtils.invokeAtFrontUninterruptibly(texture.getHandler(), onGlThread);
@@ -70,6 +89,7 @@ final class FrameRelay {
         surface.release();
     }
 
+    /** Turns, crops and scales one frame and gives it to the sink. GL thread. */
     private void onFrame(VideoFrame frame) {
         if (!limiter.accept(frame.getTimestampNs())) return;
         TextureBufferImpl raw = (TextureBufferImpl) frame.getBuffer();

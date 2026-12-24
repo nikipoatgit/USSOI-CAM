@@ -21,6 +21,13 @@ export class BrowseClient {
   #noteListeners = new Set()
   #access = null
 
+  /**
+   * Opens the socket at once.
+   * @param {object} options
+   * @param {string} options.url address of the browse socket, with its `browseId`
+   * @param {(text: string) => void} options.onEnd called once with why the connection ended, unless close() was called
+   * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
+   */
   constructor({ url, onEnd, createSocket }) {
     this.#onEnd = onEnd
     this.#socket = new SideSocket({
@@ -35,23 +42,37 @@ export class BrowseClient {
     })
   }
 
+  /**
+   * For useSyncExternalStore: calls back when the access changes.
+   * @param {() => void} listener
+   * @returns {() => void} removes the listener
+   */
   subscribe = (listener) => {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
   }
 
+  /** @returns {object | null} the last `BrowseAccess` message of the phone, or null before the first one */
   getSnapshot = () => this.#access
 
-  /** Calls back for each new or changed one, once listNotifications was asked for. Returns how to stop that. */
+  /**
+   * Calls back for each new or changed notification, once `listNotifications` was requested.
+   * @param {(notification: object) => void} listener
+   * @returns {() => void} removes the listener
+   */
   onNotification(listener) {
     this.#noteListeners.add(listener)
     return () => this.#noteListeners.delete(listener)
   }
 
   /**
-   * Sends one request, for example `request('listFolder', { path })`. Gives `{entries, more, unchanged,
-   * showingIds}` once the last reply is there, or fails with text for the operator. `known` is the fingerprint of the
-   * saved list: if it still fits, the answer is `unchanged` and has no entries.
+   * Sends one request, for example `request('listFolder', { path })`, and collects all parts of its reply.
+   * @param {string} what the case name of the request in the proto
+   * @param {object} [value] the fields of that case
+   * @param {Uint8Array} [known] the fingerprint of the saved list. If it still fits, the answer is `unchanged` and has
+   *   no entries
+   * @returns {Promise<{entries: object[], more: boolean, unchanged: boolean, showingIds: Array}>} settles with the last
+   *   part of the reply. Rejects with an Error whose text is for the operator
    */
   request(what, value = {}, known = undefined) {
     if (this.#ended) return Promise.reject(new Error(this.#ended))
@@ -63,6 +84,7 @@ export class BrowseClient {
     })
   }
 
+  /** Closes the socket and rejects every open request. `onEnd` is not called. */
   close() {
     this.#finish('Closed.')
     this.#socket.close()
@@ -92,6 +114,7 @@ export class BrowseClient {
     waiting.resolve({ entries: waiting.entries, more: what.value?.more ?? false, unchanged, showingIds: what.value?.showingIds ?? [] })
   }
 
+  /** Starts the time limit again. Every request sent and every message received counts as a sign of life. */
   #watchSilence() {
     clearTimeout(this.#timer)
     this.#timer = setTimeout(() => this.#failPending('The phone did not answer. Try again.'), SILENCE_LIMIT_MS)
@@ -103,6 +126,7 @@ export class BrowseClient {
     for (const { reject } of waiting) reject(new Error(text))
   }
 
+  /** Rejects all open requests, and every later one, with this text. */
   #finish(text) {
     this.#ended = text
     clearTimeout(this.#timer)

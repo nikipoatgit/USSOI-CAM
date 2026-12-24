@@ -24,10 +24,15 @@ import ussoi.v1.Response;
 /**
  * What an admin may look at, if the user of this phone allows it: files, messages, notifications and contacts. One
  * session at a time, and a few downloads, which go on without it. Control thread only.
+ * {@code control.Session} creates one, and {@link RequestRouter} calls it for {@code open_browse} and
+ * {@code open_download}. While anything is open it asks for the access again on every tick, so that a switch counts at
+ * once.
  */
 public final class RemoteBrowse implements RequestRouter.Browse {
 
+    /** Downloads at the same time. More are refused with {@code BUSY}. */
     static final int MAX_DOWNLOADS = 3;
+    /** How often the access and the link are looked at. */
     private static final long TICK_MS = 500;
 
     private final Scheduler control;
@@ -39,9 +44,13 @@ public final class RemoteBrowse implements RequestRouter.Browse {
     private final BiFunction<String, ServerSocket.Listener, ServerSocket> downloadSockets;
     private final Runnable onChange;
     private final List<DownloadRun> downloads = new ArrayList<>();
+    /** The session, also while it opens, or {@code null}. */
     private BrowseRun current;
+    /** The current session is connected. */
     private boolean sessionOpen;
+    /** What {@link #onChange} was told last. */
     private boolean open;
+    /** A tick is planned. */
     private boolean ticking;
 
     /**
@@ -58,6 +67,7 @@ public final class RemoteBrowse implements RequestRouter.Browse {
                 browseSockets, downloadSockets, onChange);
     }
 
+    /** For tests, which have their own access and data. */
     RemoteBrowse(Scheduler control, Supplier<BrowseAccess> access, BooleanSupplier slowLink, SharedFiles files,
                  BrowseRun.SourceFactory sources, BiFunction<String, ServerSocket.Listener, ServerSocket> browseSockets,
                  BiFunction<String, ServerSocket.Listener, ServerSocket> downloadSockets, Runnable onChange) {
@@ -87,6 +97,7 @@ public final class RemoteBrowse implements RequestRouter.Browse {
         watch();
     }
 
+    /** A missing permission is not off: the browser then shows what is missing. */
     private static boolean isOff(BrowseAccess.State state) {
         return state == BrowseAccess.State.STATE_OFF;
     }
@@ -114,13 +125,17 @@ public final class RemoteBrowse implements RequestRouter.Browse {
         return open;
     }
 
-    /** Runs also without a control connection, because downloads do. */
+    /** Plans the next tick, unless there is one. Runs also without a control connection, because downloads do. */
     private void watch() {
         if (ticking) return;
         ticking = true;
         control.after(TICK_MS, this::tick);
     }
 
+    /**
+     * Passes the access to the session and the link to the downloads. Ends downloads when files are no longer allowed.
+     * Stops by itself when nothing is open.
+     */
     private void tick() {
         ticking = false;
         if (current == null && downloads.isEmpty()) return;
@@ -135,7 +150,7 @@ public final class RemoteBrowse implements RequestRouter.Browse {
         watch();
     }
 
-    /** The control connection ended. Downloads go on. */
+    /** Ends the session, because the control connection ended. Downloads go on. */
     public void closeSession() {
         if (current == null) return;
         current.close();
@@ -144,11 +159,13 @@ public final class RemoteBrowse implements RequestRouter.Browse {
         update();
     }
 
+    /** Ends the session and all downloads. They release everything on their own threads. */
     public void close() {
         closeSession();
         for (DownloadRun download : downloads) download.close();
     }
 
+    /** Calls {@link #onChange} if the result of {@link #isOpen} changes. */
     private void update() {
         boolean now = sessionOpen || !downloads.isEmpty();
         if (open == now) return;
@@ -157,6 +174,10 @@ public final class RemoteBrowse implements RequestRouter.Browse {
         onChange.run();
     }
 
+    /**
+     * Brings the events of one session to the control thread and answers its request exactly once. An old session may
+     * still end after a new one has begun, so the run is compared with the current one.
+     */
     private final class Joined implements BrowseRun.Listener {
         private final Consumer<Response> reply;
         private BrowseRun run;
@@ -193,6 +214,7 @@ public final class RemoteBrowse implements RequestRouter.Browse {
         }
     }
 
+    /** Brings the events of one download to the control thread and answers its request exactly once. */
     private final class Download implements DownloadRun.Listener {
         private final Consumer<Response> reply;
         private DownloadRun run;

@@ -16,29 +16,55 @@ import ussoi.v1.Request;
 import ussoi.v1.Response;
 import ussoi.v1.StartStream;
 
-/** Gives each request to the part that handles it and sends exactly one answer. Control thread only. */
+/**
+ * Gives each request to the part that handles it and sends exactly one answer. Control thread only.
+ * {@link Session} creates it. The parts may answer later, but must do so on the control thread.
+ */
 public final class RequestRouter {
 
+    /** The serial tunnels, as far as requests need them. */
     public interface Tunnels {
+        /** Opens the tunnel. The reply comes when it is open or the first try has failed. */
         void start(String requestId, String tunnelId, Consumer<Response> reply);
 
+        /** Closes the tunnel and then replies. */
         void stop(String requestId, String tunnelId, Consumer<Response> reply);
     }
 
+    /** The remote shell, as far as requests need it. */
     public interface Shell {
+        /**
+         * Starts a shell and connects it to the server, then replies.
+         *
+         * @param shellId id from the server, for the shell's own socket
+         */
         void open(String shellId, Consumer<Response> reply);
     }
 
+    /** Files and other data of the phone for an admin, as far as requests need them. */
     public interface Browse {
+        /**
+         * Starts a session and connects it to the server, then replies.
+         *
+         * @param browseId id from the server, for the session's own socket
+         */
         void open(String browseId, Consumer<Response> reply);
 
+        /**
+         * Starts to send a file or folder over a socket of its own, then replies.
+         *
+         * @param downloadId id from the server, for that socket
+         * @param path       the path as the browser sent it, not checked yet
+         */
         void download(String downloadId, String path, Consumer<Response> reply);
     }
 
+    /** Reads the details of the phone for {@code get_info}. */
     interface Info {
         void read(Consumer<Response> reply);
     }
 
+    /** Opens the encrypted list of ICE servers that comes with each {@code start_stream}. */
     interface IceBox {
         /** Any failure to decrypt or read the list is a GeneralSecurityException. */
         List<IceServer> open(String requestId, ByteString sealed) throws GeneralSecurityException;
@@ -50,6 +76,7 @@ public final class RequestRouter {
     private final Browse browse;
     private final Info info;
     private final IceBox iceBox;
+    /** Sends an answer to the server. */
     private final Consumer<Envelope.Builder> sender;
 
     RequestRouter(MediaController media, Tunnels tunnels, Shell shell, Browse browse, Info info, IceBox iceBox,
@@ -63,6 +90,11 @@ public final class RequestRouter {
         this.sender = sender;
     }
 
+    /**
+     * Handles one request. Also an unknown command and an unexpected exception get an answer.
+     *
+     * @param envelope a message whose body is a request
+     */
     void handle(Envelope envelope) {
         Request request = envelope.getRequest();
         String id = envelope.getRequestId();
@@ -109,6 +141,7 @@ public final class RequestRouter {
         }
     }
 
+    /** Opens the ICE servers first. If that fails, nothing starts. */
     private void startStream(String id, String peerId, StartStream command, Reply reply) {
         List<IceServer> iceServers;
         try {
@@ -121,6 +154,7 @@ public final class RequestRouter {
         media.startStream(id, peerId, command.toBuilder().clearSealedIce().build(), iceServers, reply::accept);
     }
 
+    /** The answer to one request. Only the first one is sent, later ones are dropped and logged. */
     private final class Reply implements Consumer<Response> {
         private final String requestId;
         private final String peerId;

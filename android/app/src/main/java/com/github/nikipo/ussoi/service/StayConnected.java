@@ -14,13 +14,20 @@ import com.github.nikipo.ussoi.logging.AppLog;
 /**
  * Brings the service back after a reboot, an app update or when the phone ended the app, unless the user pressed Stop.
  * Android restarts a killed service by itself, but some makers prevent that, so an alarm looks as well.
+ * Android calls it for the boot and the update, as the manifest says.
  */
 public final class StayConnected extends BroadcastReceiver {
 
+    /** The alarm. */
     private static final String ACTION_CHECK = "check";
+    /** 10 minutes. Android may delay it while the phone sleeps. */
     private static final long CHECK_MS = 10 * 60_000;
 
-    /** Whether the service should be running although nobody pressed Start. */
+    /**
+     * Whether the service should be running although nobody pressed Start.
+     *
+     * @throws com.github.nikipo.ussoi.storage.Settings.Unavailable if the key store does not answer at the moment
+     */
     public static boolean isWanted(Context context) {
         com.github.nikipo.ussoi.storage.Settings settings = com.github.nikipo.ussoi.storage.Settings.get(context);
         return settings.stayConnected() && settings.wasRunning();
@@ -36,12 +43,16 @@ public final class StayConnected extends BroadcastReceiver {
         return Settings.canDrawOverlays(context);
     }
 
-    /** Also when the user turns Stay connected on while the service runs: the alarm ends while it is off. */
+    /**
+     * Sets the alarm for the next check. Each check sets the next one.
+     * Call it also when the user turns Stay connected on while the service runs: the alarm ends while it is off.
+     */
     public static void watch(Context context) {
         context.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
                 SystemClock.elapsedRealtime() + CHECK_MS, alarm(context));
     }
 
+    /** Cancels the alarm, because the service must not start again by itself. */
     static void unwatch(Context context) {
         context.getSystemService(AlarmManager.class).cancel(alarm(context));
     }

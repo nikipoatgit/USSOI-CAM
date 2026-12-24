@@ -6,16 +6,25 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
-/** What admins change in the web UI, for one workspace. Read once at the start and kept in memory, because every reading asks for it. */
+/**
+ * What admins change in the web UI, for one workspace.
+ * The log settings are read once at the start and kept in memory, because every reading asks for them. TURN servers are
+ * read from the database each time; {@code IceServers} keeps those in memory.
+ */
 public final class SettingsStore {
-    /** For all phones. keepDays counts for telemetry and events alike. */
+    /**
+     * The log settings, for all phones. telemetry says whether readings are stored. keepDays counts for telemetry and
+     * events alike.
+     */
     public record Logs(boolean telemetry, int keepDays) {}
 
     /**
-     * One server, which may have several addresses, STUN and TURN. Without a username the password is the shared secret
-     * of a coturn server. With STUN addresses only, both are empty. The id of a new one does not count.
+     * One server, which may have several addresses, STUN and TURN.
+     * Without a username the password is the shared secret of a coturn server. With STUN addresses only, both are
+     * empty. The id of a new one does not count.
      */
     public record Turn(long id, String name, List<String> urls, String username, String password) {
+        /** True if no address is a TURN server, so that there is no login. */
         public boolean stunOnly() {
             return urls.stream().allMatch(url -> url.startsWith("stun"));
         }
@@ -27,6 +36,7 @@ public final class SettingsStore {
         }
     }
 
+    /** What became of adding TURN servers. Unless it is DONE, none was added. */
     public enum Adding { DONE, NAME_TAKEN, TOO_MANY }
 
     public static final Logs DEFAULT_LOGS = new Logs(true, 14);
@@ -37,12 +47,17 @@ public final class SettingsStore {
     private final long workspace;
     private volatile Logs logs = DEFAULT_LOGS;
 
+    /**
+     * Call {@link #load} before the first use.
+     *
+     * @param workspace the id from {@link Database#currentWorkspace}
+     */
     public SettingsStore(Database db, long workspace) {
         this.db = db;
         this.workspace = workspace;
     }
 
-    /** Called once, before the server accepts anyone. */
+    /** Reads the log settings and waits for them. Called once, before the server accepts anyone. */
     public void load() {
         logs = db.call(c -> new Logs(
                 value(c, TELEMETRY).map(Boolean::parseBoolean).orElse(DEFAULT_LOGS.telemetry),
@@ -53,10 +68,12 @@ public final class SettingsStore {
         return Sql.one(c, rs -> rs.getString(1), "SELECT value FROM settings WHERE workspace_id=? AND key=?", workspace, key);
     }
 
+    /** Gives the log settings from memory. Any thread may call it. */
     public Logs logs() {
         return logs;
     }
 
+    /** Stores the log settings. They count at once, but old logs stay until the next prune. */
     public CompletableFuture<Void> setLogs(Logs wanted) {
         return db.call(c -> {
             String put = "INSERT INTO settings(workspace_id,key,value) VALUES(?,?,?)"
@@ -68,13 +85,21 @@ public final class SettingsStore {
         });
     }
 
+    /**
+     * Gives the TURN servers that admins added, with their passwords, oldest first. The one of the config file is not
+     * here.
+     */
     public CompletableFuture<List<Turn>> turnServers() {
         return db.call(c -> Sql.list(c, rs -> new Turn(rs.getLong("id"), rs.getString("name"), rs.getString("url").lines().toList(),
                         rs.getString("username"), rs.getString("password")),
                 "SELECT * FROM turn_servers WHERE workspace_id=? ORDER BY id", workspace));
     }
 
-    /** Adds all of them or none. */
+    /**
+     * Adds all of them or none.
+     *
+     * @param max how many the workspace may have in the end
+     */
     public CompletableFuture<Adding> addTurnServers(List<Turn> servers, int max) {
         return db.callAtomic(c -> {
             for (Turn t : servers) {
@@ -97,7 +122,11 @@ public final class SettingsStore {
         return Sql.one(c, rs -> rs.getInt(1), sql, args).orElseThrow();
     }
 
-    /** The name of the removed one, empty if there is none with this id. */
+    /**
+     * Removes a TURN server, and its password also from the write-ahead log.
+     *
+     * @return the name of the removed one, empty if there is none with this id
+     */
     public CompletableFuture<Optional<String>> removeTurnServer(long id) {
         return db.call(c -> {
             Optional<String> name = Sql.one(c, rs -> rs.getString(1),

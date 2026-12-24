@@ -9,6 +9,10 @@ import Data from './data/Data.jsx'
 import Logs from './Logs.jsx'
 import Shell from './Shell.jsx'
 
+/**
+ * The Phones tab: all phones, with their files, shell and logs. One of these replaces the list until it is closed.
+ * Files and shell need the phone to be online.
+ */
 export default function Phones() {
   const { data: rooms, error, reload } = useApi('/api/user/devices', { everyMs: 5000 })
   const { remove, removeError } = useRemove('/api/admin/devices/remove', reload)
