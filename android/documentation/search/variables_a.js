@@ -1,0 +1,14 @@
+var searchData=
+[
+  ['keep_5fscreen_5fon_0',['KEEP_SCREEN_ON',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1storage_1_1Settings.html#ab72dbc1f25def52b0292d0923330b86d',1,'com::github::nikipo::ussoi::storage::Settings']]],
+  ['kept_1',['kept',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1control_1_1SignalReplayBuffer.html#a43789d6d8520286b40fc256bf85c6a24',1,'com::github::nikipo::ussoi::control::SignalReplayBuffer']]],
+  ['key_2',['key',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1browse_1_1NotificationHistory_1_1Posted.html#a454cf510c977eee6e6e935ec4d446948',1,'com.github.nikipo.ussoi.browse.NotificationHistory.Posted.key'],['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1browse_1_1NotificationHistory_1_1Entry.html#ad2b15fdb698c9f14f96a152b823658e4',1,'com.github.nikipo.ussoi.browse.NotificationHistory.Entry.key'],['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1storage_1_1CachedBooleanPreference.html#a6373387b8503d82b63e1427d4a6539f9',1,'com.github.nikipo.ussoi.storage.CachedBooleanPreference.key'],['../enumcom_1_1github_1_1nikipo_1_1ussoi_1_1storage_1_1Settings_1_1Shared.html#a34556e2dd80a41bb9b5b07f042731caf',1,'com.github.nikipo.ussoi.storage.Settings.Shared.key']]],
+  ['key_5fbytes_3',['KEY_BYTES',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1control_1_1SealedBox.html#ae480fce88023edd51c00db12c45bf457',1,'com::github::nikipo::ussoi::control::SealedBox']]],
+  ['keyframe_5finterval_5fms_4',['KEYFRAME_INTERVAL_MS',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1stream_1_1FrameSender.html#a8d35e536b479b0033b1a8ad2a9d5c882',1,'com::github::nikipo::ussoi::media::stream::FrameSender']]],
+  ['keyframe_5finterval_5fs_5',['KEYFRAME_INTERVAL_S',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1stream_1_1AvcEncoder.html#a738e349907cae658ce1cdbb98ebcea06',1,'com::github::nikipo::ussoi::media::stream::AvcEncoder']]],
+  ['keyframe_5frequest_6',['KEYFRAME_REQUEST',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1stream_1_1H264UdpPath.html#a2a2e61cb7806fba2ac0d90ef37764079',1,'com::github::nikipo::ussoi::media::stream::H264UdpPath']]],
+  ['keyframebacklog_7',['keyframeBacklog',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1stream_1_1FrameSender.html#a1bd9974358bb4fa09e3565cace7b54e0',1,'com::github::nikipo::ussoi::media::stream::FrameSender']]],
+  ['keyframerequest_8',['keyframeRequest',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1stream_1_1FrameSender.html#a45b9a6dbc1f9001b4eb21defebf0c17d',1,'com::github::nikipo::ussoi::media::stream::FrameSender']]],
+  ['kind_9',['kind',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1tunnel_1_1TunnelConfig.html#a8bd7aa305e23d3181a23fdd31e681b69',1,'com::github::nikipo::ussoi::tunnel::TunnelConfig']]],
+  ['knownfingerprint_10',['knownFingerprint',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1browse_1_1ChunkedListSender.html#a48f095a8d5c5637b01b3f6c64b3b1edb',1,'com::github::nikipo::ussoi::browse::ChunkedListSender']]]
+];

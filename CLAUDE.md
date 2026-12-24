@@ -22,7 +22,7 @@ Remote access to a phone: its camera, telemetry and serial devices. Drones are o
 ## Working here
 
 - Run commands from inside the part's folder.
-- **Code comments are the documentation** (Javadoc and JSDoc; each part makes a website from them, see its CLAUDE.md). Every class and exported function says what it is for; every method that others use says what a caller must know: units, null, thread, order of calls. Simple English, short sentences, no comment that only repeats the name. A Java package is described in its `package-info.java`. Change the comment with the code.
+- **Code comments are the documentation** (Javadoc and JSDoc; each part makes a website from them in its `documentation/` folder, which is committed: never edit it by hand, make it again before a release, see its CLAUDE.md). Every class and exported function says what it is for; every method that others use says what a caller must know: units, null, thread, order of calls. Simple English, short sentences, no comment that only repeats the name. A Java package is described in its `package-info.java`. Change the comment with the code.
 - Branches made before the move (such as `origin/tunnel-fix`) use the old paths. Merge them with `git merge -X subtree=android <branch>`; a plain merge conflicts.
 - **The GitHub repo is public.** Never commit databases, keys, tokens or passwords. Open security problems go in `SECURITY_TODO.local.md` (gitignored), not in tracked files.
 

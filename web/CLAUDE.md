@@ -6,7 +6,7 @@ React 19, plain JSX, Vite 7, react-router 7, CSS modules, Leaflet. Login, home (
 - Code wins over this file.
 
 ## Commands
-Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run dev` (proxies `/api` and `/ws` to `localhost:8080`), `npm test` (vitest), `npm run lint`, `npm run build`, `npm run docs` (website of the code comments, in `docs/`; TypeDoc, because Doxygen cannot read modern JavaScript), `npm run proto` (regenerates `src/gen`, never edit it by hand), `npm run proto:accept` (only after a release, see "Versions" in `../proto/README.md`).
+Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run dev` (proxies `/api` and `/ws` to `localhost:8080`), `npm test` (vitest), `npm run lint`, `npm run build`, `npm run docs` (website of the code comments, in `documentation/`, which is committed; TypeDoc, because Doxygen cannot read modern JavaScript), `npm run proto` (regenerates `src/gen`, never edit it by hand), `npm run proto:accept` (only after a release, see "Versions" in `../proto/README.md`).
 
 Load a part of a page later with `lazyPart` from `src/ui/lazyPart.js`, never with React's `lazy`: its file may be gone after an update of the server.
 

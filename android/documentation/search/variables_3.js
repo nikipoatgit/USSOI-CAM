@@ -1,0 +1,18 @@
+var searchData=
+[
+  ['decided_0',['decided',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1browse_1_1BlockingSocket.html#ab9373ad19fed119f4b55c9d10d2c220d',1,'com::github::nikipo::ussoi::browse::BlockingSocket']]],
+  ['default_5fbaud_5frate_1',['DEFAULT_BAUD_RATE',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1ui_1_1UsbTunnelDialog.html#a43b2a90e1ef3124ffc99f6956b457dc8',1,'com::github::nikipo::ussoi::ui::UsbTunnelDialog']]],
+  ['delayswithoutvideo_2',['delaysWithoutVideo',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1control_1_1LinkCongestionController.html#a3bc37dbe0b9f679ad305392af4e409fe',1,'com::github::nikipo::ussoi::control::LinkCongestionController']]],
+  ['descriptor_3',['descriptor',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1record_1_1Recorder_1_1Part.html#a552b44c8636236c8a46f72ef4691f076',1,'com::github::nikipo::ussoi::media::record::Recorder::Part']]],
+  ['device_4',['device',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1camera_1_1CameraEngine.html#aa482c9269dca91ad4fb7f11deaa29615',1,'com.github.nikipo.ussoi.media.camera.CameraEngine.device'],['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1service_1_1SessionStatus.html#a09b9994573cb749bd7e2f1e263aea00a',1,'com.github.nikipo.ussoi.service.SessionStatus.device'],['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1service_1_1UssoiService.html#ab8c13c58006e6e820adfb5213f2d6a15',1,'com.github.nikipo.ussoi.service.UssoiService.device']]],
+  ['device_5fid_5',['DEVICE_ID',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1storage_1_1Settings.html#a940e79eec2347fa3df6f078ed9734e49',1,'com::github::nikipo::ussoi::storage::Settings']]],
+  ['deviceid_6',['deviceId',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1control_1_1SessionConfig.html#a8f3399aadceb75e34bade9cad3d2327b',1,'com::github::nikipo::ussoi::control::SessionConfig']]],
+  ['digest_7',['digest',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1browse_1_1ChunkedListSender.html#a6fa2f87dfcb4fe8c7717dec9123608ec',1,'com::github::nikipo::ussoi::browse::ChunkedListSender']]],
+  ['direct_8',['direct',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1camera_1_1CameraEngine_1_1Output.html#afa849933fb1f7d2e28293c7b2d4de8c1',1,'com::github::nikipo::ussoi::media::camera::CameraEngine::Output']]],
+  ['discovery_9',['discovery',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1ui_1_1MainActivity.html#a697b547608976a5bfb0e9c0460adca9c',1,'com.github.nikipo.ussoi.ui.MainActivity.discovery'],['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1ui_1_1ServerDiscoveryViewModel.html#a88360452ceed1e164f8e0890785248f3',1,'com.github.nikipo.ussoi.ui.ServerDiscoveryViewModel.discovery']]],
+  ['document_10',['document',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1record_1_1Recorder_1_1Part.html#a5b5066513a73cfd8045107ffae574835',1,'com::github::nikipo::ussoi::media::record::Recorder::Part']]],
+  ['download_5fsend_5fbuffer_11',['DOWNLOAD_SEND_BUFFER',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1control_1_1Session.html#ac6ab6dc91d6200e62bcd9a1ecf307ca4',1,'com::github::nikipo::ussoi::control::Session']]],
+  ['downloads_12',['downloads',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1browse_1_1BrowseManager.html#ab0000c08bfc3175f1e2a90317898bbce',1,'com::github::nikipo::ussoi::browse::BrowseManager']]],
+  ['downloadsockets_13',['downloadSockets',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1browse_1_1BrowseManager.html#afc63aa071f8b8a34f54b356593b7abe3',1,'com::github::nikipo::ussoi::browse::BrowseManager']]],
+  ['drawer_14',['drawer',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1stream_1_1EncoderSink.html#a10fd7d0d6a41692fcbd68d9e0776edec',1,'com::github::nikipo::ussoi::media::stream::EncoderSink']]]
+];

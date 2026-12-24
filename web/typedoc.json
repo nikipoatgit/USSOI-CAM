@@ -10,7 +10,7 @@
     "src/main.jsx"
   ],
   "readme": "none",
-  "out": "docs",
+  "out": "documentation",
   "excludeExternals": true,
   "skipErrorChecking": true,
   "validation": false,

@@ -1,0 +1,27 @@
+var searchData=
+[
+  ['waiting_0',['waiting',['../classussoi_1_1browse_1_1Download.html#ad78265956aa6cc003aae5e9dfc367689',1,'ussoi::browse::Download']]],
+  ['waitsforphone_1',['waitsForPhone',['../classussoi_1_1http_1_1DownloadResponse.html#adb5b41dd5736473888da35198ffbf01e',1,'ussoi::http::DownloadResponse']]],
+  ['warn_2',['WARN',['../enumussoi_1_1db_1_1EventLog_1_1Level.html#a2a6e556b5d5a2154da83949cef92ca85',1,'ussoi::db::EventLog::Level']]],
+  ['warn_3',['warn',['../classussoi_1_1lan_1_1LanAnnouncer.html#a2432bbab696700b0f615f9be7dfe6a89',1,'ussoi::lan::LanAnnouncer']]],
+  ['warned_4',['warned',['../classussoi_1_1lan_1_1LanAnnouncer.html#ac5854e1dafb219a56c095234d95e7a4e',1,'ussoi::lan::LanAnnouncer']]],
+  ['way_5',['way',['../classussoi_1_1db_1_1TelemetryLog.html#aaa6f55f67cd2a7dccf216f3f59de112f',1,'ussoi::db::TelemetryLog']]],
+  ['websocketupgradehandler_6',['WebSocketUpgradeHandler',['../classussoi_1_1http_1_1WebSocketUpgradeHandler.html',1,'ussoi.http.WebSocketUpgradeHandler'],['../classussoi_1_1http_1_1WebSocketUpgradeHandler.html#ae28e57f1f05afec12da0773959ed495d',1,'ussoi.http.WebSocketUpgradeHandler.WebSocketUpgradeHandler()']]],
+  ['websocketupgradehandler_2ejava_7',['WebSocketUpgradeHandler.java',['../WebSocketUpgradeHandler_8java.html',1,'']]],
+  ['which_20setup_8',['Which setup?',['../index.html#autotoc_md3',1,'']]],
+  ['window_9',['Window',['../classussoi_1_1auth_1_1RateLimiter_1_1Window.html',1,'ussoi.auth.RateLimiter.Window'],['../classussoi_1_1auth_1_1RateLimiter_1_1Window.html#a77c2704f19838f5e5b74c118dec8b003',1,'ussoi.auth.RateLimiter.Window.Window()']]],
+  ['windowms_10',['windowMs',['../classussoi_1_1auth_1_1RateLimiter.html#a7dee0c874fd862a072774afcd7903f03',1,'ussoi::auth::RateLimiter']]],
+  ['windows_11',['windows',['../classussoi_1_1auth_1_1RateLimiter.html#a412a46a3aa7b4cfe3484e0e1d919bcf6',1,'ussoi::auth::RateLimiter']]],
+  ['withdeleted_12',['withDeleted',['../classussoi_1_1db_1_1SavedDataStore.html#a921212cec3efce856334f94d187f4616',1,'ussoi::db::SavedDataStore']]],
+  ['withlast_13',['withLast',['../classussoi_1_1api_1_1SavedDataApi.html#a4ca2734cd98b5dd58c0816a60ec048a6',1,'ussoi::api::SavedDataApi']]],
+  ['withsecret_14',['withSecret',['../classussoi_1_1device_1_1IceServerProvider.html#ac91aafa4c7eb3e50b08dd1267cda8469',1,'ussoi::device::IceServerProvider']]],
+  ['work_15',['Work',['../interfaceussoi_1_1db_1_1Database_1_1Work.html',1,'ussoi::db::Database']]],
+  ['work_16',['If something does not work',['../index.html#autotoc_md11',1,'']]],
+  ['works_17',['works',['../interfaceussoi_1_1lan_1_1Announcement.html#aea06971a4b096926bbc6cf212b600e6f',1,'ussoi.lan.Announcement.works()'],['../classussoi_1_1lan_1_1MdnsAnnouncement.html#a23d4636fa8ca15e608fe6b98372ce969',1,'ussoi.lan.MdnsAnnouncement.works()']]],
+  ['workspace_18',['workspace',['../classussoi_1_1db_1_1SettingsStore.html#a628f86d502e9924fc0bb9de57793ef6f',1,'ussoi::db::SettingsStore']]],
+  ['writabilitychanged_19',['writabilityChanged',['../classussoi_1_1browse_1_1Download.html#a20c05b47d9f4a029feb42b657ffc1fd2',1,'ussoi.browse.Download.writabilityChanged()'],['../classussoi_1_1relay_1_1Relay.html#a63c430021045ce161bf133a17f48e32a',1,'ussoi.relay.Relay.writabilityChanged()'],['../interfaceussoi_1_1relay_1_1RelaySocket_1_1Target.html#ad16deef0d40a2fcce566d1c3d3ab9bc5',1,'ussoi.relay.RelaySocket.Target.writabilityChanged()'],['../classussoi_1_1tunnel_1_1Tunnel.html#a9f18ac9d5f927063b9f541f22acd5a1b',1,'ussoi.tunnel.Tunnel.writabilityChanged()']]],
+  ['write_20',['write',['../interfaceussoi_1_1browse_1_1Download_1_1Receiver.html#a717f1080bfb323dd9e09c41d73fe61c8',1,'ussoi.browse.Download.Receiver.write()'],['../classussoi_1_1http_1_1DownloadResponse.html#aafb1d79b95d904d5cc9747e3cf778b92',1,'ussoi.http.DownloadResponse.write()'],['../classussoi_1_1http_1_1HttpResponses.html#a8c55ab25185692f126ce9eb75e0a758c',1,'ussoi.http.HttpResponses.write()']]],
+  ['wrong_5froom_21',['WRONG_ROOM',['../classussoi_1_1api_1_1DeviceLoginApi.html#a89561e1babc3c3d412fbebf44ddf37a8',1,'ussoi::api::DeviceLoginApi']]],
+  ['wrong_5fversion_22',['WRONG_VERSION',['../classussoi_1_1ws_1_1CloseCode.html#a1d225c90a90572240a89807090c62dc8',1,'ussoi::ws::CloseCode']]],
+  ['wronglogin_23',['wrongLogin',['../classussoi_1_1api_1_1UserApi.html#a5fff33b493023208c8a287955a14910d',1,'ussoi::api::UserApi']]]
+];
