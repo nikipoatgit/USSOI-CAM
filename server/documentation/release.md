@@ -18,7 +18,7 @@ Do this after changing the build, `server/packaging`, or where the server keeps 
 
 ```bash
 ./gradlew installer
-sudo apt install --reinstall ./build/installer/USSOI-*.deb
+sudo apt install --reinstall ./build/installer/USSOI-server-*.deb
 XDG_DATA_HOME=$(mktemp -d) packaging/smoke-test.sh /opt/ussoi/bin/ussoi
 ```
 

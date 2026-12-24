@@ -110,7 +110,7 @@ tasks.register('installer', Exec) {
     def arm = System.getProperty('os.arch') == 'aarch64'
     def target = os.macOsX ? (arm ? 'mac-apple-silicon' : 'mac-intel') : (arm ? 'arm64' : 'x64')
     def folder = layout.buildDirectory.dir('installer').get().asFile
-    def fileName = "USSOI-${version}-${target}".toString()
+    def fileName = "USSOI-server-${version}-${target}".toString()
     doLast {
         def made = folder.listFiles().first()
         def named = new File(folder, fileName + made.name.substring(made.name.lastIndexOf('.')))

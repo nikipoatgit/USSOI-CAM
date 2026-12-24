@@ -74,7 +74,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.name }}
+          name: USSOI-server-${{ matrix.name }}
           path: server/build/installer/*
           if-no-files-found: error
 
