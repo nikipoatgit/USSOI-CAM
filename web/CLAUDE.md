@@ -6,7 +6,7 @@ React 19, plain JSX, Vite 7, react-router 7, CSS modules, Leaflet. Login, home (
 - Code wins over this file.
 
 ## Commands
-Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost:8080`), `npm test` (vitest), `npm run lint`, `npm run build`, `npm run proto` (regenerates `src/gen`, never edit it by hand).
+Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run dev` (proxies `/api` and `/ws` to `localhost:8080`), `npm test` (vitest), `npm run lint`, `npm run build`, `npm run proto` (regenerates `src/gen`, never edit it by hand).
 
 **`dist/` is committed and is what the server serves.** After changing `src/`, rebuild and commit `dist/` too.
 
@@ -24,6 +24,7 @@ Run from `web/`: `npm ci`, `npm run dev` (proxies `/api` and `/ws` to `localhost
 | `src/core/sealedBox.js` | Encrypts calls that carry a password (`sealedApi` in `src/api.js`) and opens the ICE servers of a stream, in JavaScript because plain HTTP has no `crypto.subtle` |
 | `src/core/gating.js` | Why each control is disabled, as operator text |
 | `src/core/notice.js` | Which event shows by itself above the controls |
+| `src/core/streamStats.js` | Bitrate, frame rate and path of the running stream, from two readings |
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
 | `src/core/turnAddress.js`, `iceJson.js` | STUN and TURN addresses as typed; the pasted JSON of a provider, checked and sorted by login |
 | `src/core/logs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |

@@ -38,11 +38,12 @@ Java root: `src/main/java/ussoi/`
 | `ws/ControlSocket` | Frames to `Envelope`; checks the protocol version |
 | `ws/OpenLogins` | Closes browser sockets when their login ends |
 | `device/DeviceSession` | One phone and its browsers: requests, pushes, signalling, stream owner |
+| `device/Devices`, `CommandText` | The live sessions; what a command asked for, in words for the log |
 | `device/DeviceLink`, `PendingRequests`, `IceServers` | Online state machine, unanswered requests, the STUN and TURN servers of one stream with 12 h credentials |
 | `tunnel/` | Raw serial relay with its state machine and backpressure |
 | `shell/` | Remote shells: `Shells` (one per phone, ids used once), `Shell` (relay with backpressure), `TypedLines` (lines for the command log) |
 | `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
-| `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore`, `EventLog` |
+| `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore` (rooms, phones, tunnels), `SettingsStore`, `EventLog`, `TelemetryLog` |
 
 ## HTTP
 Every API call is `POST` with a JSON body and answers JSON. Errors are `{error}` with text for people: 400 bad input, 401 not logged in, 403 role or foreign origin, 404, 405, 409 already exists, 426 wrong app version, 429 too many attempts, 500, 503 busy.
@@ -147,7 +148,7 @@ JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 
 | Test | Covers |
 |---|---|
-| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, restart, tunnels, ended logins, removed devices, foreign origins |
+| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, rooms of a user, logs, restart, tunnels, remote shell, ended logins, removed devices, foreign origins |
 | `lan/LanTest` | Which addresses are announced, and when. It sends nothing |
 | `tunnel/TunnelTest` | Replacing, listeners, backpressure |
 | `shell/TypedLinesTest` | Typed keys to lines for the log |

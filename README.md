@@ -1,6 +1,6 @@
 # USSOI
 
-Gives remote access to an Android phone: its camera, telemetry and serial devices, watched and controlled from a browser through a ground station. Video goes straight from the phone to the browser over UDP; telemetry, controls and the serial data of a flight controller go through the ground station.
+Gives remote access to an Android phone: its camera, telemetry and serial devices, watched and controlled from a browser through a ground station. Video goes straight from the phone to the browser over UDP; telemetry, controls and serial data go through the ground station.
 
 | Folder | Contents |
 |---|---|

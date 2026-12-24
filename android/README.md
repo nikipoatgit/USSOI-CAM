@@ -5,7 +5,7 @@ Turns an Android phone into a camera and device you can reach and control from a
 - **Live video** straight from the phone to the browser over UDP, in one of two modes: *WebRTC* (adapts to the network, with optional sound) or *H.264 over UDP* (no sound; also for high frame rates, if the camera has them).
 - **Recording** on the phone, independent of the live video and of the network.
 - **Telemetry**: position, battery, temperature, network and signal strength.
-- **Serial tunnels**: the bytes of a flight controller on USB or Bluetooth, forwarded unchanged to the ground station.
+- **Serial tunnels**: the bytes of a serial device on USB or Bluetooth, for example a flight controller, forwarded unchanged to the ground station.
 
 It keeps working with the screen off. Android shows a notification while it runs.
 
@@ -24,15 +24,15 @@ Take the APK from the [Releases page](https://github.com/nikipoatgit/USSOI-CAM/r
 
 If the screen says that something **needs attention**, tap it. Each entry says what does not work without it. Recording needs a folder; the app puts `videos` and `log` in it.
 
-**Settings** has the name of this phone, the folder for recordings and the flight controller: use **Add USB** (plug it in first) or **Add Bluetooth** (pair it in Android's settings first). Press **Stop** before you change the name or the flight controller.
+**Settings** has the name of this phone, the folder for recordings and the serial devices: use **Add USB** (plug it in first) or **Add Bluetooth** (pair it in Android's settings first). Press **Stop** before you change the name or a serial device.
 
-## Connect a flight controller
+## Connect a serial device
 
 ![Flight controller connected over USB, or over a Bluetooth serial module](doc/ussoiUseExample.png)
 
-Use either USB or Bluetooth. The picture shows the wiring; the phone screen in it is from an older version. Most phones cannot charge while they power a USB device.
+Use USB or Bluetooth. The picture shows the wiring with a flight controller as the example; the phone screen in it is from an older version. Most phones cannot charge while they power a USB device.
 
-- **USB:** a flight controller or adapter with a serial chip known to [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android), or a USB CDC device. Set the baud rate to that of the flight controller.
+- **USB:** a device or adapter with a serial chip known to [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android), or a USB CDC device. Set the baud rate to that of the device.
 - **Bluetooth:** a classic serial (SPP) module such as the HC-05. Bluetooth Low Energy does not work.
 
 If the cable or the network fails, the tunnel closes and the phone keeps trying to open it again.

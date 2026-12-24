@@ -1,6 +1,6 @@
 # USSOI ground station
 
-Phones connect to this server, and you watch and control them from a browser. It carries the controls, the telemetry and the serial data of a flight controller. Video goes straight from the phone to the browser over UDP and never through this server.
+Phones connect to this server, and you watch and control them from a browser. It carries the controls, the telemetry and serial data. Video goes straight from the phone to the browser over UDP and never through this server.
 
 You need Java 21. Building the web interface is not necessary: a built copy is in `../web/dist`.
 
@@ -187,7 +187,7 @@ What you type is stored in the command log of the phone, the output is not. So d
 | Phone online, "No UDP path" | The message names the likely cause. A TURN server usually helps. Add it under Admin, Settings |
 | H.264 mode greyed out | Open the page over HTTPS, in a current Chrome or Edge |
 | "Too many attempts" | Wait 5 minutes |
-| "This phone belongs to another room" | To move a phone, an admin first removes it under **Admin > Devices**, then it connects with the new room |
+| "This phone belongs to another room" | To move a phone, an admin first removes it under **Admin > Phones**, then it connects with the new room |
 
 ## Backup and update
 

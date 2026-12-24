@@ -43,7 +43,7 @@ Sources: NN/g on [minimalist design](https://www.nngroup.com/articles/aesthetic-
 ## Direction
 
 Decided:
-- **3.0.0 is the next version** and the first real release; everything before it (1.x, 2.x) was a prototype. Work happens on the `v3` branch and `main` stays stable until 3.0.0 is ready.
+- **3.0.0 is the next version** and the first real release; everything before it (1.x, 2.x) was a prototype. Its code is on the `v3` branch, not released yet; `main` stays stable until 3.0.0 is ready. See "Where 3.0.0 stands".
 - One version number for all parts. Change it together in `android/app/build.gradle.kts` (`versionName`, and `versionCode` = major*10000 + minor*100 + patch), `server/build.gradle` and `web/package.json` (with its lock file). The app and the server read their own version from the build; it is written nowhere else.
 - App and server releases share this repository. Server releases are tagged `server-x.y.z`, so that the app's update check skips them; app releases are tagged `x.y.z`.
 - **Two video modes, both over UDP and never through the server:** `WEBRTC` (adaptive, with audio) and `H264_UDP` (MediaCodec H.264 over an unreliable WebRTC data channel, for high frame rates). If there is no UDP path the stream fails; there is no fallback. The web UI offers three choices: WebRTC, H.264, and H.264 at a high frame rate, the last only when the phone has a high speed camera. The last two are both `H264_UDP`. Video over WebSocket and the JPEG mode are removed.
@@ -51,8 +51,18 @@ Decided:
 - Must work on a LAN, on a public VPS and behind a Cloudflare tunnel.
 - Proper debugging support and versioning on every side, including the messages.
 - One repo, with the four folders above.
-- The whole application will be redesigned, **Android first**; the server and web then follow the Android design.
-- Internal messages move to Protocol Buffers, with the schema in `proto/` as the single source for all sides.
-- Control messages, telemetry and signalling are protobuf over the WebSockets. Serial tunnel bytes stay raw; login, rooms and admin stay JSON. No compatibility with 1.x and 2.x apps.
+- The messages are Protocol Buffers, with the schema in `proto/` as the single source for all sides. Control messages, telemetry and signalling are protobuf over the WebSockets. Serial tunnel bytes stay raw; login, rooms and admin stay JSON. No compatibility with 1.x and 2.x apps.
 - One stream owner at a time per phone.
+- On a weak link video gives way, so that control, telemetry and tunnels keep working.
+- Passwords and TURN credentials travel only encrypted, also without HTTPS.
+- Roles are viewer, operator and admin. Only admins add rooms, users and TURN servers, and choose which rooms a user may enter. Operators choose the TURN servers of a stream by name.
+- The phone can run unattended for a long time: *Stay connected* starts the app again after a reboot, an update or a kill.
 - Remote shell on the phone: admins only, off by default in the app, on sockets of its own that give way to the control socket. File transfer comes later.
+
+## Where 3.0.0 stands
+
+Everything under "Direction" is built, except file transfer. Before the release:
+
+- Test on real phones what is listed at the end of `android/CLAUDE.md`.
+- Set up signing of the APK; release builds are unsigned.
+- Merge `v3` into `main`, then tag and publish the app and the server.

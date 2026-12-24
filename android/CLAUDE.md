@@ -22,23 +22,23 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 - Protobuf classes (`ussoi.v1.*`, javalite) are generated from `../proto` at build time. Do not commit them.
 - **The version is only in `app/build.gradle.kts`** (`versionName`, `versionCode` = major*10000 + minor*100 + patch). Code reads `BuildConfig.VERSION_NAME`. The protocol version is `control/Protocol.VERSION`.
 - Minify is off. Turning R8 on will need keep rules for libwebrtc and protobuf-lite, and will drop the unused parts of Bouncy Castle (1.5 MB).
-- `VersionChecker` compares with the GitHub releases of this repo. Tag app releases `v3.1.0`; tags starting with `server-` and prereleases are skipped.
+- `VersionChecker` compares with the GitHub releases of this repo. Tag app releases `x.y.z`, for example `3.1.0`; tags starting with `server-` and prereleases are skipped.
 
 ## Map
 
 | Path | Contents |
 |---|---|
 | `UssoiApp` | starts logging |
-| `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention) |
+| `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention), `FinderModel` (keeps the search while the phone is rotated), `WakeActivity` (see "Android specifics") |
 | `service/` | `UssoiService` (foreground service, one `Session`), `StayConnected` (starts it again after a reboot, an update or a kill), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
-| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `SealedBox` (encrypts the login, opens the ICE servers of a stream), `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
+| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `SealedBox` (encrypts the login, opens the ICE servers of a stream), `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `KeptSignals` (ICE candidates to send again), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
 | `network/` | `ServerFinder` (servers on the Wi-Fi, over mDNS), `ServerRow` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
 | `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |
 | `media/stream/` | `StreamFsm`, `StreamService`, `PeerSession`, one `VideoPath` per mode (`WebRtcPath`, `H264UdpPath`), encoder and packets |
 | `media/record/` | `RecordingFsm`, `RecordingService`, `Recorder` (MediaRecorder, MP4 parts) |
 | `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink` |
-| `shell/` | Remote shell: `RemoteShell` (one at a time, only if allowed), `ShellRun` (joins shell and socket), `ShellProcess` (the terminal), `QuietSockets` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
+| `shell/` | Remote shell: `RemoteShell` (one at a time, only if allowed), `ShellRun` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `QuietSockets` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
 | `system/` | telemetry readers, device details, runtime permissions |
 | `storage/` | `Settings` (encrypted preferences), `StorageFolder` (folder the user chose) |
 | `logging/` | `AppLog` to logcat and rotating files |
@@ -128,7 +128,7 @@ any -> CLOSED                                        stop
 | `ussoi-encoder` | MediaCodec callbacks of `AvcEncoder` |
 | `ussoi-recorder` | MediaRecorder and its files |
 | `FrameRelay`'s GL thread | textures, `EncoderSink` |
-| `<tunnel id>-read`, `-write` | blocking serial I/O of one attempt |
+| `<tunnel id>-read`, `-write`, `tunnel-close` | blocking serial I/O of one attempt, and letting go of its device |
 | `shell`, `shell-write`, `shell-wait` | one remote shell: output and lifetime, input, waiting for its end |
 | `device-info`, `log-writer` | slow reads for `get_info`, cells before Android 10; log files |
 | OkHttp, libwebrtc | their callbacks, which only post to `control` or `ussoi-media` |
@@ -173,9 +173,10 @@ Rules:
 
 `app/src/test` runs on the JVM with stubbed Android classes (`isReturnDefaultValues`), so stubs return null or 0 and `org.json` does nothing there.
 
-- State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, outbox, request router, network errors, camera plan, frame sender, packet layout, log rotation, addresses, versions, power values.
+- State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, link guard, outbox, request router, network errors, resolve queue, server list, camera plan, frame sender, packet layout, recording names, log rotation, byte queue, lost settings, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
+- `RemoteShellTest`: a real WebSocket against `mockwebserver3` with a fake `Terminal`.
 
-**Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi.
+**Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi. *Stay connected* (2026-12-24): kill, update and Stop on the same phone and the emulator, reboot on the emulator only.
 
-**Not tested on any device yet:** high-speed sessions, long recordings and file switching, USB and Bluetooth links, network changes, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.
+**Not tested on any device yet:** high-speed sessions, long recordings and file switching, USB and Bluetooth links, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.
