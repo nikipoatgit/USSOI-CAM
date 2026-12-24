@@ -10,7 +10,7 @@ For the people who make the releases. GitHub builds the installers that are publ
 2. It collects that jar, the libraries, the web interface from `web/dist` and, on Linux, the menu entry and the service in `build/installer-files`.
 3. `jpackage`, a tool of the JDK, adds Java and a start program and writes the installer to `build/installer`.
 
-It makes only the installer of the system it runs on: `.deb`, `.exe` or `.dmg`. It does not build the web interface, but takes what is in `web/dist`. Icons, install scripts and tests are in `server/packaging`.
+It makes only the installer of the system and processor it runs on: `.deb`, `.exe` or `.dmg`. It does not build the web interface, but takes what is in `web/dist`. Icons, install scripts and tests are in `server/packaging`.
 
 ## Try it on your computer
 
@@ -48,7 +48,7 @@ The examples use version 3.0.1.
    git push origin server-3.0.1
    ```
    GitHub builds and tests again and makes a draft release. It stops if the tag and `proto/version.properties` differ.
-8. **Check the draft** on the Releases page. It must have four files: one `.deb`, one `.exe` and two `.dmg`. Install one over the version before, and check that the accounts and rooms are still there. Write what changed.
+8. **Check the draft** on the Releases page. It must have five files: two `.deb` (`amd64` and `arm64`), one `.exe` and two `.dmg`. Install one over the version before, and check that the accounts and rooms are still there. Write what changed.
 9. **Publish it.** Release the server before the phone app, because servers are updated first.
 10. **After server and app are both published**, run `npm run proto:accept` in `web/` and commit the result. Later changes of the messages are then compared with this release.
 

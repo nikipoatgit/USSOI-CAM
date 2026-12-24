@@ -6,7 +6,7 @@ Take the file for your computer from the [Releases page](https://github.com/niki
 
 | System | File | Install and start |
 |---|---|---|
-| Debian, Ubuntu | `.deb` | `sudo apt install ./ussoi_*_amd64.deb`, then **USSOI ground station** in the menu, or `/opt/ussoi/bin/ussoi` |
+| Debian, Ubuntu | `.deb`, `amd64` for Intel and AMD or `arm64` for ARM, such as a Raspberry Pi with a 64-bit system | `sudo apt install ./ussoi_*.deb`, then **USSOI ground station** in the menu, or `/opt/ussoi/bin/ussoi` |
 | Windows | `.exe` | Open it, then start **USSOI** from the Start menu |
 | macOS | `.dmg`, for Apple silicon or Intel | Drag **USSOI** to Applications and open it there |
 

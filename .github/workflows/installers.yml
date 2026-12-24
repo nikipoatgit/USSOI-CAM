@@ -17,8 +17,9 @@ jobs:
       matrix:
         include:
           # The oldest Ubuntu there is, because a package does not run on systems older than the one it was built on.
-          - { name: linux, os: ubuntu-22.04 }
-          - { name: windows, os: windows-2022 }  # has WiX 3, which jpackage of Java 21 needs
+          - { name: linux-x64, os: ubuntu-22.04 }
+          - { name: linux-arm64, os: ubuntu-22.04-arm }
+          - { name: windows-x64, os: windows-2022 }  # has WiX 3, which jpackage of Java 21 needs; the ARM one has not
           - { name: mac-apple-silicon, os: macos-15 }
           - { name: mac-intel, os: macos-15-intel }
     runs-on: ${{ matrix.os }}
@@ -42,7 +43,7 @@ jobs:
         run: grep -qxF "release=${GITHUB_REF_NAME#server-}" ../proto/version.properties
 
       - name: Tests
-        if: matrix.name == 'linux'
+        if: matrix.name == 'linux-x64'
         run: ./gradlew test
       - name: Build
         run: ./gradlew installer
