@@ -1,12 +1,10 @@
-# Makes a website from the comments in the code: run "doxygen" in this folder, then open documentation/index.html.
+# Makes a website from the comments in the code: run "doxygen" in this folder, then open build/docs/html/index.html.
 PROJECT_NAME           = "USSOI phone app"
 PROJECT_BRIEF          = "Android app: camera, telemetry and serial devices"
 INPUT                  = README.md app/src/main/java
 USE_MDFILE_AS_MAINPAGE = README.md
 RECURSIVE              = YES
-IMAGE_PATH             = doc
-OUTPUT_DIRECTORY       = .
-HTML_OUTPUT            = documentation
+OUTPUT_DIRECTORY       = build/docs
 GENERATE_LATEX         = NO
 JAVADOC_AUTOBRIEF      = YES
 EXTRACT_ALL            = YES
@@ -14,8 +12,7 @@ EXTRACT_PACKAGE        = YES
 EXTRACT_PRIVATE        = YES
 EXTRACT_STATIC         = YES
 SORT_BRIEF_DOCS        = YES
-SOURCE_BROWSER         = NO
-VERBATIM_HEADERS       = NO
+SOURCE_BROWSER         = YES
 GENERATE_TREEVIEW      = YES
 HTML_COLORSTYLE        = TOGGLE
 HAVE_DOT               = NO

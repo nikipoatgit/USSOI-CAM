@@ -1,0 +1,56 @@
+# Builds the documentation website and publishes it on GitHub Pages.
+name: Documentation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Guides
+        run: |
+          pip install -r docs/requirements.txt
+          sphinx-build -W -c docs . docs/_build
+
+      - name: Code of the phone app and the ground station
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen
+          mkdir -p docs/_build/code android/build server/build
+          (cd android && doxygen) && mv android/build/docs/html docs/_build/code/android
+          (cd server && doxygen) && mv server/build/docs/html docs/_build/code/server
+
+      - name: Code of the browser interface
+        working-directory: web
+        run: |
+          npm ci
+          npm run docs
+          mv docs ../docs/_build/code/web
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/_build
+      - id: deploy
+        uses: actions/deploy-pages@v5

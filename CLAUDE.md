@@ -10,11 +10,12 @@ Remote access to a phone: its camera, telemetry and serial devices. Drones are o
 | `server/` | Ground station, Java 21 Netty | IntelliJ | `server/CLAUDE.md` |
 | `web/` | Browser UI, React + Vite | any editor | `web/CLAUDE.md` |
 | `proto/` | Messages shared by all three | | `proto/README.md` |
+| `docs/` | Home page and settings of the documentation website | any editor | "Working here" |
 
 ## Boundaries (owner's rule)
 
 - **Everything that belongs to a part stays in its folder**: code, build files, wrapper, IDE settings, docs, images. Nothing leaks into another part.
-- The root holds only this file, `README.md`, `LICENSE` and `.gitignore`. There is no root build; do not add one.
+- The root holds only this file, `README.md`, `LICENSE`, `.gitignore`, `docs/` (joins the documentation of the parts) and `.github/` (publishes it). There is no root build; do not add one.
 - `android/` and `server/` are separate Gradle projects with different Gradle versions. Do not share build files between them.
 - The parts connect in two places only: the messages and version numbers in `proto/`, and `web/dist`, which the server serves.
 - Read `proto/README.md` before changing anything sent over the network. Change it and every affected side in one commit.
@@ -22,7 +23,8 @@ Remote access to a phone: its camera, telemetry and serial devices. Drones are o
 ## Working here
 
 - Run commands from inside the part's folder.
-- **Code comments are the documentation** (Javadoc and JSDoc; each part makes a website from them in its `documentation/` folder, which is committed: never edit it by hand, make it again before a release, see its CLAUDE.md). Every class and exported function says what it is for; every method that others use says what a caller must know: units, null, thread, order of calls. Simple English, short sentences, no comment that only repeats the name. A Java package is described in its `package-info.java`. Change the comment with the code.
+- **Code comments are the documentation** (Javadoc and JSDoc; each part makes a website from them, see its CLAUDE.md; never commit it). Every class and exported function says what it is for; every method that others use says what a caller must know: units, null, thread, order of calls. Simple English, short sentences, no comment that only repeats the name. A Java package is described in its `package-info.java`. Change the comment with the code.
+- **Guides for people** are Markdown pages in the `documentation/` folder of each part; the READMEs stay short. `docs/` only joins them into one website with Sphinx (`docs/index.md` is its menu: add new pages there). GitHub builds and publishes it with every push to `main`, together with the websites of the code comments. Change a page with the behaviour it describes.
 - Branches made before the move (such as `origin/tunnel-fix`) use the old paths. Merge them with `git merge -X subtree=android <branch>`; a plain merge conflicts.
 - **The GitHub repo is public.** Never commit databases, keys, tokens or passwords. Open security problems go in `SECURITY_TODO.local.md` (gitignored), not in tracked files.
 

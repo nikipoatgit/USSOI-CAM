@@ -1,7 +1,0 @@
-var searchData=
-[
-  ['validate_0',['validate',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1record_1_1RecordingService.html#a4a53a6181166c1cb92f72ef0934f80e1',1,'com.github.nikipo.ussoi.media.record.RecordingService.validate()'],['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1stream_1_1StreamService.html#a75b2e52b5b0194bb41c507f88205057d',1,'com.github.nikipo.ussoi.media.stream.StreamService.validate(StartStream command, VideoConfig resolved)'],['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1stream_1_1StreamService.html#a2c114906b42b26fd50938d9efcff2783',1,'com.github.nikipo.ussoi.media.stream.StreamService.validate(UpdateStream update)']]],
-  ['versionchecker_1',['VersionChecker',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1network_1_1VersionChecker.html#a25b803b485b18dec81e2e101d3465a83',1,'com::github::nikipo::ussoi::network::VersionChecker']]],
-  ['video_2',['video',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1camera_1_1AvcCodecs_1_1Encoder.html#ac84efe3ea5854000334ed49daaef3215',1,'com.github.nikipo.ussoi.media.camera.AvcCodecs.Encoder.video()'],['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1camera_1_1CameraEngine.html#aff769781b65754ab34c85bdbf381ffd9',1,'com.github.nikipo.ussoi.media.camera.CameraEngine.video()']]],
-  ['videos_3',['videos',['../classcom_1_1github_1_1nikipo_1_1ussoi_1_1storage_1_1StorageFolder.html#a76f9c1afda38d6350bdd90726beb6106',1,'com::github::nikipo::ussoi::storage::StorageFolder']]]
-];

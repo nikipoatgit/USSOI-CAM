@@ -3,7 +3,7 @@
 Java 21, Netty 4.2, SQLite, protobuf. Accepts phones and browsers, checks who may do what, relays control messages and raw serial bytes, and serves `../web/dist`. No video passes through it.
 
 - **Scope:** this folder only. Repo rules are in `../CLAUDE.md`. The contract is `../proto/README.md` and `../proto/ussoi/v1/ussoi.proto`: sockets, close codes and request rules are described there, not here.
-- Setup for users (LAN, VPS, Cloudflare) is in `README.md`.
+- Setup for users (LAN, VPS, Cloudflare) is in `documentation/`.
 - Code wins over this file.
 
 ## Commands
@@ -14,7 +14,7 @@ Run from `server/`, and open `server/` (not the repo root) in IntelliJ.
 | Run | `./gradlew run`, optionally `--args="--config=path"` |
 | Test | `./gradlew test` |
 | Install | `./gradlew installDist`, then `build/install/ussoi/bin/ussoi` |
-| Website of the code comments | `doxygen`, then open `documentation/index.html`. The folder is committed |
+| Website of the code comments | `doxygen`, then open `build/docs/html/index.html` |
 | Release zip | `./gradlew distZip`. It does not contain the web UI. Release tags are `server-x.y.z` |
 
 Java classes of the messages are generated from `../proto` at build time. For the UI with hot reload, run this server on port 8080 and `npm run dev` in `../web`.

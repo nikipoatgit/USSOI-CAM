@@ -280,7 +280,7 @@ public final class Database implements AutoCloseable {
         if (version > MIGRATIONS.size()) {
             throw new SQLException("The database was written by a newer server (schema " + version
                     + ", this one knows " + MIGRATIONS.size() + "). Update the server, or go back to a copy: "
-                    + "server/README.md, \"Backup and update\".");
+                    + "server/documentation/update.md.");
         }
         if (version == MIGRATIONS.size()) return false;
         boolean changes = version > 0;

@@ -15,7 +15,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 ./gradlew lintDebug            # must stay at 0 errors
 ./gradlew installDebug         # install on a connected device
 ./gradlew assembleRelease      # unsigned: there is no signingConfig
-doxygen                        # website of the code comments, in documentation/ (committed)
+doxygen                        # website of the code comments, in build/docs/html
 ```
 
 - min / target / compile SDK: 24 / 36 / 36. Java 11 source, AGP 8.13.2, Gradle wrapper 8.13. No Kotlin sources.

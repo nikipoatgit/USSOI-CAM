@@ -1,4 +1,0 @@
-var interfacecom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1camera_1_1CameraEngine_1_1FaultListener =
-[
-    [ "onCameraFault", "interfacecom_1_1github_1_1nikipo_1_1ussoi_1_1media_1_1camera_1_1CameraEngine_1_1FaultListener.html#af67d1c86485e3d7b48bb9c01d36ea3db", null ]
-];
