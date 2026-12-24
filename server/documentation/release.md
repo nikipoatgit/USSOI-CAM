@@ -18,7 +18,7 @@ Do this after changing the build, `server/packaging`, or where the server keeps 
 
 ```bash
 ./gradlew installer
-sudo apt install --reinstall ./build/installer/ussoi_*.deb
+sudo apt install --reinstall ./build/installer/USSOI-*.deb
 XDG_DATA_HOME=$(mktemp -d) packaging/smoke-test.sh /opt/ussoi/bin/ussoi
 ```
 
@@ -48,7 +48,7 @@ The examples use version 3.0.1.
    git push origin server-3.0.1
    ```
    GitHub builds and tests again and makes a draft release. It stops if the tag and `proto/version.properties` differ.
-8. **Check the draft** on the Releases page. It must have five files: two `.deb` (`amd64` and `arm64`), one `.exe` and two `.dmg`. Install one over the version before, and check that the accounts and rooms are still there. Write what changed.
+8. **Check the draft** on the Releases page. It must have five files: two `.deb` (`x64` and `arm64`), one `.exe` and two `.dmg`. Install one over the version before, and check that the accounts and rooms are still there. Write what changed.
 9. **Publish it.** Release the server before the phone app, because servers are updated first.
 10. **After server and app are both published**, run `npm run proto:accept` in `web/` and commit the result. Later changes of the messages are then compared with this release.
 

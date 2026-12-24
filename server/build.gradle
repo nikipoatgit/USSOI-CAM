@@ -105,4 +105,15 @@ tasks.register('installer', Exec) {
         args '--icon', file('packaging/icon.png'), '--resource-dir', file('packaging/linux'),
                 '--linux-app-category', 'net', '--linux-deb-maintainer', 'https://github.com/nikipoatgit/USSOI-CAM'
     }
+
+    // jpackage names the files differently on each system. Inside, the .deb still says amd64, as Debian requires.
+    def arm = System.getProperty('os.arch') == 'aarch64'
+    def target = os.macOsX ? (arm ? 'mac-apple-silicon' : 'mac-intel') : (arm ? 'arm64' : 'x64')
+    def folder = layout.buildDirectory.dir('installer').get().asFile
+    def fileName = "USSOI-${version}-${target}".toString()
+    doLast {
+        def made = folder.listFiles().first()
+        def named = new File(folder, fileName + made.name.substring(made.name.lastIndexOf('.')))
+        if (!made.renameTo(named)) throw new GradleException("Cannot rename $made to $named")
+    }
 }

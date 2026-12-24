@@ -72,10 +72,6 @@ jobs:
           hdiutil detach /tmp/ussoi
           packaging/smoke-test.sh /Applications/USSOI.app/Contents/MacOS/USSOI
 
-      # Both files for macOS have the same name otherwise.
-      - name: Name the file for macOS
-        if: runner.os == 'macOS'
-        run: for f in build/installer/*.dmg; do mv "$f" "${f%.dmg}-${{ matrix.name }}.dmg"; done
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
