@@ -19,7 +19,7 @@ public class PacketTest {
 
     @Test
     public void headerMatchesTheContractByteForByte() {
-        ByteBuffer packet = H264Packetizer.split(new byte[]{9, 8}, true, 0xA1B2C3D4, 0x0198_7654_3210L).get(0);
+        ByteBuffer packet = new H264Packetizer().packet(new byte[]{9, 8}, 0, 1, true, 0xA1B2C3D4, 0x0198_7654_3210L);
         byte[] bytes = new byte[packet.remaining()];
         packet.get(bytes);
         assertArrayEquals(new byte[]{1, 1, 0, 0, 0, 1, (byte) 0xA1, (byte) 0xB2, (byte) 0xC3, (byte) 0xD4,
@@ -28,24 +28,27 @@ public class PacketTest {
 
     @Test
     public void framesSplitAndRejoin() {
-        for (int size : new int[]{1, 1183, 1184, 1185, 1184 * 300 + 7}) {
+        H264Packetizer packetizer = new H264Packetizer(); // one for all, so nothing of an earlier packet may show
+        for (int size : new int[]{1184 * 300 + 7, 1, 1183, 1184, 1185}) {
             byte[] frame = new byte[size];
             new Random(size).nextBytes(frame);
-            List<ByteBuffer> packets = H264Packetizer.split(frame, false, 5, 0);
+            int count = H264Packetizer.count(frame);
+            assertEquals((size + 1183) / 1184, count);
             ByteArrayOutputStream joined = new ByteArrayOutputStream();
-            for (int i = 0; i < packets.size(); i++) {
-                byte[] bytes = new byte[packets.get(i).remaining()];
-                packets.get(i).get(bytes);
+            for (int i = 0; i < count; i++) {
+                ByteBuffer packet = packetizer.packet(frame, i, count, false, 5, 0);
+                byte[] bytes = new byte[packet.remaining()];
+                packet.get(bytes);
                 ByteBuffer header = ByteBuffer.wrap(bytes);
                 assertEquals(true, bytes.length <= 1200);
                 assertEquals(0, header.get(1));
                 assertEquals(i, header.getShort(2) & 0xFFFF);
-                assertEquals(packets.size(), header.getShort(4) & 0xFFFF);
+                assertEquals(count, header.getShort(4) & 0xFFFF);
                 joined.write(bytes, 16, bytes.length - 16);
             }
             assertArrayEquals(frame, joined.toByteArray());
         }
-        assertThrows(IllegalArgumentException.class, () -> H264Packetizer.split(new byte[0], false, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> H264Packetizer.count(new byte[0]));
     }
 
     @Test

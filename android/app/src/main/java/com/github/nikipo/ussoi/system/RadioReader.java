@@ -6,6 +6,7 @@ import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.TransportInfo;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -69,11 +70,13 @@ final class RadioReader {
     private Integer wifiDbm(NetworkCapabilities active) {
         WifiInfo info = null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (active.getTransportInfo() instanceof WifiInfo) info = (WifiInfo) active.getTransportInfo();
+            TransportInfo transport = active.getTransportInfo();
+            if (transport instanceof WifiInfo) info = (WifiInfo) transport;
         } else {
             info = context.getSystemService(WifiManager.class).getConnectionInfo();
         }
-        return info == null || info.getRssi() <= WIFI_UNKNOWN ? null : info.getRssi();
+        int dbm = info == null ? WIFI_UNKNOWN : info.getRssi();
+        return dbm <= WIFI_UNKNOWN ? null : (Integer) dbm;
     }
 
     private Integer cellDbm() {
@@ -122,8 +125,8 @@ final class RadioReader {
 
     @SuppressLint("MissingPermission")
     private String cellularLabel() {
-        boolean allowed = Permissions.has(context, Manifest.permission.READ_PHONE_STATE)
-                || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
+        boolean allowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                || Permissions.has(context, Manifest.permission.READ_PHONE_STATE);
         if (telephony == null || !allowed) return "Cellular";
         switch (telephony.getDataNetworkType()) {
             case TelephonyManager.NETWORK_TYPE_NR:

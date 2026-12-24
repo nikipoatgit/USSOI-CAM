@@ -13,10 +13,23 @@ export function bytes(value) {
 
 export const megabits = (bps) => `${(bps / 1e6).toFixed(1)} Mbps`
 
-export const clock = (ms) => new Date(Number(ms)).toLocaleTimeString([], { hour12: false })
+/**
+ * Like toLocaleString with these options, which makes a new formatter for every call and is slow in long lists.
+ * The formatter stays in UTC and gets shifted times, so that a new time zone of the computer still counts at once.
+ */
+function timeFormat(options) {
+  const format = new Intl.DateTimeFormat([], { ...options, hour12: false, timeZone: 'UTC' })
+  return (ms) => {
+    const date = new Date(Number(ms))
+    const local = new Date(date - date.getTimezoneOffset() * 60_000)
+    return Number.isNaN(local.getTime()) ? String(local) : format.format(local)
+  }
+}
+
+export const clock = timeFormat({ hour: 'numeric', minute: 'numeric', second: 'numeric' })
 
 /** Date and time without seconds. */
-export const dateTime = (ms) => new Date(Number(ms)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short', hour12: false })
+export const dateTime = timeFormat({ dateStyle: 'medium', timeStyle: 'short' })
 
 export const phoneName = ({ name }) => name || 'Unnamed phone'
 

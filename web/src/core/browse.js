@@ -8,9 +8,17 @@ const ENTRIES = { folder: 'entries', conversations: 'conversations', messages: '
 
 export const entriesOf = ({ case: kind, value }) => value?.[ENTRIES[kind]] ?? []
 
+/** A plain loop, because a saved list has up to 8 MB and Uint8Array.from with a callback is 30 times slower. */
+function fromBase64(text) {
+  const binary = atob(text)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
 /** An answer of the ground station with saved entries. */
 export function readSaved({ reply, savedAt, more, lastId = 0, lastAt = 0 }) {
-  const { what, fingerprint } = fromBinary(BrowseReplySchema, Uint8Array.from(atob(reply), (c) => c.charCodeAt(0)))
+  const { what, fingerprint } = fromBinary(BrowseReplySchema, fromBase64(reply))
   return { entries: entriesOf(what), fingerprint, savedAt, more, lastId: BigInt(lastId), lastAt: BigInt(lastAt) }
 }
 

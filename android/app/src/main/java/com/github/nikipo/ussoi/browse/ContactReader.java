@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import ussoi.v1.BrowseReply;
 import ussoi.v1.Contact;
@@ -27,6 +28,8 @@ import ussoi.v1.ErrorCode;
 
 /** Names, numbers and e-mail addresses from the contacts of the phone. */
 final class ContactReader {
+
+    private static final Pattern NOT_DIALLED = Pattern.compile("[^0-9+*#]");
 
     private final Context context;
     private final ContentResolver resolver;
@@ -61,7 +64,7 @@ final class ContactReader {
                 }
                 String value = Objects.toString(rows.getString(3), "");
                 boolean number = Phone.CONTENT_ITEM_TYPE.equals(rows.getString(2));
-                if (value.isEmpty() || !seen.add(number ? value.replaceAll("[^0-9+*#]", "") : value)) continue;
+                if (value.isEmpty() || !seen.add(number ? NOT_DIALLED.matcher(value).replaceAll("") : value)) continue;
                 if (number) contact.addNumbers(value);
                 else contact.addEmails(value);
             }

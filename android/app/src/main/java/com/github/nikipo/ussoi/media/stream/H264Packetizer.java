@@ -1,8 +1,6 @@
 package com.github.nikipo.ussoi.media.stream;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
 
 /** Splits one Annex-B access unit into the data-channel packets described in proto/README.md. */
 final class H264Packetizer {
@@ -13,31 +11,36 @@ final class H264Packetizer {
     private static final byte VERSION = 1;
     private static final byte FLAG_KEYFRAME = 1;
 
-    private H264Packetizer() {
-    }
+    /**
+     * Used again for every packet. The channel is done with it when send returns, because the WebRTC library first
+     * copies it into an array of its own. For the same reason it need not be a direct buffer.
+     */
+    private final ByteBuffer packet = ByteBuffer.allocate(MAX_PACKET);
 
-    static List<ByteBuffer> split(byte[] frame, boolean keyframe, int frameNumber, long captureEpochMs) {
+    static int count(byte[] frame) {
         int count = (frame.length + MAX_PAYLOAD - 1) / MAX_PAYLOAD;
         if (count == 0 || count > MAX_PACKETS) {
             throw new IllegalArgumentException("Frame of " + frame.length + " bytes cannot be sent");
         }
-        List<ByteBuffer> packets = new ArrayList<>(count);
-        for (int index = 0; index < count; index++) {
-            int offset = index * MAX_PAYLOAD;
-            int length = Math.min(MAX_PAYLOAD, frame.length - offset);
-            // Direct, because the WebRTC library reads the memory natively.
-            ByteBuffer packet = ByteBuffer.allocateDirect(HEADER + length);
-            packet.put(VERSION);
-            packet.put(keyframe ? FLAG_KEYFRAME : 0);
-            packet.putShort((short) index);
-            packet.putShort((short) count);
-            packet.putInt(frameNumber);
-            packet.putShort((short) (captureEpochMs >>> 32));
-            packet.putInt((int) captureEpochMs);
-            packet.put(frame, offset, length);
-            packet.flip();
-            packets.add(packet);
-        }
-        return packets;
+        return count;
+    }
+
+    /**
+     * @param count from {@link #count}
+     * @return valid until the next call
+     */
+    ByteBuffer packet(byte[] frame, int index, int count, boolean keyframe, int frameNumber, long captureEpochMs) {
+        int offset = index * MAX_PAYLOAD;
+        packet.clear();
+        packet.put(VERSION);
+        packet.put(keyframe ? FLAG_KEYFRAME : 0);
+        packet.putShort((short) index);
+        packet.putShort((short) count);
+        packet.putInt(frameNumber);
+        packet.putShort((short) (captureEpochMs >>> 32));
+        packet.putInt((int) captureEpochMs);
+        packet.put(frame, offset, Math.min(MAX_PAYLOAD, frame.length - offset));
+        packet.flip();
+        return packet;
     }
 }

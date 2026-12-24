@@ -10,6 +10,9 @@ import java.util.Optional;
 
 /** Small helpers so stores contain only SQL and mapping. */
 final class Sql {
+    /** The number of the phone with the id that is the argument here, see device_numbers. */
+    static final String DEVICE_NR = "(SELECT nr FROM device_numbers WHERE device_id=?)";
+
     @FunctionalInterface
     interface Row<T> {
         T map(ResultSet rs) throws SQLException;

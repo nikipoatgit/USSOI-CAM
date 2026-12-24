@@ -118,6 +118,30 @@ public final class Database implements AutoCloseable {
               group_id INTEGER NOT NULL, showing INTEGER NOT NULL, data BLOB NOT NULL,
               PRIMARY KEY (device_id, kind, id, at));
             CREATE INDEX saved_items_by_time ON saved_items (device_id, kind, group_id, at, id);
+            """, """
+            CREATE TABLE device_numbers (
+              nr INTEGER PRIMARY KEY AUTOINCREMENT,
+              device_id TEXT NOT NULL UNIQUE REFERENCES devices ON DELETE CASCADE);
+            INSERT INTO device_numbers(device_id) SELECT device_id FROM devices;
+            ALTER TABLE telemetry RENAME TO old_telemetry;
+            CREATE TABLE telemetry (
+              device_nr INTEGER NOT NULL REFERENCES device_numbers ON DELETE CASCADE,
+              at INTEGER NOT NULL, reading BLOB NOT NULL,
+              PRIMARY KEY (device_nr, at)) WITHOUT ROWID;
+            INSERT INTO telemetry SELECT nr, at, reading
+              FROM device_numbers JOIN old_telemetry USING (device_id) ORDER BY nr, at;
+            DROP TABLE old_telemetry;
+            ALTER TABLE saved_items RENAME TO old_saved_items;
+            CREATE TABLE saved_items (
+              device_nr INTEGER NOT NULL REFERENCES device_numbers ON DELETE CASCADE,
+              kind TEXT NOT NULL, id INTEGER NOT NULL, at INTEGER NOT NULL,
+              group_id INTEGER NOT NULL, showing INTEGER NOT NULL, data BLOB NOT NULL,
+              PRIMARY KEY (device_nr, kind, id, at)) WITHOUT ROWID;
+            INSERT INTO saved_items SELECT nr, kind, id, at, group_id, showing, data
+              FROM device_numbers JOIN old_saved_items USING (device_id) ORDER BY nr, kind, id, at;
+            DROP TABLE old_saved_items;
+            CREATE INDEX saved_items_by_time ON saved_items (device_nr, kind, group_id, at, id);
+            CREATE INDEX saved_items_showing ON saved_items (device_nr, kind, id) WHERE showing=1;
             """);
 
     @FunctionalInterface
@@ -140,8 +164,17 @@ public final class Database implements AutoCloseable {
             st.execute("PRAGMA foreign_keys=ON");
             st.execute("PRAGMA secure_delete=ON");  // a removed TURN password must not stay in the file
         }
-        migrate();
+        if (migrate()) compact();
         forgetDeleted(connection);
+    }
+
+    /** Gives the space that a migration freed back to the disk. The server also works without it. */
+    private void compact() {
+        try (Statement st = connection.createStatement()) {
+            st.execute("VACUUM");
+        } catch (SQLException e) {
+            log.warn("cannot make the database file smaller: {}", e.getMessage());
+        }
     }
 
     /** Old pages with a removed password would otherwise stay in the write-ahead log and the file for a while. */
@@ -200,7 +233,8 @@ public final class Database implements AutoCloseable {
         }
     }
 
-    private void migrate() throws SQLException {
+    /** True if a database that was there before has changed. */
+    private boolean migrate() throws SQLException {
         int version;
         try (Statement st = connection.createStatement(); ResultSet rs = st.executeQuery("PRAGMA user_version")) {
             version = rs.getInt(1);
@@ -209,6 +243,7 @@ public final class Database implements AutoCloseable {
             throw new SQLException("The database was written by a newer server (schema " + version
                     + "). Update the server or use another data.dir.");
         }
+        boolean changes = version > 0 && version < MIGRATIONS.size();
         for (; version < MIGRATIONS.size(); version++) {
             connection.setAutoCommit(false);
             try (Statement st = connection.createStatement()) {
@@ -225,6 +260,7 @@ public final class Database implements AutoCloseable {
             }
             log.info("database schema is now version {}", version + 1);
         }
+        return changes;
     }
 
     private static void createPrivateDirectory(Path dir) throws IOException {

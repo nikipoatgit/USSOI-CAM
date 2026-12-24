@@ -503,7 +503,8 @@ public final class DeviceSession {
     }
 
     private void broadcast(Envelope envelope) {
-        Envelope push = envelope.toBuilder().clearPeerId().clearRequestId().build();
+        if (browsers.isEmpty()) return;
+        byte[] push = envelope.toBuilder().clearPeerId().clearRequestId().build().toByteArray();
         for (Browser browser : browsers.values()) browser.peer().send(push);
     }
 

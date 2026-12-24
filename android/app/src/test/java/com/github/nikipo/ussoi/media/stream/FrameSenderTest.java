@@ -32,6 +32,7 @@ public class FrameSenderTest {
         @Override
         public boolean send(ByteBuffer packet) {
             if (accepts) sent.add((packet.get(1) == 1 ? "K" : "D") + packet.getInt(6));
+            packet.get(new byte[packet.remaining()]); // as the WebRTC library does
             return accepts;
         }
     }, () -> keyframeRequests++, () -> now, BITRATE);
@@ -115,6 +116,17 @@ public class FrameSenderTest {
         buffered = 9_376;
         delta();
         assertEquals(List.of("K0", "D1"), sent);
+    }
+
+    @Test
+    public void everyPacketOfALargeKeyframeCountsAsBacklog() {
+        sender.setBitrate(500_000);
+        sender.offer(new byte[3_000], true, 0); // three packets, 3,048 bytes
+        buffered = 9_375 + 3_048;
+        delta();
+        buffered++;
+        delta();
+        assertEquals(List.of("K0", "K0", "K0", "D1"), sent);
     }
 
     @Test

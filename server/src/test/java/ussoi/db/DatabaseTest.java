@@ -7,7 +7,10 @@ import ussoi.db.DeviceStore.Enrollment;
 import ussoi.db.SettingsStore.Adding;
 import ussoi.db.SettingsStore.Turn;
 import ussoi.db.UserStore.User;
+import ussoi.v1.Notification;
+import ussoi.v1.NotificationList;
 import ussoi.v1.Telemetry;
+import ussoi.v1.TextMessage;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -15,6 +18,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -216,5 +220,88 @@ class DatabaseTest {
             assertEquals(1, new TelemetryLog(db, settings(db)).read("d", 0, 9, 9).join().size(), "nothing was deleted");
             assertTrue(db.call(c -> Sql.list(c, rs -> 1, "PRAGMA foreign_key_check")).join().isEmpty());
         }
+    }
+
+    @Test
+    void largeTablesUseNumbersAndLoseNothing(@TempDir Path dir) throws Exception {
+        byte[] large = new byte[9000];
+        Arrays.fill(large, (byte) 7);
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("ussoi.db")); Statement st = c.createStatement()) {
+            for (String sql : String.join("", Database.MIGRATIONS.subList(0, 6)).split(";")) if (!sql.isBlank()) st.execute(sql);
+            st.execute("INSERT INTO rooms(room_key,room_id,name,password_hash) VALUES('k','r','Room','h')");
+            st.execute("INSERT INTO devices(device_id,room_key,name,token_hash,last_seen_at)"
+                    + " VALUES('d2','k','Two','t2',1),('d1','k','One','t1',1),('empty','k','None','t0',1)");
+            st.execute("INSERT INTO telemetry VALUES('d1',5,x'1832'),('d1',6,x''),('d2',5,x'1833')");
+            st.execute("INSERT INTO saved_lists VALUES('d1','folder','/a',x'01',x'02',9)");
+            Sql.update(c, "INSERT INTO saved_items VALUES('d1','message',1,10,4,0,?),('d1','message',1,11,4,0,x'0801'),"
+                    + "('d1','notification',1,10,0,1,x'0801'),('d2','message',1,10,4,0,x'0802')", large);
+            st.execute("PRAGMA user_version=6");
+        }
+        try (Database db = new Database()) {
+            db.open(dir);
+            assertEquals(List.of("d1|5|1832", "d1|6|", "d2|5|1833"), db.call(c -> Sql.list(c, rs -> rs.getString(1),
+                    "SELECT device_id||'|'||at||'|'||hex(reading) FROM telemetry JOIN device_numbers ON nr=device_nr ORDER BY 1")).join());
+            assertEquals(List.of("d1|message|1|10|4|0|9000", "d1|message|1|11|4|0|2", "d1|notification|1|10|0|1|2", "d2|message|1|10|4|0|2"),
+                    db.call(c -> Sql.list(c, rs -> rs.getString(1), "SELECT device_id||'|'||kind||'|'||id||'|'||at||'|'||group_id||'|'||showing"
+                            + "||'|'||length(data) FROM saved_items JOIN device_numbers ON nr=device_nr ORDER BY 1")).join());
+            assertArrayEquals(large, db.call(c -> Sql.one(c, rs -> rs.getBytes(1),
+                    "SELECT data FROM saved_items WHERE length(data)=9000")).join().orElseThrow());
+            assertTrue(db.call(c -> Sql.list(c, rs -> 1, "PRAGMA foreign_key_check")).join().isEmpty());
+            assertEquals(0, count(db, "SELECT freelist_count FROM pragma_freelist_count"), "the freed space is given back");
+
+            DeviceStore store = new DeviceStore(db);
+            PhoneData saved = new PhoneData(db);
+            TelemetryLog log = new TelemetryLog(db, settings(db));
+            assertEquals(50, log.read("d1", 0, 9, 9).join().getFirst().telemetry().getBatteryPercent());
+            long number = count(db, "SELECT nr FROM device_numbers WHERE device_id='d1'");
+            assertEquals(Enrollment.DONE, store.enroll("d1", "k", "One", "t3").join());
+            assertEquals(number, count(db, "SELECT nr FROM device_numbers WHERE device_id='d1'"), "a new login changes nothing");
+            assertEquals(2, log.read("d1", 0, 9, 9).join().size());
+            assertTrue(saved.list("d1", PhoneData.FOLDER, "/a").join().isPresent());
+
+            long newest = count(db, "SELECT max(nr) FROM device_numbers");
+            for (String phone : List.of("d1", "d2", "empty")) assertTrue(store.removeDevice(phone).join());
+            log.add("d1", 7, Telemetry.getDefaultInstance());
+            saved.saveMessages("d1", List.of(TextMessage.newBuilder().setId(3).build()));
+            for (String table : List.of("device_numbers", "telemetry", "saved_items", "saved_lists")) {
+                assertEquals(0, count(db, "SELECT count(*) FROM " + table), table);
+            }
+            store.enroll("d1", "k", "One", "t4").join();
+            assertTrue(count(db, "SELECT nr FROM device_numbers") > newest, "a number is not used again");
+            log.add("d1", 7, Telemetry.getDefaultInstance());
+            saved.saveMessages("d1", List.of(TextMessage.newBuilder().setId(3).build()));
+            store.removeRoom("k").join();
+            assertEquals(0, count(db, "SELECT (SELECT count(*) FROM telemetry)+(SELECT count(*) FROM saved_items)"));
+        }
+    }
+
+    @Test
+    void savedEntriesAreWrittenOnlyWhenTheyChange(@TempDir Path dir) throws Exception {
+        try (Database db = new Database()) {
+            db.open(dir);
+            DeviceStore store = new DeviceStore(db);
+            store.addRoom("r", "Room", "h").join();
+            store.enroll("d", key(store, "r"), "Phone", "t").join();
+            PhoneData saved = new PhoneData(db);
+            Notification first = Notification.newBuilder().setId(1).setAtMs(5).setShowing(true).build();
+            Notification second = Notification.newBuilder().setId(2).setAtMs(6).setShowing(true).build();
+            NotificationList both = NotificationList.newBuilder().addNotifications(first).addNotifications(second)
+                    .addShowingIds(1).addShowingIds(2).build();
+            saved.saveNotifications("d", both, true);
+            long changes = count(db, "SELECT total_changes()");
+            saved.saveNotifications("d", both, true);
+            assertEquals(changes, count(db, "SELECT total_changes()"));
+
+            saved.saveNotifications("d", NotificationList.newBuilder().addShowingIds(2).build(), true);
+            saved.saveNotification("d", second.toBuilder().setTitle("new").build());
+            List<Notification> now = saved.notifications("d", PhoneData.Place.NEWEST, 9).join();
+            assertEquals(List.of("new", ""), now.stream().map(Notification::getTitle).toList());
+            assertEquals(List.of(true, false), now.stream().map(Notification::getShowing).toList());
+            assertEquals(new PhoneData.Place(6, 2), saved.lastNotification("d").join().orElseThrow());
+        }
+    }
+
+    private static long count(Database db, String sql) {
+        return db.call(c -> Sql.one(c, rs -> rs.getLong(1), sql)).join().orElseThrow();
     }
 }

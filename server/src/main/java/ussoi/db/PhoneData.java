@@ -57,7 +57,8 @@ public final class PhoneData {
             Sql.update(c, "INSERT OR REPLACE INTO saved_lists(device_id,kind,key,data,fingerprint,saved_at)"
                     + " SELECT device_id,?,?,?,?,? FROM devices WHERE device_id=?",
                     kind, key, kept, fingerprint, System.currentTimeMillis(), deviceId);
-            if (kind.equals(FOLDER)) {
+            if (kind.equals(FOLDER) && Sql.one(c, rs -> rs.getInt(1), "SELECT count(*) FROM saved_lists WHERE device_id=? AND kind=?",
+                    deviceId, kind).orElseThrow() > MAX_FOLDERS) {
                 Sql.update(c, "DELETE FROM saved_lists WHERE device_id=? AND kind=? AND key IN (SELECT key FROM saved_lists"
                         + " WHERE device_id=? AND kind=? ORDER BY saved_at DESC LIMIT -1 OFFSET ?)",
                         deviceId, kind, deviceId, kind, MAX_FOLDERS);
@@ -90,9 +91,10 @@ public final class PhoneData {
             if (!last) return;
             Set<Long> showing = new HashSet<>(list.getShowingIdsList());
             for (long id : Sql.list(c, rs -> rs.getLong(1),
-                    "SELECT id FROM saved_items WHERE device_id=? AND kind=? AND showing=1", deviceId, NOTIFICATION)) {
+                    "SELECT id FROM saved_items WHERE device_nr=" + Sql.DEVICE_NR + " AND kind=? AND showing=1", deviceId, NOTIFICATION)) {
                 if (showing.contains(id)) continue;
-                Sql.update(c, "UPDATE saved_items SET showing=0 WHERE device_id=? AND kind=? AND id=?", deviceId, NOTIFICATION, id);
+                Sql.update(c, "UPDATE saved_items SET showing=0 WHERE device_nr=" + Sql.DEVICE_NR + " AND kind=? AND id=? AND showing=1",
+                        deviceId, NOTIFICATION, id);
             }
         });
     }
@@ -126,7 +128,7 @@ public final class PhoneData {
     public CompletableFuture<Void> forget(String deviceId) {
         return db.callAtomic(c -> {
             Sql.update(c, "DELETE FROM saved_lists WHERE device_id=?", deviceId);
-            Sql.update(c, "DELETE FROM saved_items WHERE device_id=?", deviceId);
+            Sql.update(c, "DELETE FROM saved_items WHERE device_nr=" + Sql.DEVICE_NR, deviceId);
             return null;
         }).thenCompose(done -> db.call(c -> {
             Database.forgetDeleted(c);
@@ -157,9 +159,12 @@ public final class PhoneData {
 
     private static void put(Connection c, String deviceId, String kind, long id, long at, long groupId, boolean showing,
                             byte[] data) throws SQLException {
-        // The SELECT makes what arrives while its phone is being removed go nowhere.
-        Sql.update(c, "INSERT OR REPLACE INTO saved_items(device_id,kind,id,at,group_id,showing,data)"
-                + " SELECT device_id,?,?,?,?,?,? FROM devices WHERE device_id=?", kind, id, at, groupId, showing ? 1 : 0, data, deviceId);
+        // The SELECT makes what arrives while its phone is being removed go nowhere. What is there already is not written again.
+        Sql.update(c, "INSERT INTO saved_items(device_nr,kind,id,at,group_id,showing,data)"
+                + " SELECT nr,?,?,?,?,?,? FROM device_numbers WHERE device_id=?"
+                + " ON CONFLICT DO UPDATE SET group_id=excluded.group_id,showing=excluded.showing,data=excluded.data"
+                + " WHERE (group_id,showing,data)<>(excluded.group_id,excluded.showing,excluded.data)",
+                kind, id, at, groupId, showing ? 1 : 0, data, deviceId);
     }
 
     private static <T> List<T> items(Connection c, String deviceId, String kind, long groupId, Place before, int limit,
@@ -170,13 +175,14 @@ public final class PhoneData {
             } catch (InvalidProtocolBufferException e) {
                 throw new SQLException("a saved entry is damaged", e);
             }
-        }, "SELECT data,showing FROM saved_items WHERE device_id=? AND kind=? AND group_id=? AND (at,id)<(?,?)"
+        }, "SELECT data,showing FROM saved_items WHERE device_nr=" + Sql.DEVICE_NR + " AND kind=? AND group_id=? AND (at,id)<(?,?)"
                 + " ORDER BY at DESC,id DESC LIMIT ?", deviceId, kind, groupId, before.at(), before.id(), limit);
     }
 
     private CompletableFuture<Optional<Place>> last(String deviceId, String kind) {
         return db.call(c -> Sql.one(c, rs -> new Place(rs.getLong(2), rs.getLong(1)),
-                "SELECT id,at FROM saved_items WHERE device_id=? AND kind=? ORDER BY id DESC,at DESC LIMIT 1", deviceId, kind));
+                "SELECT id,at FROM saved_items WHERE device_nr=" + Sql.DEVICE_NR + " AND kind=? ORDER BY id DESC,at DESC LIMIT 1",
+                deviceId, kind));
     }
 
     /** Adds the saved conversations that the phone does not have any more. */

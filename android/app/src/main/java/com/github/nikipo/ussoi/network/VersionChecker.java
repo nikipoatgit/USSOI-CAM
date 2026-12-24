@@ -25,6 +25,8 @@ import okhttp3.Response;
 public final class VersionChecker {
 
     private static final String RELEASES = "https://api.github.com/repos/nikipoatgit/USSOI-CAM/releases?per_page=30";
+    /** One for all checks: each new one loads the certificates again and keeps threads for a while. */
+    private static final OkHttpClient CLIENT = new OkHttpClient();
     private static final Pattern VERSION = Pattern.compile("v?\\.?(\\d+)\\.(\\d+)(?:\\.(\\d+))?");
 
     private VersionChecker() {
@@ -32,8 +34,7 @@ public final class VersionChecker {
 
     /** Calls {@code onNewer} on a background thread, only if there is a newer release. */
     public static void check(String current, Consumer<String> onNewer) {
-        OkHttpClient client = new OkHttpClient();
-        client.newCall(new Request.Builder().url(RELEASES).build()).enqueue(new Callback() {
+        CLIENT.newCall(new Request.Builder().url(RELEASES).build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 AppLog.i("update", "Version check failed: " + NetworkErrors.describe(e));

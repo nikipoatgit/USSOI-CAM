@@ -28,7 +28,8 @@ public final class StorageFolder {
     public String name() {
         DocumentFile root = root();
         if (root == null) return null;
-        return root.getName() == null ? "" : root.getName();
+        String name = root.getName();
+        return name == null ? "" : name;
     }
 
     /** Null if no folder is chosen or it is gone. */

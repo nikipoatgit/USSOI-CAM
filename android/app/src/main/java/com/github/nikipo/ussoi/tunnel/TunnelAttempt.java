@@ -4,7 +4,6 @@ import com.github.nikipo.ussoi.network.CloseCodes;
 import com.github.nikipo.ussoi.network.ServerSocket;
 
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -125,7 +124,7 @@ final class TunnelAttempt {
             if (count < 0) throw new IOException("end of stream");
             if (count == 0) continue;
             if (socket.queuedBytes() + count > MAX_WAITING_BYTES
-                    || !socket.send(ByteString.of(Arrays.copyOf(buffer, count)))) {
+                    || !socket.send(ByteString.of(buffer, 0, count))) {
                 end(ErrorCode.ERROR_CODE_INTERNAL,
                         "The network is too slow for the serial data, so the tunnel was closed and some data was lost.",
                         true);

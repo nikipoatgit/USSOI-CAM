@@ -25,7 +25,8 @@ final class SafLogStore implements LogStore {
     public List<String> names() {
         List<String> names = new ArrayList<>();
         for (DocumentFile file : folder.listFiles()) {
-            if (RotatingLog.isLogName(file.getName())) names.add(file.getName());
+            String name = file.getName(); // asks the document provider each time
+            if (RotatingLog.isLogName(name)) names.add(name);
         }
         Collections.sort(names);
         return names;

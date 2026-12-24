@@ -7,7 +7,9 @@ export const useUser = () => useContext(UserContext)
 
 const TIMEOUT_MS = 15_000
 
-/** Calls an API path now, every `everyMs`, and on reload(). Keeps the last good data on errors. */
+/**
+ * Calls an API path now, every `everyMs` while the tab is in view, and on reload(). Keeps the last good data on errors.
+ */
 export function useApi(path, { body, everyMs = 0 } = {}) {
   const [result, setResult] = useState({ data: null, error: null })
   const { recheck } = useUser()
@@ -34,10 +36,14 @@ export function useApi(path, { body, everyMs = 0 } = {}) {
 
   useEffect(() => {
     const first = setTimeout(reload)
-    const timer = everyMs ? setInterval(reload, everyMs) : 0
+    if (!everyMs) return () => clearTimeout(first)
+    const poll = () => document.hidden || reload()
+    const timer = setInterval(poll, everyMs)
+    document.addEventListener('visibilitychange', poll)
     return () => {
       clearTimeout(first)
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
     }
   }, [reload, everyMs])
 

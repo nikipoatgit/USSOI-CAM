@@ -1,9 +1,13 @@
 package ussoi;
 
+import java.util.regex.Pattern;
+
 /** Makes text from the network safe to log and store. */
 public final class Text {
+    private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
+
     public static String clean(String value, int maxLength) {
-        String oneLine = value.replaceAll("\\p{Cntrl}", " ").strip();
+        String oneLine = CONTROL.matcher(value).replaceAll(" ").strip();
         return oneLine.length() <= maxLength ? oneLine : oneLine.substring(0, maxLength);
     }
 

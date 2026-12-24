@@ -31,7 +31,7 @@ Java root: `src/main/java/ussoi/`
 | `http/ConnectionLimit`, `http/RequestDeadline` | At most 2,000 connections, 100 from one address (loopback excepted), and 15 s for a request to arrive |
 | `http/SocketGate` | Who may open which WebSocket |
 | `http/Client` | Caller's address and whether it came over TLS, also behind a proxy |
-| `http/StaticFiles` | The web UI, kept in memory until a file changes. A path without a dot in its last part gets `index.html` |
+| `http/StaticFiles` | The web UI, kept in memory until a file changes, text also as gzip for browsers that accept it. A path without a dot in its last part gets `index.html` |
 | `http/DownloadAnswer` | A download as an HTTP answer |
 | `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `SavedDataApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
@@ -46,7 +46,7 @@ Java root: `src/main/java/ussoi/`
 | `shell/` | Remote shells: `Shell` (a relay), `TypedLines` (lines for the command log) |
 | `browse/` | Files, messages, notifications and contacts: `Browse` (a relay that saves what the phone answers), `Visits` (who gave the password), `Download` (from the socket of the phone to the HTTP answer), `Downloads` |
 | `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
-| `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore` (rooms, phones, tunnels), `SettingsStore`, `EventLog`, `TelemetryLog` |
+| `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore` (rooms, phones, tunnels), `SettingsStore`, `EventLog`, `TelemetryLog`, `PhoneData` (what admins have seen of a phone) |
 
 ## HTTP
 Every API call but `/api/admin/browse/file` is `POST` with a JSON body and answers JSON. Errors are `{error}` with text for people: 400 bad input, 401 not logged in, 403 role or foreign origin, 404, 405, 409 already exists, 426 wrong app version, 429 too many attempts, 500, 503 busy.
@@ -95,6 +95,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 ## Sockets
 - `SocketGate` finishes its checks **before** answering the handshake. A refused client still gets the handshake and then the close code, because browsers cannot read an HTTP status there. Only an unknown path gets a 404.
 - After opening, it asks again whether the login is still valid, since it may have ended in between.
+- A push to all browsers is encoded once (`DeviceSession.broadcast`) and its bytes are shared, so nobody may change them.
 - A control socket that cannot keep up is closed with 1013. A dropped message would leave a wrong picture, and a new connection starts with a full snapshot.
 - Tunnel sockets send a pong every 4 s without being asked. The peer's own pings can wait unread behind serial data or while its socket is paused, and OkHttp on the phone gives up after 10 s without a pong.
 - `ServerHello` gives operators and admins the ids and names of the TURN servers, never an address. It is sent to browsers again when an admin changes them. Viewers get none, because they get no video.
@@ -138,7 +139,9 @@ flowchart LR
 ## Data
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
 - Schema changes: append an entry to `Database.MIGRATIONS`, never edit a released one. Entries are split at `;`.
-- `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 6 MB for a phone that is online all day. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates, serial data and downloaded files are never stored; that a phone was looked at, and the path of a download, are.
+- `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 2.5 MB a day for a phone that is always online. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates, serial data and downloaded files are never stored; that a phone was looked at, and the path of a download, are.
+- `telemetry` and `saved_items` name a phone by its number in `device_numbers`, given at its first login and never used again, because the long `device_id` in each row took more space than the reading.
+- After a migration of an existing database the server gives the free space back once (`VACUUM`). An older server refuses a migrated database, so copy `data/` before an update.
 - `saved_lists` and `saved_items` (`PhoneData`) hold what admins have seen of a phone, as plain protobuf. No time limit: it goes when an admin deletes it or the phone is removed. The log settings do not touch it. A save needs no answer before the message goes on to the browser, because the database thread runs it before anything asked for later. At most 2,000 folders per phone, and no list over 8 MB.
 - A room is known by its random `room_key`. `room_id` is what people type on the phone; ID and name are unique, passwords need not be.
 - Which rooms a user may enter is in `users.all_rooms` and `user_rooms`. `DeviceStore.allowed` is the only check: anything a user does with a phone gets it from `deviceOf`.

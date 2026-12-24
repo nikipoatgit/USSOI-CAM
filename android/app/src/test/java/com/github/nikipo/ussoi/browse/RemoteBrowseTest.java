@@ -270,7 +270,7 @@ public class RemoteBrowseTest {
     public void aFolderIsAZipThatNamesWhatIsMissing() throws Exception {
         File camera = new File(storage, "Camera");
         assertTrue(new File(camera, "old/none").mkdirs());
-        byte[] photo = random(100_000);
+        byte[] photo = random(300_000);
         Files.write(new File(camera, "old/p.jpg").toPath(), photo);
         Files.write(new File(camera, "ä.txt").toPath(), "hello".getBytes());
         Files.createSymbolicLink(new File(camera, "loop").toPath(), camera.toPath());

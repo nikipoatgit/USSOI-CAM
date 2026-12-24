@@ -17,7 +17,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -78,6 +80,8 @@ public final class NotificationHistory {
             Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "notifications"));
     /** Oldest first. */
     private final Deque<Entry> entries = new ArrayDeque<>();
+    /** Those of {@link #entries} that Android still shows, by key; at most one for each. Oldest first. */
+    private final Map<String, Entry> showing = new LinkedHashMap<>();
     private final Set<Consumer<Notification>> listeners = new HashSet<>();
     private long lastId;
     private boolean saving;
@@ -101,7 +105,8 @@ public final class NotificationHistory {
 
     void removed(String key) {
         thread.execute(() -> {
-            for (Entry entry : entries) if (entry.key.equals(key)) hide(entry);
+            Entry entry = showing.get(key);
+            if (entry != null) hide(entry);
         });
     }
 
@@ -112,7 +117,7 @@ public final class NotificationHistory {
         thread.execute(() -> {
             Set<String> keys = new HashSet<>();
             for (Posted posted : sorted) keys.add(posted.key);
-            for (Entry entry : entries) if (!keys.contains(entry.key)) hide(entry);
+            for (Entry entry : new ArrayList<>(showing.values())) if (!keys.contains(entry.key)) hide(entry);
             for (Posted posted : sorted) add(posted);
         });
     }
@@ -121,6 +126,7 @@ public final class NotificationHistory {
     public void clear() {
         thread.execute(() -> {
             entries.clear();
+            showing.clear();
             if (file.exists() && !file.delete()) AppLog.w("notifications", "The history could not be deleted");
         });
     }
@@ -144,23 +150,27 @@ public final class NotificationHistory {
     }
 
     private void add(Posted posted) {
-        for (Entry entry : entries) {
-            if (!entry.shown.getShowing() || !entry.key.equals(posted.key)) continue;
+        Entry old = showing.get(posted.key);
+        if (old != null) {
             // Apps post the same again and again. A new text is a new entry, so that the old one can still be read.
-            if (entry.shown.getTitle().equals(posted.title) && entry.shown.getText().equals(posted.text)) return;
-            hide(entry);
+            if (old.shown.getTitle().equals(posted.title) && old.shown.getText().equals(posted.text)) return;
+            hide(old);
         }
         // By the clock, because after the history was deleted no old id may come back: the server still has them.
         lastId = Math.max(lastId + 1, System.currentTimeMillis());
         Entry entry = new Entry(posted.key, Notification.newBuilder().setId(lastId).setApp(posted.app)
                 .setTitle(posted.title).setText(posted.text).setAtMs(posted.atMs).setShowing(true).build());
         entries.add(entry);
-        while (entries.size() > MAX) entries.remove();
+        showing.put(entry.key, entry);
+        while (entries.size() > MAX) {
+            Entry oldest = entries.remove();
+            showing.remove(oldest.key, oldest);
+        }
         tell(entry);
     }
 
     private void hide(Entry entry) {
-        if (!entry.shown.getShowing()) return;
+        showing.remove(entry.key);
         entry.shown = entry.shown.toBuilder().setShowing(false).build();
         tell(entry);
     }
@@ -200,6 +210,7 @@ public final class NotificationHistory {
                 in.readFully(shown);
                 Entry entry = new Entry(key, Notification.parseFrom(shown));
                 entries.add(entry);
+                if (entry.shown.getShowing()) showing.put(key, entry);
                 lastId = Math.max(lastId, entry.shown.getId());
             }
         } catch (EOFException e) {

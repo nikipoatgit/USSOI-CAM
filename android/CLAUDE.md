@@ -19,6 +19,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 
 - min / target / compile SDK: 24 / 36 / 36. Java 11 source, AGP 8.13.2, Gradle wrapper 8.13. No Kotlin sources.
 - `local.properties` with `sdk.dir` is required and gitignored.
+- Gradle's build cache and configuration cache are on.
 - Protobuf classes (`ussoi.v1.*`, javalite) are generated from `../proto` at build time. Do not commit them.
 - **The version is only in `app/build.gradle.kts`** (`versionName`, `versionCode` = major*10000 + minor*100 + patch). Code reads `BuildConfig.VERSION_NAME`. The protocol version is `control/Protocol.VERSION`.
 - Minify is off. Turning R8 on will need keep rules for libwebrtc and protobuf-lite, and will drop the unused parts of Bouncy Castle (1.5 MB).
@@ -41,7 +42,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 | `shell/` | Remote shell: `RemoteShell` (one at a time, only if allowed), `ShellRun` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `QuietSockets` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
 | `browse/` | Files, messages, notifications and contacts for an admin: `RemoteBrowse` (the session and the downloads), `BrowseRun` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadRun`, `DownloadBody` (a file, or a folder as ZIP), `Pace`, `NotificationListener` and `NotificationHistory` |
 | `system/` | telemetry readers, device details, runtime permissions |
-| `storage/` | `Settings` (encrypted preferences), `StorageFolder` (folder the user chose) |
+| `storage/` | `Settings` (encrypted preferences), `Switch` (a yes or no of them kept in memory, because decrypting is slow; its key must be written nowhere else), `StorageFolder` (folder the user chose) |
 | `logging/` | `AppLog` to logcat and rotating files |
 
 ## How a run works
@@ -157,7 +158,7 @@ Rules:
 
 - Both modes use the same `PeerSession`: the browser offers, the phone answers. ICE servers come encrypted in each `start_stream` and travel in `StreamFsm.Start`, because during a take-over there are two starts. They are for that stream only.
 - `WEBRTC`: library encoder and congestion control, optional audio, at most 60 fps, camera and rotation can change while live.
-- `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio, camera change or rotation. When the channel fills up, `FrameSender` skips to the next keyframe: at most 150 ms of video may wait, plus one keyframe while it drains.
+- `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio, camera change or rotation. `FrameSender.Channel.send` must not keep the packet, whose buffer is used again. When the channel fills up, `FrameSender` skips to the next keyframe: at most 150 ms of video may wait, plus one keyframe while it drains.
 - Stream and recording may run together on one camera. The camera runs at the recording's rate, which must be at least the stream's; the stream drops frames through `FrameRelay`. High-speed sessions use one size for all outputs and give the stream at most 30 fps, so a faster stream is refused then.
 - Recordings continue in a new file before the 4 GB limit of MP4 on Android 8 and later. On Android 7 the recording stops there with an error.
 
@@ -186,7 +187,7 @@ Rules:
 
 `app/src/test` runs on the JVM with stubbed Android classes (`isReturnDefaultValues`), so stubs return null or 0 and `org.json` does nothing there.
 
-- State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, link guard, outbox, request router, network errors, resolve queue, server list, camera plan, frame sender, packet layout, recording names, log rotation, byte queue, lost settings, addresses, versions, power values.
+- State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, link guard, outbox, request router, network errors, resolve queue, server list, camera plan, frame sender, packet layout, recording names, log rotation, byte queue, lost settings, switches, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
 - `RemoteShellTest`: a real WebSocket against `mockwebserver3` with a fake `Terminal`.
 - `RemoteBrowseTest`: sessions and downloads over real WebSockets with real files; the Android providers are a fake. `NotificationHistoryTest`, `PaceTest`.

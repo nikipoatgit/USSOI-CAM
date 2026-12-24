@@ -14,8 +14,10 @@ import com.github.nikipo.ussoi.tunnel.TunnelConfig;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -54,12 +56,17 @@ public final class Settings {
 
     private static final long[] RETRY_AFTER_MS = {100, 300, 600, 1_000};
 
+    /** The only one of the process: it is made again only if making it failed. The switches rely on that. */
     private static Settings instance;
 
     private final SharedPreferences prefs;
+    private final Switch remoteShell;
+    private final Map<Shared, Switch> shared = new EnumMap<>(Shared.class);
 
     private Settings(SharedPreferences prefs) {
         this.prefs = prefs;
+        remoteShell = new Switch(prefs, REMOTE_SHELL);
+        for (Shared what : Shared.values()) shared.put(what, new Switch(prefs, what.key));
     }
 
     /** Android's key store did not answer. The settings are still there, so a later call may work. */
@@ -221,20 +228,20 @@ public final class Settings {
 
     /** Off until the user of this phone allows it. Counts at once, also for a running session. */
     public boolean remoteShell() {
-        return prefs.getBoolean(REMOTE_SHELL, false);
+        return remoteShell.isOn();
     }
 
     public void setRemoteShell(boolean on) {
-        prefs.edit().putBoolean(REMOTE_SHELL, on).apply();
+        remoteShell.set(on);
     }
 
     /** Off until the user of this phone allows it. Counts at once, also for a running session. */
     public boolean isShared(Shared what) {
-        return prefs.getBoolean(what.key, false);
+        return shared.get(what).isOn();
     }
 
     public void setShared(Shared what, boolean on) {
-        prefs.edit().putBoolean(what.key, on).apply();
+        shared.get(what).set(on);
     }
 
     /** True from Start until Stop, also while the process is gone. */

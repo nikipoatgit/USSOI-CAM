@@ -130,15 +130,16 @@ public final class CameraCatalog implements CameraPlan.Capabilities {
     }
 
     private static List<VideoSize> normalSizes(CameraCharacteristics c, StreamConfigurationMap map) {
+        List<Integer> rates = new ArrayList<>();
+        for (int fps : NORMAL_RATES) if (bestRange(c, fps) != null) rates.add(fps);
         List<VideoSize> result = new ArrayList<>();
         for (Size size : largestFirst(map.getOutputSizes(MediaCodec.class))) {
             long minFrameNs = map.getOutputMinFrameDuration(MediaCodec.class, size);
             VideoSize.Builder builder = size(size);
-            for (int fps : NORMAL_RATES) {
+            for (int fps : rates) {
                 // Drivers round 1/60 s both ways, hence the 1 % margin.
                 boolean fastEnough = minFrameNs <= 1_010_000_000L / fps;
-                if (fastEnough && bestRange(c, fps) != null
-                        && AvcCodecs.find(size.getWidth(), size.getHeight(), fps) != null) builder.addFps(fps);
+                if (fastEnough && AvcCodecs.find(size.getWidth(), size.getHeight(), fps) != null) builder.addFps(fps);
             }
             if (builder.getFpsCount() > 0) result.add(builder.build());
         }

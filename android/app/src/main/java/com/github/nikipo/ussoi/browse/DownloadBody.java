@@ -86,6 +86,15 @@ abstract class DownloadBody implements AutoCloseable {
             }
         }
 
+        /** Without its own buffer of 512 bytes, which would cut every file into pieces of that size. */
+        private static final class PlainZip extends ZipOutputStream {
+            PlainZip(OutputStream out) {
+                super(out);
+                buf = new byte[BUFFER];
+                setLevel(Deflater.NO_COMPRESSION);
+            }
+        }
+
         private final SharedFiles files;
         private final List<String> basePaths;
         private final File top;
@@ -110,8 +119,7 @@ abstract class DownloadBody implements AutoCloseable {
 
         @Override
         void write(OutputStream out) throws IOException {
-            ZipOutputStream zip = new ZipOutputStream(out);
-            zip.setLevel(Deflater.NO_COMPRESSION);
+            ZipOutputStream zip = new PlainZip(out);
             byte[] buffer = new byte[BUFFER];
             Deque<Item> open = new ArrayDeque<>();
             open.push(new Item(top, name));

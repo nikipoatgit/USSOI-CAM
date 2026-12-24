@@ -41,7 +41,7 @@ Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Network (TURN servers of the stream), Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
 | `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
-| `src/hooks.js`, `src/RequireUser.jsx` | API polling, removing after a question, signed-in user, role guard |
+| `src/hooks.js`, `src/RequireUser.jsx` | API polling while the tab is in view, removing after a question, signed-in user, role guard |
 
 ## State machines
 Both use `StateMachine.js`: a transition table, illegal events ignored and logged, each change logged as `component: OLD -> NEW (reason) rid=...`.

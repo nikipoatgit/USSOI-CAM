@@ -12,7 +12,6 @@ import ussoi.Version;
 import ussoi.device.Peer;
 import ussoi.v1.Envelope;
 
-
 /** Turns frames into envelopes for a phone or a browser. */
 public final class ControlSocket extends SocketHandler {
     public interface Endpoint {
@@ -25,14 +24,14 @@ public final class ControlSocket extends SocketHandler {
 
     private record ChannelPeer(Channel channel) implements Peer {
         @Override
-        public void send(Envelope envelope) {
+        public void send(byte[] envelope) {
             if (!channel.isActive() || closing(channel)) return;
             // Dropping one message would leave a wrong picture. A new connection starts with a full snapshot.
             if (!channel.isWritable()) {
                 close(CloseCode.TOO_SLOW, "connection too slow");
                 return;
             }
-            channel.writeAndFlush(new BinaryWebSocketFrame(Unpooled.wrappedBuffer(envelope.toByteArray())));
+            channel.writeAndFlush(new BinaryWebSocketFrame(Unpooled.wrappedBuffer(envelope)));
         }
 
         @Override

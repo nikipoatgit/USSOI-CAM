@@ -31,7 +31,7 @@ public final class Shell extends Relay {
     @Override
     protected void fromPhone(ByteBuf bytes) {
         ShellMessage message = parse(bytes);
-        if (message != null && (message.hasData() || message.hasExit())) toBrowser(bytes(message));
+        if (message != null && (message.hasData() || message.hasExit())) toBrowser(bytes.retain());
     }
 
     @Override

@@ -31,11 +31,13 @@ public final class TelemetryLog {
 
     public void add(String deviceId, long at, Telemetry telemetry) {
         if (!settings.logs().telemetry()) return;
-        byte[] reading = telemetry.toBuilder().setUnknownFields(UnknownFieldSet.getDefaultInstance()).build().toByteArray();
+        UnknownFieldSet none = UnknownFieldSet.getDefaultInstance();
+        Telemetry known = telemetry.getUnknownFields().equals(none) ? telemetry : telemetry.toBuilder().setUnknownFields(none).build();
+        byte[] reading = known.toByteArray();
         if (reading.length > MAX_BYTES) return;
         // The SELECT makes a reading that arrives while its phone is being removed go nowhere.
-        db.call(c -> Sql.update(c, "INSERT OR REPLACE INTO telemetry(device_id,at,reading)"
-                + " SELECT device_id,?,? FROM devices WHERE device_id=?", at, reading, deviceId)).whenComplete((n, e) -> {
+        db.call(c -> Sql.update(c, "INSERT OR REPLACE INTO telemetry(device_nr,at,reading)"
+                + " SELECT nr,?,? FROM device_numbers WHERE device_id=?", at, reading, deviceId)).whenComplete((n, e) -> {
             if (e != null) log.warn("cannot store telemetry: {}", e.getMessage());
         });
     }
@@ -64,15 +66,16 @@ public final class TelemetryLog {
             } catch (InvalidProtocolBufferException e) {
                 throw new SQLException("a stored reading is damaged", e);
             }
-        }, "SELECT at,reading FROM telemetry WHERE device_id=? AND at>=? AND at<? ORDER BY at LIMIT ?", deviceId, from, to, limit);
+        }, "SELECT at,reading FROM telemetry WHERE device_nr=" + Sql.DEVICE_NR + " AND at>=? AND at<? ORDER BY at LIMIT ?",
+                deviceId, from, to, limit);
     }
 
     /** One phone after the other, so that others can use the database in between. */
     public void prune() {
         long oldest = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(settings.logs().keepDays());
-        db.call(c -> Sql.list(c, rs -> rs.getString(1), "SELECT device_id FROM devices")).thenAccept(devices -> {
-            for (String device : devices) {
-                db.call(c -> Sql.update(c, "DELETE FROM telemetry WHERE device_id=? AND at<?", device, oldest))
+        db.call(c -> Sql.list(c, rs -> rs.getLong(1), "SELECT nr FROM device_numbers")).thenAccept(devices -> {
+            for (long device : devices) {
+                db.call(c -> Sql.update(c, "DELETE FROM telemetry WHERE device_nr=? AND at<?", device, oldest))
                         .whenComplete((n, e) -> {
                             if (e != null) log.warn("cannot prune telemetry: {}", e.getMessage());
                         });

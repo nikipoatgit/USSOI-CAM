@@ -40,8 +40,9 @@ final class StatusView {
         dot(view.state, colorOf(status.state));
         Screens.showOrHide(view.problem, status.problem);
         String address = Objects.toString(ServerAddress.parse(settings.server()), "").replaceAll("/$", "");
-        boolean named = !settings.serverName().isEmpty();
-        view.serverName.setText(named ? settings.serverName() : address);
+        String name = settings.serverName();
+        boolean named = !name.isEmpty();
+        view.serverName.setText(named ? name : address);
         Screens.showOrHide(view.serverAddress, named ? address.replace("http://", "") : "");
         view.activities.removeAllViews();
         addRecording(status.device.getRecording());

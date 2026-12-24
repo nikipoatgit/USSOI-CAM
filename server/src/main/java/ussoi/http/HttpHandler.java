@@ -82,7 +82,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
                 api(channel, request, path, client);
             }
         } else if (request.method().equals(HttpMethod.GET) || request.method().equals(HttpMethod.HEAD)) {
-            respondLater(channel, request, shared.site.serve(path));
+            respondLater(channel, request, shared.site.serve(path, request.headers().get(HttpHeaderNames.ACCEPT_ENCODING, "")));
         } else {
             Http.send(channel, request, Http.text(405, "Method not allowed"));
         }

@@ -93,12 +93,20 @@ final class DownloadRun {
 
         @Override
         public void write(int value) throws IOException {
-            write(new byte[]{(byte) value}, 0, 1);
+            buffer[used++] = (byte) value;
+            if (used == FRAME) sendRest();
         }
 
         @Override
         public void write(byte[] bytes, int from, int count) throws IOException {
             while (count > 0) {
+                if (used == 0 && count >= FRAME) {
+                    // Most of a large file. The socket makes its own copy.
+                    send(bytes, from, FRAME);
+                    from += FRAME;
+                    count -= FRAME;
+                    continue;
+                }
                 int part = Math.min(count, FRAME - used);
                 System.arraycopy(bytes, from, buffer, used, part);
                 used += part;
@@ -110,15 +118,19 @@ final class DownloadRun {
 
         void sendRest() throws IOException {
             if (used == 0) return;
+            send(buffer, 0, used);
+            used = 0;
+        }
+
+        private void send(byte[] bytes, int from, int count) throws IOException {
             try {
-                socket.send(ByteString.of(buffer, 0, used), MAX_QUEUED);
-                long waitMs = pace.sent(nowMs(), used);
+                socket.send(ByteString.of(bytes, from, count), MAX_QUEUED);
+                long waitMs = pace.sent(nowMs(), count);
                 if (waitMs > 0) Thread.sleep(waitMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new InterruptedIOException();
             }
-            used = 0;
         }
     }
 }

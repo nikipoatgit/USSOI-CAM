@@ -26,7 +26,10 @@ export default function Tunnels({ model, view, reasons, deviceId }) {
 function TunnelsWithTools({ tunnels, model, general, deviceId }) {
   const { data: routes, error, reload } = useApi('/api/device/tunnels', { body: { deviceId }, everyMs: 5000 })
   const phases = tunnels.map((tunnel) => `${tunnel.tunnelId}:${tunnel.phase}`).join()
+  const asked = useRef(phases) // useApi asks for the first ones
   useEffect(() => {
+    if (asked.current === phases) return
+    asked.current = phases
     reload()
   }, [phases, reload])
   return (

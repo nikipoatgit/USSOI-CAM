@@ -11,6 +11,8 @@ import ussoi.v1.Telemetry;
 
 final class PowerReader {
 
+    private static final IntentFilter BATTERY = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+
     private final Context context;
     private final BatteryManager battery;
     private final PowerManager power;
@@ -22,7 +24,7 @@ final class PowerReader {
     }
 
     void read(Telemetry.Builder out) {
-        Intent status = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        Intent status = context.registerReceiver(null, BATTERY);
         if (status != null) {
             int level = status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
             int scale = status.getIntExtra(BatteryManager.EXTRA_SCALE, -1);

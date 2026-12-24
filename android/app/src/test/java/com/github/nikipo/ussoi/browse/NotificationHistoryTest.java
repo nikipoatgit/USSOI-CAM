@@ -80,6 +80,32 @@ public class NotificationHistoryTest {
     }
 
     @Test
+    public void forgetsTheKeysOfWhatIsNoLongerKept() throws Exception {
+        history.posted(posted("a", "one", 1));
+        for (int i = 0; i < NotificationHistory.MAX; i++) history.posted(posted("k" + i, "t" + i, i));
+        history.listen(later::add);
+        history.removed("a");
+        history.posted(posted("a", "one", 1));
+        assertEquals("one", all().get(0).getText());
+        assertTrue(later.take().getShowing());
+        assertTrue(later.isEmpty());
+    }
+
+    @Test
+    public void hidesOnlyWhatIsShowingOldestFirst() throws Exception {
+        history.posted(posted("a", "one", 1));
+        history.posted(posted("b", "two", 2));
+        history.posted(posted("a", "three", 3));
+        history.listen(later::add);
+        history.showing(Arrays.asList());
+        all();
+        assertEquals("two", later.take().getText());
+        assertEquals("three", later.take().getText());
+        assertTrue(later.isEmpty());
+        assertTrue(all().stream().noneMatch(Notification::getShowing));
+    }
+
+    @Test
     public void survivesARestartWithTheSameIds() throws Exception {
         history.posted(posted("a", "one", 1));
         history.posted(posted("b", "two", 2));

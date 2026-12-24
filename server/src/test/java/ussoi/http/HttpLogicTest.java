@@ -10,12 +10,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ussoi.Config.Proxy;
 
+import java.io.ByteArrayInputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPInputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -69,14 +71,14 @@ class HttpLogicTest {
         Files.createSymbolicLink(root.resolve("link.txt"), dir.resolve("secret.txt"));
         StaticFiles files = new StaticFiles(root, Runnable::run);
 
-        FullHttpResponse asset = files.serve("/assets/app-1a2b.js").join();
+        FullHttpResponse asset = files.serve("/assets/app-1a2b.js", "").join();
         assertTrue(asset.headers().get("Cache-Control").contains("immutable"));
         assertEquals("text/javascript; charset=utf-8", asset.headers().get("Content-Type"));
-        assertEquals("no-cache", files.serve("/").join().headers().get("Cache-Control"));
-        assertEquals("home", files.serve("/admin").join().content().toString(StandardCharsets.UTF_8));
+        assertEquals("no-cache", files.serve("/", "").join().headers().get("Cache-Control"));
+        assertEquals("home", files.serve("/admin", "").join().content().toString(StandardCharsets.UTF_8));
         for (String path : new String[]{"/../secret.txt", "//../secret.txt", "/link.txt", "/missing.js", "/a\0.txt",
                 dir.resolve("secret.txt").toString()}) {
-            assertEquals(404, files.serve(path).join().status().code(), path);
+            assertEquals(404, files.serve(path, "").join().status().code(), path);
         }
     }
 
@@ -84,10 +86,36 @@ class HttpLogicTest {
     void aFileIsReadAgainOnlyAfterItChanged(@TempDir Path root) throws Exception {
         Path page = Files.writeString(root.resolve("index.html"), "old");
         StaticFiles files = new StaticFiles(root, Runnable::run);
-        byte[] first = files.serve("/").join().content().array();
-        assertSame(first, files.serve("/").join().content().array(), "all downloads share one copy");
+        byte[] first = files.serve("/", "").join().content().array();
+        assertSame(first, files.serve("/", "").join().content().array(), "all downloads share one copy");
         Files.writeString(page, "newer");
-        assertEquals("newer", files.serve("/").join().content().toString(StandardCharsets.UTF_8));
+        assertEquals("newer", files.serve("/", "").join().content().toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void textGoesOutCompressedToThoseWhoTakeIt(@TempDir Path root) throws Exception {
+        String text = "the same words ".repeat(100);
+        Files.writeString(root.resolve("index.html"), text);
+        Files.writeString(root.resolve("photo.png"), text);
+        StaticFiles files = new StaticFiles(root, Runnable::run);
+
+        for (String accept : new String[]{"gzip, deflate, br", "br;q=1.0, GZIP;q=0.5", "deflate,gzip ; q=1"}) {
+            FullHttpResponse small = files.serve("/", accept).join();
+            assertEquals("gzip", small.headers().get("Content-Encoding"), accept);
+            assertEquals("accept-encoding", small.headers().get("Vary"));
+            assertEquals("text/html; charset=utf-8", small.headers().get("Content-Type"));
+            assertTrue(small.content().readableBytes() < text.length() / 3);
+            try (var in = new GZIPInputStream(new ByteArrayInputStream(small.content().array()))) {
+                assertEquals(text, new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        for (String accept : new String[]{"", "br", "gzip;q=0", "gzip; q=0.000", ";", ","}) {
+            FullHttpResponse plain = files.serve("/", accept).join();
+            assertNull(plain.headers().get("Content-Encoding"), accept);
+            assertEquals("accept-encoding", plain.headers().get("Vary"), "caches must keep both apart");
+            assertEquals(text, plain.content().toString(StandardCharsets.UTF_8));
+        }
+        assertNull(files.serve("/photo.png", "gzip").join().headers().get("Content-Encoding"));
     }
 
     @Test

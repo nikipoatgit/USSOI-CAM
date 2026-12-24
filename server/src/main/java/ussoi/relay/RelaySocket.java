@@ -5,7 +5,6 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import ussoi.db.UserStore.Session;
 import ussoi.device.Peer;
-import ussoi.v1.Envelope;
 import ussoi.ws.OpenLogins;
 import ussoi.ws.SocketHandler;
 
@@ -26,7 +25,7 @@ public final class RelaySocket extends SocketHandler {
     /** Lets the end of a login close the socket. */
     private record Browser(Channel channel) implements Peer {
         @Override
-        public void send(Envelope envelope) {}
+        public void send(byte[] envelope) {}
 
         @Override
         public void close(int code, String reason) {

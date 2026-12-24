@@ -55,8 +55,9 @@ final class RotatingLog {
     private void openNewest(long nowMs) throws IOException {
         List<String> names = store.names();
         String newest = names.isEmpty() ? null : names.get(names.size() - 1);
-        if (newest != null && store.size(newest) < maxBytes) {
-            written = store.size(newest);
+        long size = newest == null ? maxBytes : store.size(newest);
+        if (size < maxBytes) {
+            written = size;
             out = store.append(newest);
         } else {
             openNew(nowMs);

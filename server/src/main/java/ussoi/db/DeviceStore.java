@@ -87,16 +87,21 @@ public final class DeviceStore {
     /**
      * Creates the device or gives the known one a new token.
      * The password of one room must not be enough to take over a device of another one.
+     * A new device also gets the number that stands for it in the large tables. It keeps it until it is removed, and
+     * no other device ever gets the same.
      */
     public CompletableFuture<Enrollment> enroll(String deviceId, String roomKey, String name, String tokenHash) {
-        return db.call(c -> {
+        return db.callAtomic(c -> {
             int stored = Sql.update(c, "INSERT INTO devices(device_id,room_key,name,token_hash,last_seen_at)"
                             + " SELECT ?,room_key,?,?,? FROM rooms WHERE room_key=?"
                             + " ON CONFLICT(device_id) DO UPDATE SET name=excluded.name,"
                             + " token_hash=excluded.token_hash, last_seen_at=excluded.last_seen_at"
                             + " WHERE room_key=excluded.room_key",
                     deviceId, name, tokenHash, System.currentTimeMillis(), roomKey);
-            if (stored == 1) return Enrollment.DONE;
+            if (stored == 1) {
+                Sql.update(c, "INSERT OR IGNORE INTO device_numbers(device_id) VALUES(?)", deviceId);
+                return Enrollment.DONE;
+            }
             return Sql.one(c, rs -> 1, "SELECT 1 FROM rooms WHERE room_key=?", roomKey).isEmpty()
                     ? Enrollment.ROOM_GONE : Enrollment.IN_OTHER_ROOM;
         });

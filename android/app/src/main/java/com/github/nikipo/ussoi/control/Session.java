@@ -289,15 +289,9 @@ public final class Session {
     }
 
     private boolean stopUnlessRecording() {
-        switch (state.getRecording().getPhase()) {
-            case PHASE_STARTING:
-            case PHASE_ON:
-            case PHASE_STOPPING:
-                return false;
-            default:
-                fsm.stop();
-                return true;
-        }
+        if (isRecording()) return false;
+        fsm.stop();
+        return true;
     }
 
     private void report(DeviceEvent event) {

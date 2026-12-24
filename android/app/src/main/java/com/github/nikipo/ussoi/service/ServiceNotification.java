@@ -23,10 +23,16 @@ final class ServiceNotification {
 
     private final Context context;
     private final NotificationManager manager;
+    private final PendingIntent open;
+    private final PendingIntent stop;
 
     ServiceNotification(Context context) {
         this.context = context;
         manager = context.getSystemService(NotificationManager.class);
+        // Made once: each one is a call to the system, and the notification changes on every reconnect.
+        open = PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        stop = PendingIntent.getService(context, 1,
+                new Intent(context, UssoiService.class).setAction(UssoiService.ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                     context.getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW));
@@ -34,9 +40,6 @@ final class ServiceNotification {
     }
 
     Notification running(State state, String problem) {
-        PendingIntent stop = PendingIntent.getService(context, 1,
-                new Intent(context, UssoiService.class).setAction(UssoiService.ACTION_STOP),
-                PendingIntent.FLAG_IMMUTABLE);
         return base(context.getString(StateText.of(state)), problem)
                 .setOngoing(true)
                 .addAction(0, context.getString(R.string.stop), stop)
@@ -57,8 +60,6 @@ final class ServiceNotification {
     }
 
     private NotificationCompat.Builder base(String title, String text) {
-        PendingIntent open = PendingIntent.getActivity(context, 0,
-                new Intent(context, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_ussoi_notification_icon)
                 .setContentTitle(title)

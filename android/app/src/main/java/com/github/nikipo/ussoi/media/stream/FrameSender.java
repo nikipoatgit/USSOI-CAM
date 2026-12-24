@@ -16,12 +16,14 @@ final class FrameSender {
 
         long bufferedAmount();
 
+        /** Must not keep the packet: its memory is used again for the next one. */
         boolean send(ByteBuffer packet);
     }
 
     private final Channel channel;
     private final Runnable keyframeRequest;
     private final LongSupplier clockMs;
+    private final H264Packetizer packetizer = new H264Packetizer();
     private int bitrateBps;
     private boolean needKeyframe = true;
     private boolean paused;
@@ -79,7 +81,10 @@ final class FrameSender {
         }
         needKeyframe = false;
         if (keyframe) keyframeBacklog = 0;
-        for (ByteBuffer packet : H264Packetizer.split(frame, keyframe, frameNumber++, captureEpochMs)) {
+        int number = frameNumber++;
+        int count = H264Packetizer.count(frame);
+        for (int index = 0; index < count; index++) {
+            ByteBuffer packet = packetizer.packet(frame, index, count, keyframe, number, captureEpochMs);
             if (keyframe) keyframeBacklog += packet.remaining();
             if (!channel.send(packet)) {
                 needKeyframe = true;

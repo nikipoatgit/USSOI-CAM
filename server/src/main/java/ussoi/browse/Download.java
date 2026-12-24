@@ -10,7 +10,6 @@ import ussoi.db.UserStore.Session;
 import ussoi.device.Peer;
 import ussoi.relay.RelaySocket;
 import ussoi.v1.DownloadHead;
-import ussoi.v1.Envelope;
 import ussoi.ws.CloseCode;
 import ussoi.ws.SocketHandler;
 
@@ -129,7 +128,7 @@ public final class Download implements RelaySocket.Target, Peer {
     // ---- Both ----
 
     @Override
-    public void send(Envelope envelope) {}
+    public void send(byte[] envelope) {}
 
     @Override
     public void close(int code, String reason) {
