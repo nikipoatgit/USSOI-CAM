@@ -49,7 +49,8 @@ Under **Phone data** in Settings you choose whether an admin of the ground stati
 
 | What you see | What to do |
 |---|---|
-| The server refused this phone | Check room and password, and that app and server have the same version |
+| The server refused this phone | Check room and password |
+| "Update the app" or "Update the server" | Update that side. The phone then connects by itself within a minute |
 | The ground station is not listed | Phone and server must be on the same network, and some guest Wi-Fi networks keep devices apart. Use **Enter address** |
 | It is listed, but there is no connection | A firewall on the server computer probably blocks its port, 8080 by default |
 | No connection, trying again | The line below it gives the reason. Check the address and the network |

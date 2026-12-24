@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.github.nikipo.ussoi.control.Protocol;
+
 import org.junit.Test;
 
 public class ServerAddressTest {
@@ -18,7 +20,7 @@ public class ServerAddressTest {
     @Test
     public void keepsPortSchemeAndPath() {
         ServerAddress address = ServerAddress.parse("http://192.168.1.10:8080/gs/?x=1#y");
-        assertEquals("http://192.168.1.10:8080/gs/ws/device/control", address.controlUrl().toString());
+        assertEquals("http://192.168.1.10:8080/gs/ws/device/control?protocol=" + Protocol.VERSION, address.controlUrl().toString());
         assertEquals("http://192.168.1.10:8080/gs/ws/device/tunnel?tunnelId=bt-00AA", address.tunnelUrl("bt-00AA").toString());
     }
 

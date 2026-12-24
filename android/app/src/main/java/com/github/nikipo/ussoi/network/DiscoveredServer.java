@@ -20,11 +20,14 @@ public final class DiscoveredServer {
     public final String address;
     /** The protocol version the server announces. 0 if it is missing or not a number. */
     final int protocol;
+    /** The oldest one it still takes from an app. The same as {@link #protocol} if it does not say. */
+    private final int oldestProtocol;
 
-    DiscoveredServer(String name, String address, int protocol) {
+    DiscoveredServer(String name, String address, int protocol, int oldestProtocol) {
         this.name = name;
         this.address = address;
         this.protocol = protocol;
+        this.oldestProtocol = oldestProtocol;
     }
 
     /**
@@ -36,7 +39,8 @@ public final class DiscoveredServer {
     static DiscoveredServer from(String name, List<InetAddress> hosts, int port, Map<String, byte[]> txt) {
         for (InetAddress host : hosts) {
             if (host instanceof Inet4Address && host.isSiteLocalAddress() && port > 0) {
-                return new DiscoveredServer(name, host.getHostAddress() + ":" + port, protocolOf(txt));
+                return new DiscoveredServer(name, host.getHostAddress() + ":" + port,
+                        number(txt, "protocol", 0), number(txt, "oldestProtocol", number(txt, "protocol", 0)));
             }
         }
         return null;
@@ -47,15 +51,15 @@ public final class DiscoveredServer {
         return "http://" + address;
     }
 
-    /** Whether the server speaks the same protocol version as this app. */
+    /** Whether the server takes the protocol version of this app. */
     public boolean isCompatible() {
-        return protocol == Protocol.VERSION;
+        return oldestProtocol <= Protocol.VERSION && Protocol.VERSION <= protocol;
     }
 
-    private static int protocolOf(Map<String, byte[]> txt) {
-        byte[] value = txt.get("protocol");
+    private static int number(Map<String, byte[]> txt, String key, int missing) {
+        byte[] value = txt.get(key);
         try {
-            return value == null ? 0 : Integer.parseInt(new String(value, StandardCharsets.UTF_8).trim());
+            return value == null ? missing : Integer.parseInt(new String(value, StandardCharsets.UTF_8).trim());
         } catch (NumberFormatException e) {
             return 0;
         }

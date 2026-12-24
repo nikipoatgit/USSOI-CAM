@@ -4,7 +4,11 @@ plugins {
 }
 
 group = 'com.ussoi'
-version = '3.0.0'
+
+// Only the version numbers are shared with the other parts, see proto/README.md.
+def versions = new Properties()
+file('../proto/version.properties').withInputStream { versions.load(it) }
+version = versions.release
 
 repositories {
     mavenCentral()
@@ -47,9 +51,7 @@ protobuf {
 }
 
 processResources {
-    def version = project.version
-    inputs.property 'version', version
-    filesMatching('version.properties') { expand(version: version) }
+    from('../proto/version.properties')
 }
 
 tasks.named('test') {

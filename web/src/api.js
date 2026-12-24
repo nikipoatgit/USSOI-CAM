@@ -1,3 +1,4 @@
+import { noteServerVersion } from './core/release.js'
 import { seal } from './core/sealedBox.js'
 
 /** A failed HTTP call. The message is text to show to the operator. */
@@ -34,6 +35,7 @@ export async function api(path, body = {}, timeoutMs = 60_000) {
   } catch {
     throw new ApiError(0, 'The ground station cannot be reached.')
   }
+  noteServerVersion(response.headers.get('X-USSOI-Version'))
   const data = await response.json().catch(() => null)
   if (!response.ok) throw new ApiError(response.status, data?.error || `The ground station answered with error ${response.status}.`)
   return data

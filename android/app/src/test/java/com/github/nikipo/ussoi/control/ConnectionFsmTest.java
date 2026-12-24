@@ -121,22 +121,42 @@ public class ConnectionFsmTest {
     }
 
     @Test
-    public void replacedAndWrongVersionAreFinal() {
-        for (int code : new int[]{4409, 4426}) {
-            ConnectionFsmTest fresh = new ConnectionFsmTest();
-            fresh.goOnline();
-            fresh.fsm.socketEnded(fresh.generation, code, "");
-            assertEquals(REJECTED, fresh.fsm.state());
-        }
+    public void replacedIsFinal() {
+        goOnline();
+        fsm.socketEnded(generation, 4409, "");
+        assertEquals(REJECTED, fsm.state());
     }
 
     @Test
-    public void otherProtocolVersionIsFinal() {
+    public void wrongVersionWaitsForAnUpdate() {
+        goOnline();
+        fsm.socketEnded(generation, 4426, "Update the app.");
+        assertEquals(BACKOFF, fsm.state());
+        assertEquals("Update the app.", reason);
+        assertEquals(Arrays.asList(ConnectionFsm.VERSION_RETRY_MS), delays);
+        fsm.retryTimerFired(generation);
+        fsm.socketOpened(generation);
+        fsm.greeted(generation, Protocol.VERSION);
+        assertEquals(ONLINE, fsm.state());
+    }
+
+    @Test
+    public void wrongVersionAtLoginWaitsToo() {
+        fsm.start();
+        fsm.wrongVersion(generation, "Update the app.");
+        assertEquals(BACKOFF, fsm.state());
+        assertEquals(Arrays.asList(ConnectionFsm.VERSION_RETRY_MS), delays);
+    }
+
+    @Test
+    public void takesANewerServerButNoOlderOne() {
         fsm.start();
         fsm.loginSucceeded(generation, "t1");
         fsm.socketOpened(generation);
         fsm.greeted(generation, Protocol.VERSION + 1);
-        assertEquals(REJECTED, fsm.state());
+        assertEquals(ONLINE, fsm.state());
+        fsm.greeted(generation, Protocol.VERSION - 1);
+        assertEquals(BACKOFF, fsm.state());
     }
 
     @Test

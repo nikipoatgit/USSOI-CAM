@@ -1,5 +1,7 @@
 package com.github.nikipo.ussoi.network;
 
+import com.github.nikipo.ussoi.control.Protocol;
+
 import java.util.regex.Pattern;
 
 import okhttp3.HttpUrl;
@@ -56,9 +58,10 @@ public final class ServerAddress {
         return base.newBuilder().addPathSegments("api/auth/device").build();
     }
 
-    /** The control socket. */
+    /** The control socket. It names the version of the messages, so that the server can refuse before it greets. */
     public HttpUrl controlUrl() {
-        return base.newBuilder().addPathSegments("ws/device/control").build();
+        return base.newBuilder().addPathSegments("ws/device/control")
+                .addQueryParameter("protocol", String.valueOf(Protocol.VERSION)).build();
     }
 
     /** The socket for the serial bytes of one tunnel. */

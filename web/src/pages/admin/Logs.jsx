@@ -1,14 +1,15 @@
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { api } from '../../api.js'
 import { phoneName } from '../../core/format.js'
 import { commandName, commandsCsv, dayOf, isFailure, resultText, spanOf, telemetryCsv } from '../../core/adminLogs.js'
 import { useApi } from '../../hooks.js'
+import { lazyPart } from '../../ui/lazyPart.js'
 import { Button, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import Graph from './Graph.jsx'
 import css from './Logs.module.css'
 
-const MapHistory = lazy(() => import('./MapHistory.jsx'))
+const MapHistory = lazyPart(() => import('./MapHistory.jsx'))
 
 const TABS = ['Readings', 'Map history']
 /** Commands in the list before "Show more". */

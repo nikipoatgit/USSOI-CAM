@@ -453,6 +453,11 @@ public final class Session {
                 }
 
                 @Override
+                public void onWrongVersion(String reason) {
+                    control.post(() -> fsm.wrongVersion(generation, reason));
+                }
+
+                @Override
                 public void onFailed(String reason) {
                     control.post(() -> fsm.loginFailed(generation, reason));
                 }

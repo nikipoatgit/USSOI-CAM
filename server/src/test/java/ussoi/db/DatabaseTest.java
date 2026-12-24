@@ -3,6 +3,7 @@ package ussoi.db;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ussoi.auth.Role;
+import ussoi.auth.Tokens;
 import ussoi.db.DeviceStore.Enrollment;
 import ussoi.db.SettingsStore.AddResult;
 import ussoi.db.SettingsStore.TurnServerConfig;
@@ -15,6 +16,10 @@ import ussoi.v1.TextMessage;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
+import java.time.Instant;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
@@ -243,6 +248,64 @@ class DatabaseTest {
 
     private static String key(DeviceStore store, String roomId) {
         return store.room(roomId).join().orElseThrow().roomKey();
+    }
+
+    /** Databases of older servers were made with these. For a new schema add an entry to both lists. */
+    @Test
+    void migrationsThatWereUsedAreNeverChanged() {
+        assertEquals(List.of("fa3ebf85d411", "490dd4395d20", "1c84f62dd59e", "477eda751f9b", 
+                "5740ba0db33b", "95f9cde81a54", "58f1f161b494", "594aacb2f932"), Database.MIGRATIONS.stream().map(sql -> Tokens.hash(sql).substring(0, 12)).toList());
+    }
+
+    @Test
+    void anUpdateKeepsACopyOfTheOldDatabaseForAMonth(@TempDir Path dir) throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("ussoi.db")); Statement st = c.createStatement()) {
+            for (String sql : String.join("", Database.MIGRATIONS.subList(0, 3)).split(";")) if (!sql.isBlank()) st.execute(sql);
+            st.execute("INSERT INTO rooms VALUES('a','Field','h')");
+            st.execute("PRAGMA user_version=3");
+        }
+        try (Database db = new Database()) {
+            db.open(dir);
+        }
+        Path copy = dir.resolve("ussoi-schema-3.db");
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(copy)));
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + copy); Statement st = c.createStatement()) {
+            assertEquals(3, st.executeQuery("PRAGMA user_version").getInt(1));
+            assertEquals("Field", st.executeQuery("SELECT name FROM rooms WHERE room_id='a'").getString(1));
+        }
+        for (int days : new int[]{29, 31}) {
+            Files.setLastModifiedTime(copy, FileTime.from(Instant.now().minus(Duration.ofDays(days))));
+            try (Database db = new Database()) {
+                db.open(dir);
+            }
+            assertEquals(days == 29, Files.exists(copy), "nothing to update, so no new copy");
+        }
+    }
+
+    @Test
+    void aFailedUpdateChangesNothing(@TempDir Path dir) throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("ussoi.db")); Statement st = c.createStatement()) {
+            for (String sql : String.join("", Database.MIGRATIONS.subList(0, 3)).split(";")) if (!sql.isBlank()) st.execute(sql);
+            st.execute("CREATE TABLE saved_lists (in_the_way TEXT)");  // makes the sixth entry fail
+            st.execute("PRAGMA user_version=3");
+        }
+        try (Database db = new Database()) {
+            assertThrows(java.sql.SQLException.class, () -> db.open(dir));
+        }
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("ussoi.db")); Statement st = c.createStatement()) {
+            assertEquals(3, st.executeQuery("PRAGMA user_version").getInt(1));
+            assertEquals(0, st.executeQuery("SELECT count(*) FROM sqlite_master WHERE name='workspaces'").getInt(1));
+        }
+    }
+
+    @Test
+    void aNewerDatabaseIsNotTouched(@TempDir Path dir) throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("ussoi.db")); Statement st = c.createStatement()) {
+            st.execute("PRAGMA user_version=999");
+        }
+        try (Database db = new Database()) {
+            assertTrue(assertThrows(java.sql.SQLException.class, () -> db.open(dir)).getMessage().contains("newer server"));
+        }
     }
 
     @Test

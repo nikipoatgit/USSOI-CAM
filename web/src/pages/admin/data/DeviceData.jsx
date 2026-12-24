@@ -1,12 +1,13 @@
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { api } from '../../../api.js'
 import { DATA_NAME, PERSONAL_DATA } from '../../../core/features.js'
 import { phoneName } from '../../../core/format.js'
 import ApiForm from '../../../ui/ApiForm.jsx'
+import { lazyPart } from '../../../ui/lazyPart.js'
 import { Button, ErrorText, Field } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
 
-const BrowseSession = lazy(() => import('./BrowseSession.jsx'))
+const BrowseSession = lazyPart(() => import('./BrowseSession.jsx'))
 
 /**
  * Files of one phone, and with PERSONAL_DATA its messages, notifications and contacts. The password holds until this is

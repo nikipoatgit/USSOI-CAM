@@ -1,6 +1,7 @@
 import { DeviceEvent_Level as Level, Role } from '../gen/ussoi/v1/ussoi_pb.js'
 import { ControlClient, Link } from './ControlClient.js'
 import { log } from './log.js'
+import { noteServerVersion } from './release.js'
 import { StreamSession } from './StreamSession.js'
 
 /** Older events are dropped from the log. */
@@ -92,6 +93,7 @@ export class DeviceModel {
   #receive({ case: kind, value }) {
     switch (kind) {
       case 'serverHello':
+        noteServerVersion(value.serverVersion)
         this.#set({
           serverVersion: value.serverVersion,
           peerId: value.peerId,

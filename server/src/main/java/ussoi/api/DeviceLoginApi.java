@@ -3,7 +3,6 @@ package ussoi.api;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ussoi.TextUtils;
-import ussoi.Version;
 import ussoi.auth.Passwords;
 import ussoi.auth.RateLimiter;
 import ussoi.auth.Tokens;
@@ -52,17 +51,9 @@ public final class DeviceLoginApi {
     public void register(Routes routes) {
         Routes.Handler login = sealed.opened(PATH, this::login);
         routes.open(PATH, request -> {
-            requireVersion(request);
+            SealedRequests.requireAppVersion(request);
             return login.handle(request);
         });
-    }
-
-    /** Refuses an app with another protocol version, with status 426. */
-    private static void requireVersion(ApiRequest request) {
-        if (request.body().path("protocolVersion").asInt() != Version.PROTOCOL) {
-            throw new ApiException(426, "This server needs a USSOI app of version " + Version.SERVER
-                    + ". Update the app or the server so both match.");
-        }
     }
 
     /** Checks the room password. It is also checked if the room does not exist. */

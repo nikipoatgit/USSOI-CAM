@@ -8,7 +8,7 @@ option java_package = "ussoi.v1";
 option java_multiple_files = true;
 
 message Envelope {
-  uint32 protocol_version = 1;  // PROTOCOL_VERSION in proto/README.md
+  uint32 protocol_version = 1;  // that of the sender, see "Versions" in proto/README.md. The greeting decides
   string request_id = 2;        // set on Request, echoed on its Response, empty on pushes
   string peer_id = 3;           // one browser connection. Stamped by the server, never trusted from a browser
   oneof body {

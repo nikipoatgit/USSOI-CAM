@@ -29,7 +29,8 @@ public final class ConnectionFsm {
     /** The work behind the decisions. All methods are called on the thread that calls the state machine. */
     public interface Effects {
         /**
-         * Starts a login. Its result goes to {@link #loginSucceeded}, {@link #loginRefused} or {@link #loginFailed}.
+         * Starts a login. Its result goes to {@link #loginSucceeded}, {@link #loginRefused}, {@link #wrongVersion} or
+         * {@link #loginFailed}.
          *
          * @param generation the attempt, to be passed back with the result
          */
@@ -61,6 +62,9 @@ public final class ConnectionFsm {
          */
         void onState(State state, String reason);
     }
+
+    /** A version mismatch lasts until somebody updates one side, so asking often is of no use. */
+    static final long VERSION_RETRY_MS = 60_000;
 
     private final Effects effects;
     private final Backoff backoff;
@@ -123,6 +127,17 @@ public final class ConnectionFsm {
     }
 
     /**
+     * App and server have versions that do not work together. A phone may run unattended, so this does not end the
+     * connection: it is tried again now and then, and works as soon as the older side is updated.
+     *
+     * @param from generation of the attempt that this answer belongs to
+     */
+    public void wrongVersion(int from, String reason) {
+        if (isStale(from, State.AUTHENTICATING, "version mismatch")) return;
+        waitForUpdate(reason);
+    }
+
+    /**
      * The login did not work this time. It is tried again after a delay.
      *
      * @param from generation of the attempt that this answer belongs to
@@ -145,12 +160,12 @@ public final class ConnectionFsm {
 
     /**
      * The server's greeting proves the token and the connection, so failures count from zero again.
-     * Another protocol version ends in {@link State#REJECTED}.
+     * The server has accepted this app's version before. A server that is older than the app is not used.
      */
     public void greeted(int from, int protocolVersion) {
         if (isStale(from, State.ONLINE, "greeting")) return;
-        if (protocolVersion != Protocol.VERSION) {
-            reject(versionMessage());
+        if (protocolVersion < Protocol.VERSION) {
+            waitForUpdate("This app is newer than the server. Update the server.");
             return;
         }
         greeted = true;
@@ -176,7 +191,8 @@ public final class ConnectionFsm {
                 reject("Another connection with this phone's identity replaced this one.");
                 break;
             case CloseCodes.WRONG_VERSION:
-                reject(versionMessage());
+                waitForUpdate(reason == null || reason.isEmpty()
+                        ? "The app and the server have different versions. Update the older one." : reason);
                 break;
             case CloseCodes.TOKEN_INVALID:
             case CloseCodes.UNKNOWN:
@@ -254,6 +270,13 @@ public final class ConnectionFsm {
         effects.startRetryTimer(generation, backoff.next());
     }
 
+    /** Like {@link #backOff}, but with a long delay. */
+    private void waitForUpdate(String reason) {
+        endAttempt();
+        enter(State.BACKOFF, reason);
+        effects.startRetryTimer(generation, VERSION_RETRY_MS);
+    }
+
     /** Ends the current attempt for good and forgets the token. */
     private void reject(String reason) {
         endAttempt();
@@ -283,9 +306,5 @@ public final class ConnectionFsm {
 
     private void ignored(String event) {
         AppLog.i("connection", "ignored " + event + " in " + state);
-    }
-
-    private static String versionMessage() {
-        return "The app and the server have different versions. Update the older one.";
     }
 }

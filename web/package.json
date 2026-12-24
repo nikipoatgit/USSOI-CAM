@@ -10,6 +10,7 @@
     "test": "vitest run",
     "preview": "vite preview",
     "proto": "buf generate ../proto",
+    "proto:accept": "buf build ../proto --exclude-source-info -o ../proto/baseline.binpb",
     "docs": "typedoc"
   },
   "dependencies": {

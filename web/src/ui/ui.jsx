@@ -5,6 +5,7 @@
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
+import { useOutdated } from '../core/release.js'
 import { useUser } from '../hooks.js'
 import css from './ui.module.css'
 
@@ -105,6 +106,16 @@ export function ErrorText({ children }) {
   ) : null
 }
 
+/** Stands in for a part of the page that could not be loaded, see `lazyPart`. */
+export function NotLoaded() {
+  return (
+    <div className={css.section}>
+      <ErrorText>This part could not be loaded.</ErrorText>
+      <Button onClick={() => window.location.reload()}>Reload</Button>
+    </div>
+  )
+}
+
 /** Logo and name of the product. */
 export function Brand() {
   return (
@@ -117,9 +128,10 @@ export function Brand() {
 
 /**
  * The top line of a page, with the account menu. Without children it shows the brand. A page below home passes its own
- * title and gets a way back.
+ * title and gets a way back. It offers to load the page again when the server was updated meanwhile.
  */
 export function TopBar({ children }) {
+  const outdated = useOutdated()
   return (
     <header className={css.topbar}>
       {children ? (
@@ -133,6 +145,7 @@ export function TopBar({ children }) {
       )}
       {children}
       <span className={css.spacer} />
+      {outdated && <Button onClick={() => window.location.reload()}>Reload to update</Button>}
       <AccountMenu />
     </header>
   )

@@ -1,17 +1,51 @@
 # Wire contract, version 3
 
-`ussoi/v1/ussoi.proto` defines every control message. This file covers what a schema cannot: sockets, login, packet layout and rules. **Change both in the same commit as the code.** `PROTOCOL_VERSION = 3`. There is no compatibility with 1.x and 2.x.
+`ussoi/v1/ussoi.proto` defines every control message. This file covers what a schema cannot: sockets, login, packet layout and rules. **Change both in the same commit as the code.** There is no compatibility with 1.x and 2.x.
 
 Names follow the [Buf style guide](https://buf.build/docs/best-practices/style-guide/). Units are part of a name (`_ms`, `_bps`, `_dbm`), a time is `..._at_ms` or `timestamp_ms`, a yes or no reads as one (`is_last`, `has_more`). HTTP paths name the thing first, then the action: `/api/rooms/create`.
 
 Generated code: `android/` and `server/` generate at build time. `web/` commits its output in `src/gen`; run `npm run proto` after a change.
 
+## Versions
+
+`version.properties` is the only place for them. The app and the server read it when they are built; `web/package.json` repeats the release, and a test compares them.
+
+| Number | Meaning | Changes |
+|---|---|---|
+| `release` `x.y.z` | Version of app, server and website, for people. Nothing is refused because of it | with every release: `z` for fixes, `y` for new features, `x` when `oldestProtocol` rises |
+| `protocol` | The messages, sockets and login as described here | only when an older side could not work with the change |
+| `oldestProtocol` | The oldest `protocol` the server still takes from an app | when the server drops support for older apps |
+| Database schema | Number of entries in `Database.MIGRATIONS` | with every new table or column |
+
+**Who works with whom.** The server decides. It takes apps from `oldestProtocol` to `protocol`, so **update the server first, then the phones**. An app speaks one version. The website comes from the server and always has the same. A patch or a new feature changes neither protocol number, so any app and server with the same numbers work together.
+
+**What a difference looks like**
+
+| Case | Result |
+|---|---|
+| App too old or too new for the server | `426` at login, `4426` on the control socket, with the side to update in the text. The phone shows it and tries again every minute and when its network changes, so it comes back by itself after the update |
+| Page open while the server is updated | *Reload to update* appears on it. A part that cannot be loaded any more says so |
+| Newer server, older database | Copied to `data/ussoi-schema-N.db`, then updated, all or nothing |
+| Older server, newer database | Does not start, and says why |
+
+**The handshake never changes**, because every old app has to understand the refusal: `POST /api/auth/public-key` and `/api/auth/device` with `protocolVersion` outside the encryption, status `426` with `{error}`, `protocol` in the address of the control sockets, close code `4426`, `Envelope.protocol_version`, and the TXT keys of the discovery.
+
+**Changing the contract**
+
+- Allowed without a new `protocol`: new messages, fields, enum values, commands, routes and optional JSON fields. The other side may be older, so it must work without them: unknown fields are ignored, an unknown command is answered with `UNSUPPORTED`, and an unknown enum value needs a sensible default.
+- To let the website hide what an older phone cannot do, add a field to `DeviceHello`. It is empty for older apps. Never compare release numbers for this.
+- Never reuse or renumber a field or enum value; mark removed ones `reserved`. The database and the phones store these messages, so this also holds for a new `protocol`.
+- Everything else needs a new `protocol`. Then either the server keeps speaking the old one as well, or `oldestProtocol` rises too.
+- `npm test` in `web/` compares the schema with `baseline.binpb` and fails when it is no longer compatible. After a release, and only then, `npm run proto:accept` makes the present schema the new baseline.
+
+**Stored data** has names of its own that never change with the code: tables, setting keys, command names in the log, keys in the browser. A new meaning gets a new key. Reading must cope with what is missing or unknown. A file format without a version gets a new file name when it changes.
+
 ## Sockets
 
 | Path | Peer | Auth | Payload |
 |---|---|---|---|
-| `/ws/device/control` | phone | `Authorization: Bearer <deviceToken>` | binary frames, one `Envelope` each |
-| `/ws/browser/control?deviceId=` | browser | session cookie | binary frames, one `Envelope` each |
+| `/ws/device/control?protocol=` | phone | `Authorization: Bearer <deviceToken>` | binary frames, one `Envelope` each |
+| `/ws/browser/control?deviceId=&protocol=` | browser | session cookie | binary frames, one `Envelope` each |
 | `/ws/device/tunnel?tunnelId=` | phone | Bearer | raw serial bytes |
 | `/ws/tunnel?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads. Each user has their own token |
 | `/ws/device/shell?shellId=` | phone | Bearer | binary frames, one `ShellMessage` each, at most 32 KB |
@@ -22,7 +56,7 @@ Generated code: `android/` and `server/` generate at build time. `web/` commits 
 
 No video passes through the server. Query parameters may come in any order.
 
-Close codes: `4401` token not valid, log in again. `1000` a shell has ended, with the reason. `4404` unknown device, tunnel or shell. `4408` heartbeat lost. `4409` replaced by a newer connection. `1012` to a browser: connect again, its rights changed. `1013` to a phone or browser: its control socket could not keep up, connect again. `4426` wrong protocol version. After `4401` a phone logs in again; after `4409` and `4426` nobody reconnects by themselves.
+Close codes: `4401` token not valid, log in again. `1000` a shell has ended, with the reason. `4404` unknown device, tunnel or shell. `4408` heartbeat lost. `4409` replaced by a newer connection. `1012` to a browser: connect again, its rights changed. `1013` to a phone or browser: its control socket could not keep up, connect again. `4426` wrong protocol version. After `4401` a phone logs in again; after `4409` nobody reconnects by itself. After `4426` a page does not either, and a phone tries again every minute.
 
 Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone socket silent for 25 s. Online means the control socket is open; it does not depend on telemetry. Telemetry is sent every 2 s; the phone skips a reading while older messages still wait for the network, so that a slow link carries the newest one.
 
@@ -43,7 +77,7 @@ The server announces itself with mDNS / DNS-SD (Bonjour) as service type `_ussoi
 |---|---|
 | Instance name | `lan.name`, by default the computer's name |
 | Address and port | the server's private IPv4 address and its real HTTP port |
-| TXT `protocol` | `PROTOCOL_VERSION`; the phone marks other versions as not compatible |
+| TXT `protocol`, `oldestProtocol` | the versions the server takes; the phone marks a server that does not take its own as not compatible |
 | TXT `version` | server version, for people |
 
 The phone listens only while its setup screen is visible and builds `http://<address>:<port>` from the answer. The announcement is a convenience, not proof of identity: anyone on the network can send one. So the phone shows name and address, never connects or sends the room password until the user picks a server and presses Start, and the announcement carries no secret or room name.
@@ -52,7 +86,7 @@ The phone listens only while its setup screen is visible and builds `http://<add
 
 A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/auth/device`, `/api/auth/login`, `/api/admin/shell/open`, `/api/admin/browse/open`, `/api/rooms/create`, `/api/admin/users/create`, `/api/admin/users/set-password` and `/api/admin/turn-servers/create`.
 
-1. `POST /api/auth/public-key` returns `{publicKey, challenge}`. The key pair is new for each server process. A challenge works once, for 60 s.
+1. `POST /api/auth/public-key` returns `{publicKey, challenge}`. A phone sends `{protocolVersion}` and may get a `426` here already. The key pair is new for each server process. A challenge works once, for 60 s.
 2. The body of the real call is `{sealed}`: base64 of the X-Wing ciphertext (1120 bytes) followed by the AES-256-GCM output with its 16 byte tag. The message inside is the JSON of the call's fields and `challenge`.
 
 - X-Wing joins X25519 and ML-KEM-768, so a recorded login stays closed also to a later quantum computer.
@@ -84,7 +118,7 @@ The limits are those above. On plain HTTP somebody who copies the cookie or the 
 
 `POST /api/auth/device` with `{protocolVersion, sealed}` returns `{deviceToken, deviceId}`. Inside `sealed`: `{roomId, roomPassword, deviceId, deviceName, appVersion, androidId?, challenge}`. The version stays outside so that it can be checked first.
 
-`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. A new install creates a new one. `androidId` is `Settings.Secure.ANDROID_ID`, which usually stays the same then and changes with a factory reset. It is only a hint that shows admins which entries are the same phone: it never identifies a phone or gives access, because anyone can send any. Errors: `401 {error}` wrong room or password, or the phone belongs to another room (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff and a new challenge).
+`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. A new install creates a new one. `androidId` is `Settings.Secure.ANDROID_ID`, which usually stays the same then and changes with a factory reset. It is only a hint that shows admins which entries are the same phone: it never identifies a phone or gives access, because anyone can send any. Errors: `401 {error}` wrong room or password, or the phone belongs to another room (do not retry), `426 {error}` wrong protocol version (retry every minute, see "Versions"), `429` and `5xx` (retry with backoff and a new challenge).
 
 ## Request rules
 

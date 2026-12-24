@@ -13,7 +13,7 @@ public final class CloseCodes {
     public static final int UNKNOWN = 4404;
     /** A newer connection took the place of this one. Do not reconnect. */
     public static final int REPLACED = 4409;
-    /** App and server have different protocol versions. Do not reconnect. */
+    /** App and server have versions that do not work together. Reconnect only now and then. */
     public static final int WRONG_VERSION = 4426;
 
     private CloseCodes() {

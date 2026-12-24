@@ -138,6 +138,13 @@ describe('ControlClient', () => {
     expect(client.endCode).toBe(4426)
   })
 
+  it('takes messages of a phone with an older app', () => {
+    sockets[0].hello()
+    sockets[0].receive({ protocolVersion: 2, body: { case: 'telemetry', value: {} } })
+    expect(client.state).toBe(Link.READY)
+    expect(messages).toEqual(['serverHello', 'telemetry'])
+  })
+
   it('can stop while waiting and start again', () => {
     sockets[0].onclose({ code: 1006 })
     client.stop()

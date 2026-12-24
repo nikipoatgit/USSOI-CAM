@@ -14,6 +14,7 @@ import io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory;
 import io.netty.handler.timeout.IdleStateHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ussoi.Version;
 import ussoi.auth.Role;
 import ussoi.auth.Tokens;
 import ussoi.browse.BrowseSession;
@@ -107,7 +108,7 @@ public final class WebSocketUpgradeHandler {
      */
     void upgrade(ChannelHandlerContext ctx, FullHttpRequest request, QueryStringDecoder uri, ClientInfo client) {
         CompletableFuture<Verdict> check = switch (uri.path()) {
-            case "/ws/device/control" -> phoneControl(request);
+            case "/ws/device/control" -> phoneControl(request, protocol(uri));
             case "/ws/device/tunnel" -> phoneTunnel(request, parameter(uri, "tunnelId"));
             case "/ws/device/shell" -> phoneRelay(request, MAX_SMALL_MESSAGE,
                     device -> shells.ofPhone(parameter(uri, "shellId"), device));
@@ -119,7 +120,7 @@ public final class WebSocketUpgradeHandler {
             case "/ws/admin/browse" -> adminRelay(SessionCookie.read(request, client.secure()), browseSessions,
                     parameter(uri, "browseSessionId"));
             case "/ws/browser/control" -> browserControl(SessionCookie.read(request, client.secure()),
-                    parameter(uri, "deviceId"));
+                    parameter(uri, "deviceId"), protocol(uri));
             case "/ws/tunnel" -> serialTool(parameter(uri, "token"), parameter(uri, "mode"));
             default -> null;
         };
@@ -183,16 +184,24 @@ public final class WebSocketUpgradeHandler {
         });
     }
 
-    /** The control socket of a phone, by its device token. */
-    private CompletableFuture<Verdict> phoneControl(HttpRequest request) {
+    /**
+     * The control socket of a phone, by its device token. The version comes first: a phone keeps its token when it or
+     * the server is updated.
+     */
+    private CompletableFuture<Verdict> phoneControl(HttpRequest request, int protocol) {
+        String problem = Version.problemWithApp(protocol);
+        if (problem != null) {
+            log.warn("a phone with protocol version {} was refused: {}", protocol, problem);
+            return CompletableFuture.completedFuture(refuse(CloseCode.WRONG_VERSION, problem));
+        }
         String tokenHash = bearerHash(request);
         return store.deviceByToken(tokenHash).thenApply(found -> {
             if (found.isEmpty()) return refuse(CloseCode.LOGIN_AGAIN, "device token is not valid");
-            return new Verdict(phoneSocket(devices.session(found.get())), true, MAX_FRAME, () -> tokenWorks(tokenHash));
+            return new Verdict(phoneSocket(devices.session(found.get()), protocol), true, MAX_FRAME, () -> tokenWorks(tokenHash));
         });
     }
 
-    private static SocketHandler phoneSocket(DeviceSession device) {
+    private static SocketHandler phoneSocket(DeviceSession device, int protocol) {
         return new ControlSocket(new ControlSocket.Endpoint() {
             @Override
             public void opened(Peer peer) {
@@ -208,7 +217,7 @@ public final class WebSocketUpgradeHandler {
             public void closed(Peer peer) {
                 device.phoneDisconnected(peer);
             }
-        });
+        }, protocol);
     }
 
     private CompletableFuture<Boolean> tokenWorks(String deviceTokenHash) {
@@ -259,7 +268,11 @@ public final class WebSocketUpgradeHandler {
     }
 
     /** The control socket of a page that shows one phone. The user must be allowed to enter the room of the phone. */
-    private CompletableFuture<Verdict> browserControl(String sessionToken, String deviceId) {
+    private CompletableFuture<Verdict> browserControl(String sessionToken, String deviceId, int protocol) {
+        // The page comes from this server, so another version means that it was open during an update.
+        if (protocol != Version.PROTOCOL) {
+            return CompletableFuture.completedFuture(refuse(CloseCode.WRONG_VERSION, "reload the page"));
+        }
         String tokenHash = Tokens.hash(sessionToken);
         return users.findSession(tokenHash).thenCompose(session -> {
             if (session.isEmpty()) {
@@ -295,7 +308,7 @@ public final class WebSocketUpgradeHandler {
                 logins.remove(peer);
                 device.browserDisconnected(browser);
             }
-        });
+        }, Version.PROTOCOL);
     }
 
     /**
@@ -340,6 +353,12 @@ public final class WebSocketUpgradeHandler {
     private static String bearerHash(HttpRequest request) {
         String header = request.headers().get(HttpHeaderNames.AUTHORIZATION, "");
         return Tokens.hash(header.startsWith("Bearer ") ? header.substring(7) : "");
+    }
+
+    /** The protocol version the peer speaks, or 0 if it names none. */
+    private static int protocol(QueryStringDecoder uri) {
+        String text = parameter(uri, "protocol");
+        return text.matches("\\d{1,6}") ? Integer.parseInt(text) : 0;
     }
 
     /** The first value of a query parameter, or an empty string. */

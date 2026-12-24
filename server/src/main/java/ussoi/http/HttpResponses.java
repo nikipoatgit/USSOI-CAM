@@ -15,6 +15,8 @@ import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.util.AttributeKey;
 
+import ussoi.Version;
+
 import java.nio.charset.StandardCharsets;
 
 /** Builds and sends HTTP responses, one request at a time. The methods may be called from any thread. */
@@ -51,6 +53,7 @@ final class HttpResponses {
     static FullHttpResponse json(ApiResponse apiResponse) {
         FullHttpResponse response = response(apiResponse.status(), "application/json",
                 apiResponse.body().toString().getBytes(StandardCharsets.UTF_8));
+        response.headers().set("X-USSOI-Version", Version.SERVER);  // tells an open page that the server was updated
         if (apiResponse.cookie() != null) response.headers().set(HttpHeaderNames.SET_COOKIE, apiResponse.cookie());
         return response;
     }

@@ -8,13 +8,12 @@ import io.netty.channel.WriteBufferWaterMark;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import ussoi.Version;
 import ussoi.device.Peer;
 import ussoi.v1.Envelope;
 
 /**
  * Turns frames into envelopes for a phone or a browser. {@code WebSocketUpgradeHandler} makes one for each control
- * socket and connects it to the session of the phone. A peer with another protocol version is closed.
+ * socket and connects it to the session of the phone, after it has checked the protocol version.
  */
 public final class ControlSocket extends SocketHandler {
     /**
@@ -50,10 +49,13 @@ public final class ControlSocket extends SocketHandler {
     private static final Logger log = LoggerFactory.getLogger(ControlSocket.class);
 
     private final Endpoint endpoint;
+    private final int protocol;
     private Peer peer;
 
-    public ControlSocket(Endpoint endpoint) {
+    /** @param protocol the version the peer has named when it connected; all its messages must carry the same */
+    public ControlSocket(Endpoint endpoint, int protocol) {
         this.endpoint = endpoint;
+        this.protocol = protocol;
     }
 
     @Override
@@ -73,9 +75,9 @@ public final class ControlSocket extends SocketHandler {
             peer.close(CloseCode.PROTOCOL_ERROR, "not a valid message");
             return;
         }
-        if (envelope.getProtocolVersion() != Version.PROTOCOL) {
+        if (envelope.getProtocolVersion() != protocol) {
             log.warn("closing a control socket with protocol version {}", envelope.getProtocolVersion());
-            peer.close(CloseCode.WRONG_VERSION, "this server speaks protocol version " + Version.PROTOCOL);
+            peer.close(CloseCode.WRONG_VERSION, "another protocol version than " + protocol);
             return;
         }
         endpoint.received(peer, envelope);

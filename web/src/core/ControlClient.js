@@ -4,7 +4,7 @@ import { OperatorError, fromProtoError } from './errors.js'
 import { log } from './log.js'
 import { StateMachine } from './StateMachine.js'
 
-/** Version of the messages. Every envelope carries it, and server and phone must have the same. */
+/** Version of the messages, as in proto/version.properties. The server takes only its own from a page. */
 export const PROTOCOL_VERSION = 3
 
 /** States of the control connection. */
@@ -176,11 +176,12 @@ export class ControlClient {
       log('error', COMPONENT, 'dropped a message that is not a valid envelope')
       return
     }
-    if (envelope.protocolVersion !== PROTOCOL_VERSION) {
+    const { body, requestId } = envelope
+    // Only the greeting counts: messages of a phone carry the version of its app, which may be older.
+    if (body.case === 'serverHello' && envelope.protocolVersion !== PROTOCOL_VERSION) {
       this.#refuse(CloseCode.WRONG_VERSION)
       return
     }
-    const { body, requestId } = envelope
     if (body.case === 'response') {
       this.#settle(requestId, (p) => this.#answer(p, body.value.result, requestId))
       return

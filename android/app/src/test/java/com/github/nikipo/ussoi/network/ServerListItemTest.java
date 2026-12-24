@@ -58,7 +58,7 @@ public class ServerListItemTest {
     @Test
     public void sameNameWithAnotherPortOrVersionIsAnotherServer() {
         assertEquals(3, ServerListItem.of(Arrays.asList(HOME, found("Home", "10.42.0.1:8081"),
-                new DiscoveredServer("Home", "10.42.0.2:8080", 2)), "", "").size());
+                new DiscoveredServer("Home", "10.42.0.2:8080", 2, 2)), "", "").size());
     }
 
     @Test
@@ -75,12 +75,15 @@ public class ServerListItemTest {
         assertTrue(server.isCompatible());
         assertFalse(DiscoveredServer.from("Home", hosts, 8080, protocol("2")).isCompatible());
         assertFalse(DiscoveredServer.from("Home", hosts, 8080, protocol("x")).isCompatible());
+        assertTrue("a newer server that still takes this app",
+                new DiscoveredServer("Home", "a", Protocol.VERSION + 2, Protocol.VERSION).isCompatible());
+        assertFalse(new DiscoveredServer("Home", "a", Protocol.VERSION + 2, Protocol.VERSION + 1).isCompatible());
         assertFalse(DiscoveredServer.from("Home", hosts, 8080, Collections.emptyMap()).isCompatible());
         assertNull(DiscoveredServer.from("Home", hosts.subList(0, 2), 8080, protocol("3")));
     }
 
     private static DiscoveredServer found(String name, String address) {
-        return new DiscoveredServer(name, address, Protocol.VERSION);
+        return new DiscoveredServer(name, address, Protocol.VERSION, Protocol.VERSION);
     }
 
     private static Map<String, byte[]> protocol(String value) {

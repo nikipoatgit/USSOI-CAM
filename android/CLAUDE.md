@@ -22,7 +22,8 @@ doxygen                        # website of the code comments, in build/docs/htm
 - `local.properties` with `sdk.dir` is required and gitignored.
 - Gradle's build cache and configuration cache are on.
 - Protobuf classes (`ussoi.v1.*`, javalite) are generated from `../proto` at build time. Do not commit them.
-- **The version is only in `app/build.gradle.kts`** (`versionName`, `versionCode` = major*10000 + minor*100 + patch). Code reads `BuildConfig.VERSION_NAME`. The protocol version is `control/Protocol.VERSION`.
+- **The versions come from `../proto/version.properties`** when the app is built (`versionCode` = major*10000 + minor*100 + patch). Code reads `BuildConfig.VERSION_NAME` and `control/Protocol.VERSION`. What they mean: "Versions" in `../proto/README.md`.
+- **What the phone has stored must stay readable after an update.** Never change the meaning or type of a key in `Settings`: use a new key. Never store the name of a constant from the code.
 - Minify is off. Turning R8 on will need keep rules for libwebrtc and protobuf-lite, and will drop the unused parts of Bouncy Castle (1.5 MB).
 - `VersionChecker` compares with the GitHub releases of this repo. Tag app releases `x.y.z`, for example `3.1.0`; tags starting with `server-` and prereleases are skipped.
 
@@ -67,7 +68,8 @@ Each is a plain class without Android code. Work is done through an `Effects` or
 IDLE -> AUTHENTICATING -> CONNECTING -> ONLINE
 AUTHENTICATING, CONNECTING, ONLINE -> BACKOFF        connection lost or failed; 1 to 30 s, then again
 ONLINE -> AUTHENTICATING                             4401 or 4404 after the server's greeting
-AUTHENTICATING, CONNECTING, ONLINE -> REJECTED       wrong password or version, or replaced (4409)
+AUTHENTICATING, CONNECTING, ONLINE -> BACKOFF        version does not fit (426, 4426); every minute
+AUTHENTICATING, CONNECTING, ONLINE -> REJECTED       wrong password, or replaced (4409)
 any -> STOPPING -> STOPPED
 ```
 

@@ -1,5 +1,6 @@
-import { Suspense, lazy } from 'react'
+import { Suspense } from 'react'
 import { TunnelState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
+import { lazyPart } from '../../ui/lazyPart.js'
 import ui from '../../ui/ui.module.css'
 import Details from './Details.jsx'
 import EventLog from './EventLog.jsx'
@@ -8,7 +9,7 @@ import Network from './Network.jsx'
 import Settings from './Settings.jsx'
 import Tunnels from './Tunnels.jsx'
 
-const MapView = lazy(() => import('./MapView.jsx'))
+const MapView = lazyPart(() => import('./MapView.jsx'))
 
 /** The tabs in their order, each with its component. */
 const TABS = { Settings, Network, Details, Tunnels, Log: EventLog, Map: Location }

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.protobuf)
@@ -7,6 +9,14 @@ plugins {
 // permissions. The code stays as the reference for an app of its own. The website has the same switch in core/features.js.
 val personalData = false
 
+// Only the version numbers are shared with the other parts, see proto/README.md.
+val versions = Properties().apply {
+    load(providers.fileContents(layout.projectDirectory.file("../../proto/version.properties")).asText.get().reader())
+}
+val release: String = versions.getProperty("release")
+val (major, minor, patch) = release.split(".").map(String::toInt)
+check(minor < 100 && patch < 100) { "versionCode has two digits each for minor and patch" }
+
 android {
     namespace = "com.github.nikipo.ussoi"
     compileSdk = 36
@@ -15,8 +25,9 @@ android {
         applicationId = "com.github.nikipo.ussoi"
         minSdk = 24
         targetSdk = 36
-        versionCode = 30000
-        versionName = "3.0.0"
+        versionCode = major * 10_000 + minor * 100 + patch
+        versionName = release
+        buildConfigField("int", "PROTOCOL_VERSION", versions.getProperty("protocol"))
         buildConfigField("boolean", "PERSONAL_DATA", "$personalData")
     }
 

@@ -1,5 +1,7 @@
 package com.github.nikipo.ussoi.control;
 
+import com.github.nikipo.ussoi.BuildConfig;
+
 import ussoi.v1.DeviceEvent;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
@@ -9,8 +11,8 @@ import ussoi.v1.Response;
 /** Shared pieces of the wire contract in proto/README.md: the version, and builders for common answers and events. */
 public final class Protocol {
 
-    /** The protocol version. App and server must have the same one. */
-    public static final int VERSION = 3;
+    /** The protocol version this app speaks. The server decides whether it still understands it. */
+    public static final int VERSION = BuildConfig.PROTOCOL_VERSION;
 
     private Protocol() {
     }

@@ -163,14 +163,14 @@ class ServerIntegrationTest {
     }
 
     private TestSocket phone(String token) throws Exception {
-        TestSocket phone = socket("/ws/device/control", "Authorization", "Bearer " + token);
+        TestSocket phone = socket("/ws/device/control?protocol=3", "Authorization", "Bearer " + token);
         phone.await(Envelope.BodyCase.SERVER_HELLO);
         phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setAppVersion("3.0.0").setIcePublicKey(bytes(phoneKey))));
         return phone;
     }
 
     private TestSocket browser(String cookie) {
-        return socket("/ws/browser/control?x=1&deviceId=" + DEVICE, "Cookie", cookie);
+        return socket("/ws/browser/control?x=1&protocol=3&deviceId=" + DEVICE, "Cookie", cookie);
     }
 
     private static Envelope.Builder request(String id, Request.Builder request) {
@@ -728,8 +728,22 @@ class ServerIntegrationTest {
         JsonNode key = key();
         assertEquals(200, phoneLogin(key, "room-password", 3).status);
         assertEquals(503, phoneLogin(key, "room-password", 3).status, "a challenge works once, and the phone retries");
-        assertEquals(4401, socket("/ws/device/control", "Authorization", "Bearer nonsense").closeCode());
-        assertEquals(4401, socket("/ws/device/control").closeCode());
+        assertEquals(4401, socket("/ws/device/control?protocol=3", "Authorization", "Bearer nonsense").closeCode());
+        assertEquals(4401, socket("/ws/device/control?protocol=3").closeCode());
+    }
+
+    @Test
+    void everyVersionGetsAClearAnswer() throws Exception {
+        for (int other : new int[]{2, 4}) {
+            Http login = phoneLogin("room-password", other);
+            assertEquals(426, login.status);
+            assertTrue(login.body.get("error").asText().endsWith(other == 2 ? "Update the app." : "Update the server."));
+            assertEquals(426, post("/api/auth/public-key", null, Map.of("protocolVersion", other)).status);
+            assertEquals(4426, socket("/ws/device/control?protocol=" + other, "Authorization", "Bearer " + phoneToken()).closeCode());
+            assertEquals(4426, socket("/ws/browser/control?deviceId=" + DEVICE + "&protocol=" + other, "Cookie", admin).closeCode());
+        }
+        assertEquals(200, post("/api/auth/public-key", null, Map.of("protocolVersion", 3)).status);
+        assertEquals(4426, socket("/ws/device/control", "Authorization", "Bearer " + phoneToken()).closeCode());
     }
 
     @Test
@@ -974,7 +988,7 @@ class ServerIntegrationTest {
     @Test
     void refusesOtherSitesAndGuessing() throws Exception {
         assertEquals(403, post("/api/auth/me", admin, Map.of(), "Origin", "https://evil.example").status);
-        assertThrows(Exception.class, () -> socket("/ws/browser/control?deviceId=" + DEVICE, "Cookie", admin, "Origin", "https://evil.example"));
+        assertThrows(Exception.class, () -> socket("/ws/browser/control?protocol=3&deviceId=" + DEVICE, "Cookie", admin, "Origin", "https://evil.example"));
         int status = 0;
         for (int i = 0; i < 11; i++) {
             status = postSealed("/api/auth/login", null, Map.of("userId", "admin", "password", "guess")).status;
@@ -1238,7 +1252,7 @@ class ServerIntegrationTest {
         assertTrue(page.await(Envelope.BodyCase.DEVICE_HELLO).getDeviceHello().getIcePublicKey().isEmpty());
         assertTrue(browser(admin).await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getDeviceHello().getIcePublicKey().isEmpty());
 
-        TestSocket phone = socket("/ws/device/control", "Authorization", "Bearer " + token);
+        TestSocket phone = socket("/ws/device/control?protocol=3", "Authorization", "Bearer " + token);
         phone.await(Envelope.BodyCase.SERVER_HELLO);
         assertEquals("The phone is still connecting. Try again.", refused(page, "1", request(start("auto"))).getMessage());
 

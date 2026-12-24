@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ussoi.Version;
 import ussoi.auth.Challenges;
 import ussoi.auth.Passwords;
 import ussoi.auth.RateLimiter;
@@ -43,14 +44,29 @@ public final class SealedRequests {
         routes.open("/api/auth/public-key", this::key);
     }
 
-    /** Answers with the public key and a new challenge. At most 60 a minute for each address. */
+    /**
+     * Answers with the public key and a new challenge. At most 60 a minute for each address. An app says its version
+     * here already, so that it gets a clear answer even if the encryption has changed.
+     */
     private CompletableFuture<ApiResponse> key(ApiRequest request) {
         if (!keyLimit.tryAcquire(request.client().address())) {
             log.warn("too many requests for the key from {}", request.client().address());
             throw new ApiException(429, "Too many attempts. Wait a minute and try again.");
         }
+        if (request.body().has("protocolVersion")) {
+            requireAppVersion(request);
+        }
         return CompletableFuture.completedFuture(ApiResponse.of(ApiResponse.object()
                 .put("publicKey", box.publicKey()).put("challenge", challenges.issue())));
+    }
+
+    /** Refuses an app whose messages this server does not understand, with status 426. */
+    static void requireAppVersion(ApiRequest request) {
+        int protocol = request.body().path("protocolVersion").asInt();
+        String problem = Version.problemWithApp(protocol);
+        if (problem == null) return;
+        log.warn("a phone at {} with protocol version {} was refused: {}", request.client().address(), protocol, problem);
+        throw new ApiException(426, problem);
     }
 
     /**

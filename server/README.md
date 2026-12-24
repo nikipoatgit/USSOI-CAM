@@ -203,4 +203,8 @@ The command log of the phone keeps who looked at the files and which were downlo
 
 Stop the server and copy the `data` folder. It holds the accounts, rooms, tunnel addresses and TURN passwords, so keep the copy private. A database of version 2 is not taken over: it is renamed to `users.db.v2-backup`, and you start with an empty one.
 
-Server, app and web interface must have the same version. For developers: [CLAUDE.md](CLAUDE.md) and [../proto/README.md](../proto/README.md).
+**Update the server first, then the phones.** A newer server also works with apps that are a little older; if not, the phone says which side to update and connects by itself afterwards. Pages that were open during the update show *Reload to update*.
+
+If a new version changes the database, the server first copies it to `data/ussoi-schema-N.db`. To go back to the version before, stop the server, delete `ussoi.db`, `ussoi.db-wal` and `ussoi.db-shm`, rename the copy to `ussoi.db` and start the old server. What was saved after the update is then lost. The copy is as private as the database, and is deleted after 30 days.
+
+For developers: [CLAUDE.md](CLAUDE.md) and [../proto/README.md](../proto/README.md).

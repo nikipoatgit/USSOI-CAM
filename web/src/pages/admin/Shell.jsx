@@ -1,10 +1,11 @@
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { phoneName } from '../../core/format.js'
 import ApiForm from '../../ui/ApiForm.jsx'
+import { lazyPart } from '../../ui/lazyPart.js'
 import { Button, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 
-const Terminal = lazy(() => import('./Terminal.jsx'))
+const Terminal = lazyPart(() => import('./Terminal.jsx'))
 
 /**
  * A shell on one phone. The password is asked for each one. The terminal loads only after that.

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useParams } from 'react-router-dom'
 import { socketUrl } from '../../api.js'
-import { CloseCode, Link } from '../../core/ControlClient.js'
+import { CloseCode, Link, PROTOCOL_VERSION } from '../../core/ControlClient.js'
 import { DeviceModel } from '../../core/DeviceModel.js'
 import { controlReasons } from '../../core/controlReasons.js'
 import { Session } from '../../core/StreamSession.js'
@@ -41,7 +41,7 @@ export default function DevicePage() {
  */
 function Device({ deviceId }) {
   const { recheck } = useUser()
-  const [model] = useState(() => new DeviceModel({ url: socketUrl('/ws/browser/control', { deviceId }) }))
+  const [model] = useState(() => new DeviceModel({ url: socketUrl('/ws/browser/control', { deviceId, protocol: PROTOCOL_VERSION }) }))
   const view = useSyncExternalStore(model.subscribe, model.getView)
   const { data: rooms } = useApi('/api/rooms/list')
   const [tab, setTab] = useState(null)

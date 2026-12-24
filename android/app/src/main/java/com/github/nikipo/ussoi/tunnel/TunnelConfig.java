@@ -1,5 +1,7 @@
 package com.github.nikipo.ussoi.tunnel;
 
+import com.github.nikipo.ussoi.logging.AppLog;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -14,6 +16,10 @@ import ussoi.v1.TunnelState;
  * The settings screen makes them and {@code Settings} keeps the list as JSON. It never changes once made.
  */
 public final class TunnelConfig {
+
+    /** How the kind is saved. Never change these: phones have them stored. */
+    private static final String USB = "KIND_USB";
+    private static final String BLUETOOTH = "KIND_BLUETOOTH";
 
     /** "bt-" and the address without colons, or "usb-N". The server and the browser use it to name the tunnel. */
     public final String id;
@@ -77,7 +83,7 @@ public final class TunnelConfig {
                 array.put(new JSONObject()
                         .put("id", t.id)
                         .put("name", t.name)
-                        .put("kind", t.kind.name())
+                        .put("kind", t.kind == TunnelState.Kind.KIND_USB ? USB : BLUETOOTH)
                         .put("address", t.address)
                         .put("vendorId", t.vendorId)
                         .put("productId", t.productId)
@@ -91,25 +97,41 @@ public final class TunnelConfig {
     }
 
     /**
-     * Reads what {@link #listToJson} wrote.
+     * Reads what {@link #listToJson} wrote, also in another version of the app. A device that cannot be read is left
+     * out, so that the others still work.
      *
      * @return a new list that the caller may change
-     * @throws IllegalStateException if the text is damaged
      */
     public static List<TunnelConfig> listFromJson(String json) {
         List<TunnelConfig> tunnels = new ArrayList<>();
+        JSONArray array;
         try {
-            JSONArray array = new JSONArray(json);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject o = array.getJSONObject(i);
-                tunnels.add(new TunnelConfig(o.getString("id"), o.getString("name"),
-                        TunnelState.Kind.valueOf(o.getString("kind")), o.getString("address"),
-                        o.getInt("vendorId"), o.getInt("productId"), o.getString("serialNumber"),
-                        o.getInt("baudRate")));
-            }
-            return tunnels;
+            array = new JSONArray(json);
         } catch (JSONException e) {
-            throw new IllegalStateException("The saved tunnel list is damaged", e);
+            AppLog.e("tunnel", "The saved serial devices cannot be read", e);
+            return tunnels;
+        }
+        for (int i = 0; i < array.length(); i++) {
+            try {
+                JSONObject o = array.getJSONObject(i);
+                tunnels.add(new TunnelConfig(o.getString("id"), o.getString("name"), kindOf(o.getString("kind")),
+                        o.getString("address"), o.getInt("vendorId"), o.getInt("productId"),
+                        o.getString("serialNumber"), o.getInt("baudRate")));
+            } catch (JSONException e) {
+                AppLog.w("tunnel", "A saved serial device cannot be read and is left out: " + e.getMessage());
+            }
+        }
+        return tunnels;
+    }
+
+    private static TunnelState.Kind kindOf(String saved) throws JSONException {
+        switch (saved) {
+            case USB:
+                return TunnelState.Kind.KIND_USB;
+            case BLUETOOTH:
+                return TunnelState.Kind.KIND_BLUETOOTH;
+            default:
+                throw new JSONException("unknown kind " + saved);
         }
     }
 }

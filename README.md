@@ -11,7 +11,7 @@ Gives remote access to an Android phone: its camera, telemetry and serial device
 
 To read about the code, run `doxygen` in `android/` or `server/`, or `npm run docs` in `web/`. Each makes a website from the comments in the code.
 
-To start, set up the [ground station](server/README.md), then the [phone app](android/README.md). Both must have the same version.
+To start, set up the [ground station](server/README.md), then the [phone app](android/README.md). When you update, update the ground station first.
 
 Releases are on the [Releases page](https://github.com/nikipoatgit/USSOI-CAM/releases). Those of the ground station are tagged `server-x.y.z`; the others are the app.
 

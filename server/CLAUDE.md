@@ -26,7 +26,7 @@ Java root: `src/main/java/ussoi/`
 |---|---|
 | `Main`, `Server` | Start and stop. `Server` builds every object and passes it by constructor; there are no singletons |
 | `Config` | `server.properties` plus `USSOI_*` variables. All problems are reported together; unknown keys are errors, and so is a `web.root` that would publish the database, TLS key or config file |
-| `Version` | Server version (filled in from `build.gradle`) and `PROTOCOL` |
+| `Version` | The versions from `../proto/version.properties`, and which apps the server takes |
 | `http/HttpHandler` | Last handler of an HTTP connection: `/healthz`, redirect, origin check, then sockets, API or files |
 | `http/Routes` | The `/api` table: session and role check, errors to JSON |
 | `http/ConnectionLimit`, `http/RequestDeadline` | At most 2,000 connections, 100 from one address (loopback excepted), and 15 s for a request to arrive |
@@ -37,7 +37,7 @@ Java root: `src/main/java/ussoi/`
 | `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `SavedDataApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
-| `ws/ControlSocket` | Frames to `Envelope`; checks the protocol version |
+| `ws/ControlSocket` | Frames to `Envelope`. The protocol version is checked before, in `WebSocketUpgradeHandler` |
 | `ws/LoginSocketRegistry` | Closes browser sockets when their login ends |
 | `device/DeviceSession` | One phone and its browsers: requests, pushes, signalling, stream owner |
 | `device/DeviceRegistry`, `CommandFormatter` | The live sessions; what a command asked for, in words for the log |
@@ -144,7 +144,8 @@ flowchart LR
 - `events` stores a command under the name of its request in the schema, except `open_browse_session`, which is stored as `open_browse` like in older entries (`DeviceSession.commandName`).
 - `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 2.5 MB a day for a phone that is always online. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates, serial data and downloaded files are never stored; that a phone was looked at, and the path of a download, are.
 - `telemetry` and `saved_items` name a phone by its number in `device_numbers`, given at its first login and never used again, because the long `device_id` in each row took more space than the reading.
-- After a migration of an existing database the server gives the free space back once (`VACUUM`). An older server refuses a migrated database, so copy `data/` before an update.
+- After a migration of an existing database the server gives the free space back once (`VACUUM`). Before that it copies the database to `ussoi-schema-N.db`, for its owner only, and deletes the copy after 30 days, because deleted passwords are still in it. All missing migrations run in one transaction. An older server refuses a migrated database.
+- **Never change an entry of `MIGRATIONS` that was used**; add a new one. `DatabaseTest` has a fingerprint of each.
 - `saved_lists` and `saved_items` (`SavedDataStore`) hold what admins have seen of a phone, as plain protobuf. No time limit: it goes when an admin deletes it or the phone is removed. The log settings do not touch it. A save needs no answer before the message goes on to the browser, because the database thread runs it before anything asked for later. At most 2,000 folders per phone, and no list over 8 MB.
 - A room is known by its random `room_key`. `room_id` is what people type on the phone; ID and name are unique, passwords need not be.
 - Which rooms a user may enter is in `users.all_rooms` and `user_rooms`. `DeviceStore.allowed` is the only check: anything a user does with a phone gets it from `deviceOf`.

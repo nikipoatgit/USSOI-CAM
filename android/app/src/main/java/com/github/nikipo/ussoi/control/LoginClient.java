@@ -36,6 +36,9 @@ final class LoginClient {
         /** Trying again with the same settings cannot work. */
         void onRefused(String reason);
 
+        /** App and server do not work together until one of them is updated. */
+        void onWrongVersion(String reason);
+
         /** It did not work this time, but a later try may. */
         void onFailed(String reason);
     }
@@ -90,7 +93,13 @@ final class LoginClient {
 
         /** First step: asks for the server's public key and a challenge. */
         void fetchKey() {
-            post(config.server.publicKeyUrl(), new JSONObject(), this::sendCredentials);
+            try {
+                // The server checks the version here already, in case it encrypts in another way by now.
+                post(config.server.publicKeyUrl(), new JSONObject().put("protocolVersion", Protocol.VERSION),
+                        this::sendCredentials);
+            } catch (JSONException e) {
+                throw new IllegalStateException(e);
+            }
         }
 
         /** Second step: sends the encrypted credentials. The challenge in {@code key} works once. */
@@ -145,13 +154,13 @@ final class LoginClient {
             if (!cancelled) listener.onFailed(NetworkErrors.describe(error));
         }
 
-        /** Tells apart what cannot work again (401 and 426) from what may work later. */
+        /** Tells apart a refusal (401), a wrong version (426) and what may work later. */
         private void reportHttpError(Response response, String body) {
             int status = response.code();
             if (status == 401) {
                 listener.onRefused(serverMessage(body, "The room or password is wrong."));
             } else if (status == 426) {
-                listener.onRefused(serverMessage(body, "The app and the server have different versions."));
+                listener.onWrongVersion(serverMessage(body, "The app and the server have different versions."));
             } else if (status == 429) {
                 listener.onFailed("Too many login attempts. The app waits and tries again.");
             } else if (response.isRedirect()) {

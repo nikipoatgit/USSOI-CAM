@@ -34,7 +34,8 @@ final class MdnsAnnouncement implements Announcement {
         dns = JmDNS.create(InetAddress.getByAddress(host, address.getAddress()), host);
         try {
             dns.registerService(ServiceInfo.create(TYPE, name, port, 0, 0,
-                    Map.of("protocol", String.valueOf(Version.PROTOCOL), "version", Version.SERVER)));
+                    Map.of("protocol", String.valueOf(Version.PROTOCOL),
+                            "oldestProtocol", String.valueOf(Version.OLDEST_PROTOCOL), "version", Version.SERVER)));
         } catch (IOException | RuntimeException e) {
             dns.close();
             throw e;

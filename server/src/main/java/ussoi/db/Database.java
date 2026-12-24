@@ -4,14 +4,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -151,6 +155,9 @@ public final class Database implements AutoCloseable {
             ALTER TABLE devices ADD COLUMN android_id TEXT;
             """);
 
+    private static final String BACKUP = "ussoi-schema-";
+    private static final Duration KEEP_BACKUP = Duration.ofDays(30);
+
     /** SQL to run on the database thread. Do not keep the connection after the work is done. */
     @FunctionalInterface
     public interface Work<T> {
@@ -162,7 +169,8 @@ public final class Database implements AutoCloseable {
     private Connection connection;
 
     /**
-     * Opens the file and brings its schema up to date. Called once, before the server accepts anyone.
+     * Opens the file and brings its schema up to date, after a copy of the old one. Called once, before the server
+     * accepts anyone.
      *
      * @param dataDir folder of {@code ussoi.db}; it is created, readable only by its owner, if it is missing
      * @throws SQLException also if a newer server has written the database
@@ -177,7 +185,8 @@ public final class Database implements AutoCloseable {
             st.execute("PRAGMA foreign_keys=ON");
             st.execute("PRAGMA secure_delete=ON");  // a removed TURN password must not stay in the file
         }
-        if (migrate()) compact();
+        deleteOldBackups(dataDir);
+        if (migrate(dataDir)) compact();
         forgetDeleted(connection);
     }
 
@@ -258,37 +267,73 @@ public final class Database implements AutoCloseable {
     }
 
     /**
-     * Runs the missing entries of {@link #MIGRATIONS}, each in its own transaction.
+     * Runs the missing entries of {@link #MIGRATIONS} in one transaction, so that a failure leaves the old schema. An
+     * existing database is copied before.
      *
      * @return true if a database that was there before has changed
      */
-    private boolean migrate() throws SQLException {
+    private boolean migrate(Path dataDir) throws IOException, SQLException {
         int version;
         try (Statement st = connection.createStatement(); ResultSet rs = st.executeQuery("PRAGMA user_version")) {
             version = rs.getInt(1);
         }
         if (version > MIGRATIONS.size()) {
             throw new SQLException("The database was written by a newer server (schema " + version
-                    + "). Update the server or use another data.dir.");
+                    + ", this one knows " + MIGRATIONS.size() + "). Update the server, or go back to a copy: "
+                    + "server/README.md, \"Backup and update\".");
         }
-        boolean changes = version > 0 && version < MIGRATIONS.size();
-        for (; version < MIGRATIONS.size(); version++) {
-            connection.setAutoCommit(false);
-            try (Statement st = connection.createStatement()) {
-                for (String sql : MIGRATIONS.get(version).split(";")) {
+        if (version == MIGRATIONS.size()) return false;
+        boolean changes = version > 0;
+        if (changes) backUp(dataDir, version);
+        connection.setAutoCommit(false);
+        try (Statement st = connection.createStatement()) {
+            for (String migration : MIGRATIONS.subList(version, MIGRATIONS.size())) {
+                for (String sql : migration.split(";")) {
                     if (!sql.isBlank()) st.execute(sql);
                 }
-                st.execute("PRAGMA user_version=" + (version + 1));
-                connection.commit();
-            } catch (SQLException e) {
-                connection.rollback();
-                throw e;
-            } finally {
-                connection.setAutoCommit(true);
             }
-            log.info("database schema is now version {}", version + 1);
+            st.execute("PRAGMA user_version=" + MIGRATIONS.size());
+            connection.commit();
+        } catch (SQLException e) {
+            connection.rollback();
+            throw e;
+        } finally {
+            connection.setAutoCommit(true);
         }
+        log.info("database schema went from version {} to {}", version, MIGRATIONS.size());
         return changes;
+    }
+
+    /**
+     * Copies the whole database to {@code ussoi-schema-N.db}, where N is its schema version, for going back to an older
+     * server. Without the copy there is no migration, so a full disk stops the start.
+     */
+    private void backUp(Path dataDir, int version) throws IOException, SQLException {
+        Path copy = dataDir.resolve(BACKUP + version + ".db");
+        Files.deleteIfExists(copy);
+        // Made here, so that it is private from the start. SQLite accepts an empty file.
+        if (dataDir.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.createFile(copy, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        }
+        try (PreparedStatement st = connection.prepareStatement("VACUUM INTO ?")) {
+            st.setString(1, copy.toString());
+            st.execute();
+        } catch (SQLException e) {
+            Files.deleteIfExists(copy);
+            throw new SQLException("The database needs an update, but it could not be copied before: " + e.getMessage(), e);
+        }
+        log.info("copied the database to {} before updating it", copy.getFileName());
+    }
+
+    /** Deletes the copies of {@link #backUp} after {@link #KEEP_BACKUP}, because they still hold deleted passwords. */
+    private static void deleteOldBackups(Path dataDir) throws IOException {
+        try (DirectoryStream<Path> copies = Files.newDirectoryStream(dataDir, BACKUP + "*.db")) {
+            for (Path copy : copies) {
+                if (Files.getLastModifiedTime(copy).toInstant().isAfter(Instant.now().minus(KEEP_BACKUP))) continue;
+                Files.delete(copy);
+                log.info("deleted the old copy {}", copy.getFileName());
+            }
+        }
     }
 
     /** Creates the folder for its owner only, where the file system can do that. An existing one stays as it is. */

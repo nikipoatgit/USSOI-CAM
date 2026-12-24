@@ -19,7 +19,7 @@ public final class CloseCode {
     public static final int HEARTBEAT_LOST = 4408;
     /** A newer socket took the place of this one. */
     public static final int REPLACED = 4409;
-    /** The peer uses another {@link ussoi.Version#PROTOCOL}. */
+    /** The peer speaks a version of the messages that this server does not, see {@link ussoi.Version}. */
     public static final int WRONG_VERSION = 4426;
 
     private CloseCode() {}
