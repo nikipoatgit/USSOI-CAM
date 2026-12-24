@@ -3,6 +3,10 @@ plugins {
     alias(libs.plugins.protobuf)
 }
 
+// Messages, notifications and contacts for an admin. Off: this app does not have them, neither their switches nor their
+// permissions. The code stays as the reference for an app of its own. The website has the same switch in core/features.js.
+val personalData = false
+
 android {
     namespace = "com.github.nikipo.ussoi"
     compileSdk = 36
@@ -13,6 +17,7 @@ android {
         targetSdk = 36
         versionCode = 30000
         versionName = "3.0.0"
+        buildConfigField("boolean", "PERSONAL_DATA", "$personalData")
     }
 
     buildTypes {
@@ -43,6 +48,12 @@ android {
         (this as ExtensionAware).extensions.configure<SourceDirectorySet>("proto") {
             srcDir("../../proto")
         }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        if (personalData) variant.sources.manifests.addStaticManifestFile("src/personalData/AndroidManifest.xml")
     }
 }
 

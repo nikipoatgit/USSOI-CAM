@@ -256,6 +256,7 @@ public final class SettingsActivity extends AppCompatActivity {
 
     /** A switch, and below it what Android still has to allow. */
     private void addShare(Settings.Shared what, int name, int need, int why, Runnable ask) {
+        if (!what.exists) return;
         RowShareBinding row = RowShareBinding.inflate(getLayoutInflater(), view.shares, true);
         shares.put(what, row);
         row.allow.setSaveEnabled(false);

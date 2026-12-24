@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { DATA_NAME } from '../../core/features.js'
 import { ago, phoneName } from '../../core/format.js'
 import { useApi, useRemove } from '../../hooks.js'
 import { Button, ErrorText, State } from '../../ui/ui.jsx'
@@ -39,8 +40,8 @@ export default function Phones() {
             {device.online ? <State tone="good">Online</State> : <span className={ui.muted}>Offline</span>}
             <span className={ui.rowActions}>
               {device.online && (
-                <Button kind="plain" aria-label={`Data of ${device.name || device.deviceId}`} onClick={() => setDataOf(device)}>
-                  Data
+                <Button kind="plain" aria-label={`${DATA_NAME} of ${device.name || device.deviceId}`} onClick={() => setDataOf(device)}>
+                  {DATA_NAME}
                 </Button>
               )}
               {device.online && (

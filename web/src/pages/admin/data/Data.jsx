@@ -1,5 +1,6 @@
 import { Suspense, lazy, useState } from 'react'
 import { api } from '../../../api.js'
+import { DATA_NAME, PERSONAL_DATA } from '../../../core/features.js'
 import { phoneName } from '../../../core/format.js'
 import ApiForm from '../../../ui/ApiForm.jsx'
 import { Button, ErrorText, Field } from '../../../ui/ui.jsx'
@@ -7,13 +8,14 @@ import ui from '../../../ui/ui.module.css'
 
 const Browser = lazy(() => import('./Browser.jsx'))
 
-/** Files, messages, notifications and contacts of one phone. The password holds until this is closed. */
+/** Files of one phone, and with PERSONAL_DATA its messages, notifications and contacts. The password holds until this is closed. */
 export default function Data({ device, onClose }) {
   // { browseId, problem }, where the problem is why the phone did not open it.
   const [opened, setOpened] = useState(null)
   const [failed, setFailed] = useState(null)
   const forget = async () => {
-    if (!window.confirm('Delete everything that was saved from this phone? Messages and notifications that are no longer on the phone are lost.')) return
+    const lost = PERSONAL_DATA ? ' Messages and notifications that are no longer on the phone are lost.' : ''
+    if (!window.confirm(`Delete everything that was saved from this phone?${lost}`)) return
     try {
       await api('/api/admin/browse/forget', { browseId: opened.browseId })
       onClose()
@@ -24,7 +26,9 @@ export default function Data({ device, onClose }) {
   return (
     <>
       <div className={ui.pageHead}>
-        <h2>Data of {phoneName(device)}</h2>
+        <h2>
+          {DATA_NAME} of {phoneName(device)}
+        </h2>
         {opened && (
           <span className={ui.actions}>
             <Button kind="plain" onClick={forget}>
@@ -44,7 +48,7 @@ export default function Data({ device, onClose }) {
         </Suspense>
       ) : (
         <ApiForm
-          label="Open data"
+          label={`Open ${DATA_NAME.toLowerCase()}`}
           path="/api/admin/browse/open"
           fixed={{ deviceId: device.deviceId }}
           onDone={setOpened}

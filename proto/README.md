@@ -166,6 +166,8 @@ An admin can run commands on a phone whose user has turned on *Allow remote shel
 
 ## Files, messages, notifications and contacts
 
+The apps of this repository are built with files only: messages, notifications and contacts are always `STATE_OFF`, and the website does not show them. The contract and the server still have them.
+
 An admin can look at these on a phone and download files and folders. Nothing can be changed, sent or deleted. The user of the phone allows each of the four with its own switch in the app; all are off by default.
 
 **Opening**

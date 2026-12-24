@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { socketUrl } from '../../../api.js'
 import { BrowseClient } from '../../../core/BrowseClient.js'
 import { accessProblem, isReady } from '../../../core/browse.js'
+import { PERSONAL_DATA } from '../../../core/features.js'
 import { Button, ErrorText } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
 import Contacts from './Contacts.jsx'
@@ -9,7 +10,7 @@ import Files from './Files.jsx'
 import Messages from './Messages.jsx'
 import Notifications from './Notifications.jsx'
 
-const TABS = { Files, Messages, Notifications, Contacts }
+const TABS = PERSONAL_DATA ? { Files, Messages, Notifications, Contacts } : { Files }
 
 export default function Browser({ browseId, problem, onAgain }) {
   const [client, setClient] = useState(null)
@@ -62,13 +63,15 @@ function Tabs({ client, browseId, ended }) {
   }
   return (
     <>
-      <nav className={ui.tabs} aria-label="Data">
-        {Object.keys(TABS).map((name) => (
-          <button key={name} type="button" className={ui.tab} aria-pressed={name === tab} onClick={() => open(name)}>
-            {name}
-          </button>
-        ))}
-      </nav>
+      {PERSONAL_DATA && (
+        <nav className={ui.tabs} aria-label="Data">
+          {Object.keys(TABS).map((name) => (
+            <button key={name} type="button" className={ui.tab} aria-pressed={name === tab} onClick={() => open(name)}>
+              {name}
+            </button>
+          ))}
+        </nav>
+      )}
       {opened.map((name) => {
         const Tab = TABS[name]
         const state = access?.[name.toLowerCase()]

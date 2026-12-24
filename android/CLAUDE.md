@@ -120,6 +120,7 @@ any -> CLOSED                                        stop
 - The native library is built for 4 KB memory pages. On a phone with 16 KB pages the shell may refuse to start, with an error; everything else works.
 
 **Files, messages, notifications and contacts** (`browse/`)
+- Only files are in this app. The rest is off with `personalData` in `app/build.gradle.kts`: `Settings.isShared` is then always false, the switches are left out, and the permissions and the listener, which are in `src/personalData/AndroidManifest.xml`, are not in the app. Keep the code, and build once with `true` after changing it.
 - Read only. `Settings.Shared` has one switch for each, off by default, asked every 500 ms while a session or download is open. The Android permission is asked for only when the switch is on.
 - A session ends with the control connection; downloads go on and end with the switch, the service or their own socket. An empty frame is sent only when nothing is missing: a failed download just loses its socket.
 - `SharedFiles.resolve` is the only way from a path of the browser to a file. It checks the real path, after links, and leaves out this app's own folder.

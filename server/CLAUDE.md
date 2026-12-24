@@ -44,7 +44,7 @@ Java root: `src/main/java/ussoi/`
 | `tunnel/` | Raw serial relay with its state machine and backpressure |
 | `relay/` | `Relay` joins a socket of a phone to one of an admin, with backpressure; `Relays` keeps those of one kind, one per phone, ids used once; `RelaySocket` is an end of one, or of a download |
 | `shell/` | Remote shells: `Shell` (a relay), `TypedLines` (lines for the command log) |
-| `browse/` | Files, messages, notifications and contacts: `Browse` (a relay that saves what the phone answers), `Visits` (who gave the password), `Download` (from the socket of the phone to the HTTP answer), `Downloads` |
+| `browse/` | Files, messages, notifications and contacts (the apps now have only files, the server still knows all): `Browse` (a relay that saves what the phone answers), `Visits` (who gave the password), `Download` (from the socket of the phone to the HTTP answer), `Downloads` |
 | `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
 | `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore` (rooms, phones, tunnels), `SettingsStore`, `EventLog`, `TelemetryLog`, `PhoneData` (what admins have seen of a phone) |
 

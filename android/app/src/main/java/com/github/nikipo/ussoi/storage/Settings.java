@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
 
+import com.github.nikipo.ussoi.BuildConfig;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.tunnel.TunnelConfig;
 
@@ -43,14 +44,20 @@ public final class Settings {
     private static final String WAS_RUNNING = "was_running";
     private static final String ASKED_PERMISSIONS = "asked_permissions";
 
-    /** What an admin may look at. */
+    /** What an admin may look at. Only files, unless the app was built with personal data. */
     public enum Shared {
-        FILES("share_files"), MESSAGES("share_messages"), NOTIFICATIONS("share_notifications"), CONTACTS("share_contacts");
+        FILES("share_files", true),
+        MESSAGES("share_messages", BuildConfig.PERSONAL_DATA),
+        NOTIFICATIONS("share_notifications", BuildConfig.PERSONAL_DATA),
+        CONTACTS("share_contacts", BuildConfig.PERSONAL_DATA);
 
         private final String key;
+        /** False if this app does not offer it at all. */
+        public final boolean exists;
 
-        Shared(String key) {
+        Shared(String key, boolean exists) {
             this.key = key;
+            this.exists = exists;
         }
     }
 
@@ -237,7 +244,7 @@ public final class Settings {
 
     /** Off until the user of this phone allows it. Counts at once, also for a running session. */
     public boolean isShared(Shared what) {
-        return shared.get(what).isOn();
+        return what.exists && shared.get(what).isOn();
     }
 
     public void setShared(Shared what, boolean on) {
