@@ -1,0 +1,16 @@
+#!/bin/sh
+# After installing or updating. jpackage's own script needs a desktop and fails on a server without one.
+set -e
+
+if [ "$1" = configure ]; then
+    files=/opt/ussoi/lib/app/linux
+    install -D -m 644 "$files/ussoi.desktop" /usr/share/applications/ussoi.desktop
+    install -D -m 644 "$files/ussoi.service" /lib/systemd/system/ussoi.service
+    if ! getent passwd ussoi > /dev/null; then
+        useradd --system --user-group --home-dir /var/lib/ussoi --no-create-home --shell /usr/sbin/nologin ussoi
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        systemctl try-restart ussoi.service  # only if it runs, so an update takes effect
+    fi
+fi

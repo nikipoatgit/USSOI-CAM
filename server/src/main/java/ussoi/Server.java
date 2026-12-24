@@ -62,6 +62,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -260,14 +262,29 @@ public final class Server implements AutoCloseable {
     }
 
     /** Creates the user "admin" with a random password if there is no user yet. */
-    private void createFirstAdmin(UserStore users) {
+    private void createFirstAdmin(UserStore users) throws IOException {
         if (!users.isEmpty().join()) return;
         String password = Tokens.random(12);
         String hash = passwords.hash(password).join();
+        Path file = InstalledApp.firstPasswordFile(System.getenv());
+        // Before the user is added: if this fails, the next start tries again with a new password.
+        if (file != null) savePrivately(file, "User: admin\nPassword: " + password + "\n");
         users.add(new UserStore.User("admin", "Administrator", Role.ADMIN, System.currentTimeMillis(), hash),
                 UserStore.Rooms.ALL).join();
+        if (file != null) {
+            System.out.println("First start. The password of the user \"admin\" is in " + file
+                    + ". Change it on the admin page and delete the file.");
+            return;
+        }
         // Printed, not logged, so it does not end up in a log file.
         System.out.println("\n  First start. Log in with user \"admin\" and password \"" + password
                 + "\"\n  It is shown only once. Change it on the admin page.\n");
+    }
+
+    /** Writes a new file that only this user can read. For Linux and macOS. */
+    private static void savePrivately(Path file, String text) throws IOException {
+        Files.deleteIfExists(file);
+        Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Files.writeString(file, text);
     }
 }

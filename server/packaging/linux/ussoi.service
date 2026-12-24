@@ -1,0 +1,30 @@
+# Runs the ground station all the time, for a computer without a screen. Off until somebody turns it on:
+#   sudo systemctl enable --now ussoi
+[Unit]
+Description=USSOI ground station
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ussoi
+Group=ussoi
+# Settings and data are in /var/lib/ussoi. The server gets the path as $STATE_DIRECTORY.
+StateDirectory=ussoi
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/ussoi
+ExecStart=/opt/ussoi/bin/ussoi
+Restart=on-failure
+RestartSec=5
+# 2 means that the settings are wrong: trying again does not help. 143 is a normal stop of Java.
+RestartPreventExitStatus=2
+SuccessExitStatus=143
+# Ports below 1024, for a server with its own certificate.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Before removing. An update leaves the service as it is.
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl disable --now ussoi.service
+fi

@@ -67,7 +67,7 @@ You need a domain that points to the VPS, for example `gs.example.com`, and thes
    ice.turn.secret=<the secret>
    ```
 
-4. Start it. The account that runs it must be allowed to read the certificate and to use ports below 1024. With systemd, a dedicated user gets the second right from `AmbientCapabilities=CAP_NET_BIND_SERVICE`.
+4. Start it. The account that runs it must be allowed to read the certificate and to use ports below 1024. The [service of the `.deb`](start.md#always-on-on-a-linux-server-or-virtual-machine) may use these ports; its user is `ussoi`, which you must allow to read the certificate. With a systemd unit of your own, a dedicated user gets that right from `AmbientCapabilities=CAP_NET_BIND_SERVICE`.
 
 The phone uses `https://gs.example.com`. Restart the server after each certificate renewal.
 

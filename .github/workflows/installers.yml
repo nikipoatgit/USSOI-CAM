@@ -1,0 +1,102 @@
+# Builds the installers of the ground station and tests that each one installs and starts.
+# A tag server-x.y.z also puts them in a draft release, which a person checks and publishes.
+name: Ground station installers
+
+on:
+  push:
+    tags: ["server-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu there is, because a package does not run on systems older than the one it was built on.
+          - { name: linux, os: ubuntu-22.04 }
+          - { name: windows, os: windows-2022 }  # has WiX 3, which jpackage of Java 21 needs
+          - { name: mac-apple-silicon, os: macos-15 }
+          - { name: mac-intel, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: server
+    steps:
+      - name: Keep line endings
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Tag and version must fit
+        if: github.ref_type == 'tag'
+        run: grep -qxF "release=${GITHUB_REF_NAME#server-}" ../proto/version.properties
+
+      - name: Tests
+        if: matrix.name == 'linux'
+        run: ./gradlew test
+      - name: Build
+        run: ./gradlew installer
+
+      - name: Install and start (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ./build/installer/*.deb
+          packaging/smoke-test.sh /opt/ussoi/bin/ussoi
+          sudo packaging/linux/service-test.sh
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item build/installer/*.exe
+          $result = Start-Process $setup -ArgumentList '/quiet', '/norestart' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "The installer ended with $($result.ExitCode)" }
+      - name: Start (Windows)
+        if: runner.os == 'Windows'
+        run: packaging/smoke-test.sh "/c/Program Files/USSOI/USSOI.exe"
+      - name: Install and start (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach build/installer/*.dmg -mountpoint /tmp/ussoi -nobrowse
+          cp -R /tmp/ussoi/USSOI.app /Applications/
+          hdiutil detach /tmp/ussoi
+          packaging/smoke-test.sh /Applications/USSOI.app/Contents/MacOS/USSOI
+
+      # Both files for macOS have the same name otherwise.
+      - name: Name the file for macOS
+        if: runner.os == 'macOS'
+        run: for f in build/installer/*.dmg; do mv "$f" "${f%.dmg}-${{ matrix.name }}.dmg"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: server/build/installer/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" installers/* --draft --verify-tag
+          --title "USSOI ground station ${GITHUB_REF_NAME#server-}"
+          --notes "Installers of the ground station. Update it before the phones."

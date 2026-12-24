@@ -1,5 +1,41 @@
 # Start the ground station
 
+## With an installer
+
+Take the file for your computer from the [Releases page](https://github.com/nikipoatgit/USSOI-CAM/releases), from a release tagged `server-x.y.z`. Java and the web interface are inside.
+
+| System | File | Install and start |
+|---|---|---|
+| Debian, Ubuntu | `.deb` | `sudo apt install ./ussoi_*_amd64.deb`, then **USSOI ground station** in the menu, or `/opt/ussoi/bin/ussoi` |
+| Windows | `.exe` | Open it, then start **USSOI** from the Start menu |
+| macOS | `.dmg`, for Apple silicon or Intel | Drag **USSOI** to Applications and open it there |
+
+The installers are not signed, so Windows and macOS warn the first time. On Windows choose **More info > Run anyway**. On macOS allow it under **System Settings > Privacy & Security**.
+
+The server runs in a window with text. Closing the window stops it.
+
+## Always on, on a Linux server or virtual machine
+
+The `.deb` also has a service, which is off at first. It needs no screen, starts with the computer and starts again after a crash.
+
+```bash
+sudo systemctl enable --now ussoi
+sudo cat /var/lib/ussoi/first-password.txt
+```
+
+The second line shows the password for the first login. Delete that file after you changed the password. The browser on another computer opens `http://<server ip>:8080`; for a server on the internet, first [choose a setup](hosting.md).
+
+| To | Command |
+|---|---|
+| See if it runs | `systemctl status ussoi` |
+| Read its messages | `journalctl -u ussoi` |
+| Restart it, for example after changing the settings | `sudo systemctl restart ussoi` |
+| Turn it off | `sudo systemctl disable --now ussoi` |
+
+Settings go into `/var/lib/ussoi/server.properties`. The service has its own data, separate from a server that you start from the menu, and only one of them can use port 8080 at a time.
+
+## From the source
+
 You need Java 21. Building the web interface is not necessary: a built copy is in `web/dist`.
 
 ```bash
@@ -8,9 +44,11 @@ cd server
 ./build/install/ussoi/bin/ussoi
 ```
 
+## First login
+
 Open <http://localhost:8080>.
 
-**First login:** the first start prints a password for the user `admin`, once. Log in and change it under **Admin > Users**. If you lose it before you have a second admin, stop the server and delete the `data` folder; everything starts empty again.
+The first start prints a password for the user `admin`, once. Log in and change it under **Admin > Users**. If you lose it before you have a second admin, stop the server and delete the [`data` folder](settings.md#where-the-files-are); everything starts empty again.
 
 Then:
 

@@ -19,7 +19,8 @@ import java.util.TreeSet;
 
 /**
  * Settings from server.properties, with USSOI_* environment variables on top. {@link Main} loads them once at the
- * start, and they never change after that. Paths are relative to the working directory of the server.
+ * start, and they never change after that. Relative paths start at the folder of {@link InstalledApp#folder}, which is
+ * the working directory unless the server was installed.
  *
  * @param httpPort port for plain HTTP, 0 for any free one
  * @param httpBind address both ports listen on, 0.0.0.0 for all
@@ -73,7 +74,8 @@ public record Config(
      * @throws InvalidConfig with every problem found, not only the first
      */
     public static Config load(String[] args, Map<String, String> env) throws InvalidConfig {
-        Path file = Path.of("server.properties");
+        Path folder = InstalledApp.folder(env);
+        Path file = folder.resolve("server.properties");
         boolean required = false;
         for (String arg : args) {
             if (!arg.startsWith("--config=")) {
@@ -90,7 +92,7 @@ public record Config(
                 throw new InvalidConfig(List.of("Cannot read the config file " + file.toAbsolutePath() + ": " + e));
             }
         }
-        Config config = parse(properties, env);
+        Config config = parse(properties, env, folder);
         if (Files.exists(file) && contains(config.webRoot, file)) {
             throw new InvalidConfig(List.of(published("the config file " + file)));
         }
@@ -99,7 +101,12 @@ public record Config(
 
     /** Builds the settings from properties that are read already. Tests call it without a file. */
     static Config parse(Properties properties, Map<String, String> env) throws InvalidConfig {
-        Parser p = new Parser(properties, env);
+        return parse(properties, env, Path.of(""));
+    }
+
+    /** @param folder where relative paths start */
+    static Config parse(Properties properties, Map<String, String> env, Path folder) throws InvalidConfig {
+        Parser p = new Parser(properties, env, folder);
         for (String key : new TreeSet<>(properties.stringPropertyNames())) {
             if (!KEYS.contains(key)) p.problems.add("Unknown key " + key);
         }
@@ -109,7 +116,7 @@ public record Config(
                 p.path("tls.cert", p.text("tls.cert", ""), ""), p.path("tls.key", p.text("tls.key", ""), ""),
                 p.bool("tls.redirectHttp", false),
                 p.proxy("trustProxy"),
-                p.requiredPath("web.root", "../web/dist"), p.requiredPath("data.dir", "data"),
+                p.requiredPath("web.root", InstalledApp.webFolder()), p.requiredPath("data.dir", "data"),
                 p.urls("ice.stun", DEFAULT_STUN, "stun:", "stuns:"), p.urls("ice.turn.urls", "", "turn:", "turns:"),
                 p.text("ice.turn.secret", ""),
                 p.bool("lan.announce", true), p.required("lan.name", computerName()),
@@ -192,8 +199,10 @@ public record Config(
         final List<String> problems = new ArrayList<>();
         private final Properties properties;
         private final Map<String, String> env;
+        private final Path folder;
 
-        Parser(Properties properties, Map<String, String> env) {
+        Parser(Properties properties, Map<String, String> env, Path folder) {
+            this.folder = folder;
             this.properties = properties;
             this.env = env;
         }
@@ -263,13 +272,15 @@ public record Config(
         }
 
         /**
+         * An empty value stays an empty path.
+         *
          * @param key only for the error message
          * @param value the path as text
          * @param fallback returned if the value is not a valid path
          */
         Path path(String key, String value, String fallback) {
             try {
-                return Path.of(value);
+                return value.isEmpty() ? Path.of("") : folder.resolve(value);
             } catch (InvalidPathException e) {
                 problems.add(key + " is not a valid path: " + e.getReason());
                 return Path.of(fallback);

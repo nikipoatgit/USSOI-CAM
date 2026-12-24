@@ -15,7 +15,8 @@ Run from `server/`, and open `server/` (not the repo root) in IntelliJ.
 | Test | `./gradlew test` |
 | Install | `./gradlew installDist`, then `build/install/ussoi/bin/ussoi` |
 | Website of the code comments | `doxygen`, then open `build/docs/html/index.html` |
-| Release zip | `./gradlew distZip`. It does not contain the web UI. Release tags are `server-x.y.z` |
+| Installer | `./gradlew installer` makes the `.deb`, `.exe` or `.dmg` of this system in `build/installer`, with Java and `../web/dist` inside. Windows needs WiX 3. Test an installed one with `packaging/smoke-test.sh <program>` |
+| Release | Follow `documentation/release.md`. A tag `server-x.y.z` makes `.github/workflows/installers.yml` build and test all installers and put them in a draft release. Do not publish a `.deb` built on a new Linux: it does not run on older ones |
 
 Java classes of the messages are generated from `../proto` at build time. For the UI with hot reload, run this server on port 8080 and `npm run dev` in `../web`.
 
@@ -26,6 +27,7 @@ Java root: `src/main/java/ussoi/`
 |---|---|
 | `Main`, `Server` | Start and stop. `Server` builds every object and passes it by constructor; there are no singletons |
 | `Config` | `server.properties` plus `USSOI_*` variables. All problems are reported together; unknown keys are errors, and so is a `web.root` that would publish the database, TLS key or config file |
+| `InstalledApp` | What differs when started from an installer: folder of settings and data, web UI, a Terminal window on macOS |
 | `Version` | The versions from `../proto/version.properties`, and which apps the server takes |
 | `http/HttpHandler` | Last handler of an HTTP connection: `/healthz`, redirect, origin check, then sockets, API or files |
 | `http/Routes` | The `/api` table: session and role check, errors to JSON |
@@ -165,6 +167,8 @@ flowchart LR
 - After changing a route, change `../web/src` and the table above in the same commit.
 
 ## Tests
+`packaging/` has the icons and the smoke test of the installers. `packaging/linux/` has the menu entry, the systemd service (off by default, user `ussoi`, data in `/var/lib/ussoi`), its test, and the scripts of the `.deb`, which replace those of jpackage because they fail without a desktop.
+
 JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 
 | Test | Covers |
@@ -173,6 +177,6 @@ JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 | `lan/LanTest` | Which addresses are announced, and when. It sends nothing |
 | `tunnel/TunnelTest` | Replacing, listeners, backpressure |
 | `shell/ShellLineParserTest` | Typed keys to lines for the log |
-| `device/DeviceLogicTest`, `http/HttpLogicTest`, `auth/AuthTest`, `db/DatabaseTest`, `ConfigTest` | One class at a time, without a server |
+| `device/DeviceLogicTest`, `http/HttpLogicTest`, `auth/AuthTest`, `db/DatabaseTest`, `ConfigTest`, `InstalledAppTest` | One class at a time, without a server |
 
 There is no test in this repo that joins the real web UI with the server. After changing either side of the contract, try both together in a browser.

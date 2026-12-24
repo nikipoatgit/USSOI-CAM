@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=USSOI ground station
+Comment=Ground station for remote access to a phone
+Exec=/opt/ussoi/bin/ussoi
+Icon=/opt/ussoi/lib/ussoi.png
+Terminal=true
+Type=Application
+Categories=Network;

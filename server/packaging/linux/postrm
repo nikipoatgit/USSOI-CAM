@@ -1,0 +1,8 @@
+#!/bin/sh
+# After removing. The data in /var/lib/ussoi and its user stay, also with purge: delete them by hand.
+set -e
+
+if [ "$1" = remove ]; then
+    rm -f /usr/share/applications/ussoi.desktop /lib/systemd/system/ussoi.service
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+fi

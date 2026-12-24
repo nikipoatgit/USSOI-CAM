@@ -57,3 +57,52 @@ processResources {
 tasks.named('test') {
     useJUnitPlatform()
 }
+
+// ---- Installers: ./gradlew installer makes the one of this system, with Java and the web UI inside. ----
+// jpackage cannot build for another system, so .github/workflows/installers.yml runs this on each.
+
+def os = org.gradle.internal.os.OperatingSystem.current()
+
+// Everything next to the program: its jars, the web UI in web/, and what the scripts of the .deb put in place.
+def installerFiles = tasks.register('installerFiles', Sync) {
+    from(tasks.named('jar'))
+    from(configurations.runtimeClasspath)
+    from('../web/dist') { into 'web' }
+    if (os.linux) from('packaging/linux') { include '*.desktop', '*.service'; into 'linux' }
+    into layout.buildDirectory.dir('installer-files')
+}
+
+def cleanInstaller = tasks.register('cleanInstaller', Delete) {
+    delete layout.buildDirectory.dir('installer')
+}
+
+tasks.register('installer', Exec) {
+    group = 'distribution'
+    description = 'Makes the installer for this system (.deb, .exe or .dmg) in build/installer.'
+    dependsOn installerFiles, cleanInstaller
+
+    def jdk = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath
+    executable jdk.file(os.windows ? 'bin/jpackage.exe' : 'bin/jpackage').asFile
+    args '--type', os.windows ? 'exe' : os.macOsX ? 'dmg' : 'deb',
+            '--name', os.linux ? 'ussoi' : 'USSOI',
+            '--app-version', version,
+            '--vendor', 'USSOI',
+            '--description', 'Ground station for remote access to a phone',
+            '--input', layout.buildDirectory.dir('installer-files').get().asFile,
+            '--dest', layout.buildDirectory.dir('installer').get().asFile,
+            '--main-jar', "ussoi-${version}.jar",
+            '--main-class', application.mainClass.get(),
+            '--java-options', '-Dussoi.web=$APPDIR/web',
+            // Without java.desktop, so that a server without a screen needs no graphics libraries.
+            '--add-modules', 'java.management,java.naming,java.sql,jdk.crypto.ec,jdk.jfr,jdk.unsupported'
+    if (os.windows) {
+        // The UUID tells Windows that a newer installer is an update. Never change it.
+        args '--icon', file('packaging/icon.ico'), '--win-console', '--win-menu', '--win-menu-group', 'USSOI',
+                '--win-upgrade-uuid', 'f354ebf5-84f9-4b74-89ac-5982fb3db5ec'
+    } else if (os.macOsX) {
+        args '--icon', file('packaging/icon.icns'), '--mac-package-identifier', 'com.github.nikipo.ussoi.server'
+    } else {
+        args '--icon', file('packaging/icon.png'), '--resource-dir', file('packaging/linux'),
+                '--linux-app-category', 'net', '--linux-deb-maintainer', 'https://github.com/nikipoatgit/USSOI-CAM'
+    }
+}

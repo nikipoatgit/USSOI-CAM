@@ -1,0 +1,9 @@
+Package: APPLICATION_PACKAGE
+Version: APPLICATION_VERSION_WITH_RELEASE
+Section: APPLICATION_SECTION
+Maintainer: APPLICATION_MAINTAINER
+Priority: optional
+Architecture: APPLICATION_ARCH
+Description: APPLICATION_DESCRIPTION
+Depends: libc6, libgcc-s1, libstdc++6, zlib1g
+Installed-Size: APPLICATION_INSTALLED_SIZE

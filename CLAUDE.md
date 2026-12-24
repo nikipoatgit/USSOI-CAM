@@ -15,7 +15,7 @@ Remote access to a phone: its camera, telemetry and serial devices. Drones are o
 ## Boundaries (owner's rule)
 
 - **Everything that belongs to a part stays in its folder**: code, build files, wrapper, IDE settings, docs, images. Nothing leaks into another part.
-- The root holds only this file, `README.md`, `LICENSE`, `.gitignore`, `docs/` (joins the documentation of the parts) and `.github/` (publishes it). There is no root build; do not add one.
+- The root holds only this file, `README.md`, `LICENSE`, `.gitignore`, `docs/` (joins the documentation of the parts) and `.github/` (publishes it, and builds the installers of the server). There is no root build; do not add one.
 - `android/` and `server/` are separate Gradle projects with different Gradle versions. Do not share build files between them.
 - The parts connect in two places only: the messages and version numbers in `proto/`, and `web/dist`, which the server serves.
 - Read `proto/README.md` before changing anything sent over the network. Change it and every affected side in one commit.
