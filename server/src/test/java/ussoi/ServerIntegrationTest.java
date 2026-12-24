@@ -10,6 +10,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ussoi.auth.SealedBox;
 import ussoi.auth.TestSealer;
+import ussoi.v1.BrowseReply;
+import ussoi.v1.Conversation;
+import ussoi.v1.ConversationList;
+import ussoi.v1.Folder;
+import ussoi.v1.FolderEntry;
+import ussoi.v1.ListConversations;
+import ussoi.v1.MessageList;
+import ussoi.v1.Notification;
+import ussoi.v1.NotificationList;
+import ussoi.v1.TextMessage;
 import ussoi.v1.*;
 
 import java.io.BufferedReader;
@@ -420,8 +430,10 @@ class ServerIntegrationTest {
         CompletableFuture<Http> asked = later(() -> openBrowse(admin, adminPassword));
         answer(phone, phone.await(Envelope.BodyCase.REQUEST), Response.newBuilder().setError(ussoi.v1.Error.newBuilder().setMessage("All are off.")));
         Http refused = asked.get(5, TimeUnit.SECONDS);
-        assertEquals(409, refused.status);
-        assertEquals("All are off.", refused.body.get("error").asText());
+        assertEquals("All are off.", refused.body.get("problem").asText());
+        String refusedId = refused.body.get("browseId").asText();
+        assertEquals(4404, socket("/ws/admin/browse?browseId=" + refusedId, "Cookie", admin).closeCode());
+        assertEquals(200, saved(admin, refusedId, Map.of("what", "contacts")).status, "good for what is saved");
 
         Opened open = browse(phone, token);
         String other = login("admin", adminPassword);
@@ -453,7 +465,8 @@ class ServerIntegrationTest {
         assertArrayEquals(list, first.phone.nextBytes(), "only requests pass");
         assertArrayEquals(list, first.phone.nextBytes());
         assertArrayEquals(contacts, first.phone.nextBytes());
-        byte[] large = random(250_000);
+        byte[] large = replies(1, false, BrowseReply.newBuilder().setFolder(Folder.newBuilder()
+                .addEntries(FolderEntry.newBuilder().setName("x".repeat(250_000)))));
         first.phone.sendBytes(large);
         assertArrayEquals(large, first.page.nextBytes(), "passed on as it is");
 
@@ -474,6 +487,90 @@ class ServerIntegrationTest {
         assertEquals(200, post("/api/user/logout", admin, Map.of()).status);
         assertEquals(4401, third.page.closeCode());
         assertEquals(1000, third.phone.closeCode());
+    }
+
+    private static byte[] replies(int id, boolean last, BrowseReply.Builder reply) {
+        return BrowseMessage.newBuilder().setReply(reply.setId(id).setLast(last)).build().toByteArray();
+    }
+
+    private Http saved(String cookie, String browseId, Map<String, Object> what) throws Exception {
+        Map<String, Object> body = new HashMap<>(what);
+        body.put("browseId", browseId);
+        return post("/api/admin/browse/saved", cookie, body);
+    }
+
+    private BrowseReply savedReply(String browseId, Map<String, Object> what) throws Exception {
+        return BrowseReply.parseFrom(Base64.getDecoder().decode(saved(admin, browseId, what).body.get("reply").asText()));
+    }
+
+    /** The phone answers and the browser has seen it. */
+    private static void pass(Opened open, byte[] reply) throws Exception {
+        open.phone.sendBytes(reply);
+        assertArrayEquals(reply, open.page.nextBytes());
+    }
+
+    @Test
+    void whatWasSeenIsSavedAndReadWithoutThePhone() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        Opened open = browse(phone, token);
+        ByteString print = ByteString.copyFromUtf8("print");
+        open.page.sendBytes(asks(1, BrowseRequest.newBuilder().setListFolder(ListFolder.newBuilder().setPath("/sd"))));
+        open.phone.nextBytes();
+        pass(open, replies(1, false, BrowseReply.newBuilder().setFolder(Folder.newBuilder().addEntries(FolderEntry.newBuilder().setName("a")))));
+        pass(open, replies(1, true, BrowseReply.newBuilder().setFolder(Folder.newBuilder().addEntries(FolderEntry.newBuilder().setName("b"))).setFingerprint(print)));
+        // The phone gave up in the middle, so there is no fingerprint.
+        open.page.sendBytes(asks(2, BrowseRequest.newBuilder().setListFolder(ListFolder.newBuilder().setPath("/half"))));
+        open.phone.nextBytes();
+        pass(open, replies(2, true, BrowseReply.newBuilder().setFolder(Folder.getDefaultInstance())));
+        for (int day = 1; day <= 2; day++) {
+            open.page.sendBytes(asks(2 + day, BrowseRequest.newBuilder().setListConversations(ListConversations.getDefaultInstance())));
+            open.phone.nextBytes();
+            pass(open, replies(2 + day, true, BrowseReply.newBuilder().setFingerprint(print).setConversations(
+                    ConversationList.newBuilder().addConversations(Conversation.newBuilder().setId(day).setAtMs(day)))));
+        }
+        MessageList.Builder messages = MessageList.newBuilder();
+        for (int i = 1; i <= 130; i++) messages.addMessages(TextMessage.newBuilder().setId(i).setAtMs(i * 10).setConversationId(i % 13 == 0 ? 2 : 1).setText("m" + i));
+        pass(open, replies(9, true, BrowseReply.newBuilder().setMessages(messages)));
+        // The phone used the id of a deleted message again.
+        pass(open, replies(10, true, BrowseReply.newBuilder().setMessages(MessageList.newBuilder()
+                .addMessages(TextMessage.newBuilder().setId(130).setAtMs(5000).setConversationId(2).setText("again")))));
+        Notification one = Notification.newBuilder().setId(1).setAtMs(1).setTitle("one").setShowing(true).build();
+        pass(open, replies(11, true, BrowseReply.newBuilder().setNotifications(NotificationList.newBuilder().addNotifications(one).addShowingIds(1))));
+        pass(open, BrowseMessage.newBuilder().setNotification(one.toBuilder().setId(2).setAtMs(2).setTitle("two")).build().toByteArray());
+        pass(open, replies(12, true, BrowseReply.newBuilder().setNotifications(NotificationList.newBuilder().addShowingIds(2))));
+
+        phone.close();
+        Http offline = openBrowse(admin, adminPassword);
+        assertEquals("The phone is offline.", offline.body.get("problem").asText());
+        String id = offline.body.get("browseId").asText();
+        BrowseReply folder = savedReply(id, Map.of("what", "folder", "path", "/sd"));
+        assertEquals(List.of("a", "b"), folder.getFolder().getEntriesList().stream().map(FolderEntry::getName).toList());
+        assertEquals(print, folder.getFingerprint());
+        assertEquals(0, saved(admin, id, Map.of("what", "folder", "path", "/half")).body.get("savedAt").asLong());
+        assertEquals(List.of(2L, 1L), savedReply(id, Map.of("what", "conversations")).getConversations().getConversationsList()
+                .stream().map(Conversation::getId).toList(), "also the one that is gone from the phone");
+        JsonNode last = saved(admin, id, Map.of("what", "conversations")).body;
+        assertEquals(List.of(130L, 5000L), List.of(last.get("lastId").asLong(), last.get("lastAt").asLong()));
+        List<String> texts = savedReply(id, Map.of("what", "messages", "conversationId", 2)).getMessages().getMessagesList().stream().map(TextMessage::getText).toList();
+        assertEquals(11, texts.size());
+        assertEquals(List.of("again", "m130", "m117"), texts.subList(0, 3));
+        MessageList newest = savedReply(id, Map.of("what", "messages", "conversationId", 1)).getMessages();
+        assertTrue(newest.getMore());
+        TextMessage end = newest.getMessages(newest.getMessagesCount() - 1);
+        MessageList older = savedReply(id, Map.of("what", "messages", "conversationId", 1, "beforeAt", end.getAtMs(), "beforeId", end.getId())).getMessages();
+        assertFalse(older.getMore());
+        assertEquals(120, newest.getMessagesCount() + older.getMessagesCount());
+        List<Notification> notes = savedReply(id, Map.of("what", "notifications")).getNotifications().getNotificationsList();
+        assertEquals(List.of("two true", "one false"), notes.stream().map(n -> n.getTitle() + " " + n.getShowing()).toList());
+
+        assertEquals(404, saved(login("admin", adminPassword), id, Map.of("what", "contacts")).status, "only this login");
+        assertEquals(403, saved(addUser("op", "operator"), id, Map.of("what", "contacts")).status);
+        assertEquals(400, saved(admin, id, Map.of("what", "secrets")).status);
+        assertEquals(200, post("/api/admin/browse/forget", admin, Map.of("browseId", id)).status);
+        assertEquals(0, savedReply(id, Map.of("what", "notifications")).getNotifications().getNotificationsCount());
+        assertEquals(0, savedReply(id, Map.of("what", "messages", "conversationId", 1)).getMessages().getMessagesCount());
+        assertEquals(0, saved(admin, id, Map.of("what", "folder", "path", "/sd")).body.get("savedAt").asLong());
     }
 
     @Test

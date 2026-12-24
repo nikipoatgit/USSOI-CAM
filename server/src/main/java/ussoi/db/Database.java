@@ -106,6 +106,18 @@ public final class Database implements AutoCloseable {
               user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
               room_key TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
               PRIMARY KEY (user_id, room_key));
+            """, """
+            CREATE TABLE saved_lists (
+              device_id TEXT NOT NULL REFERENCES devices ON DELETE CASCADE,
+              kind TEXT NOT NULL, key TEXT NOT NULL,
+              data BLOB NOT NULL, fingerprint BLOB NOT NULL, saved_at INTEGER NOT NULL,
+              PRIMARY KEY (device_id, kind, key));
+            CREATE TABLE saved_items (
+              device_id TEXT NOT NULL REFERENCES devices ON DELETE CASCADE,
+              kind TEXT NOT NULL, id INTEGER NOT NULL, at INTEGER NOT NULL,
+              group_id INTEGER NOT NULL, showing INTEGER NOT NULL, data BLOB NOT NULL,
+              PRIMARY KEY (device_id, kind, id, at));
+            CREATE INDEX saved_items_by_time ON saved_items (device_id, kind, group_id, at, id);
             """);
 
     @FunctionalInterface

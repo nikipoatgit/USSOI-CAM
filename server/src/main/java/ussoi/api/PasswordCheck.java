@@ -18,7 +18,7 @@ import java.util.concurrent.CompletableFuture;
  * cookie would otherwise be enough. All calls share one limit of attempts.
  */
 public final class PasswordCheck {
-    private static final Logger log = LoggerFactory.getLogger("Api");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
 
     private final UserStore users;
     private final DeviceStore store;

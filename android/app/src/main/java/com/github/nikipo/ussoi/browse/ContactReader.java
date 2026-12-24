@@ -11,6 +11,8 @@ import android.provider.ContactsContract.CommonDataKinds.Phone;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.system.Permissions;
 
+import com.google.protobuf.ByteString;
+
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -37,8 +39,8 @@ final class ContactReader {
         this.settings = settings;
     }
 
-    void list(BrowseSource.Sink sink) throws IOException, InterruptedException {
-        Parts<Contact> parts = new Parts<>(sink,
+    void list(ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
+        Parts<Contact> parts = new Parts<>(sink, known,
                 entries -> BrowseReply.newBuilder().setContacts(ContactList.newBuilder().addAllContacts(entries)));
         String[] columns = {ContactsContract.Data.CONTACT_ID, ContactsContract.Data.DISPLAY_NAME_PRIMARY,
                 ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1};

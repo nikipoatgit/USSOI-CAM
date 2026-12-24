@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 
 /** What admins can change while the server runs. It counts for all phones, at once. */
 public final class SettingsApi {
-    private static final Logger log = LoggerFactory.getLogger("Api");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
     private static final String ADD_TURN = "/api/admin/settings/turn/add";
     private static final int MAX_KEEP_DAYS = 365;
     /** Browsers get slow with more. */

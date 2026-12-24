@@ -33,7 +33,7 @@ Java root: `src/main/java/ussoi/`
 | `http/Client` | Caller's address and whether it came over TLS, also behind a proxy |
 | `http/StaticFiles` | The web UI, kept in memory until a file changes. A path without a dot in its last part gets `index.html` |
 | `http/DownloadAnswer` | A download as an HTTP answer |
-| `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
+| `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `SavedDataApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`; checks the protocol version |
@@ -44,7 +44,7 @@ Java root: `src/main/java/ussoi/`
 | `tunnel/` | Raw serial relay with its state machine and backpressure |
 | `relay/` | `Relay` joins a socket of a phone to one of an admin, with backpressure; `Relays` keeps those of one kind, one per phone, ids used once; `RelaySocket` is an end of one, or of a download |
 | `shell/` | Remote shells: `Shell` (a relay), `TypedLines` (lines for the command log) |
-| `browse/` | Files, messages, notifications and contacts: `Browse` (a relay that reads only what the browser asks), `Download` (from the socket of the phone to the HTTP answer), `Downloads` |
+| `browse/` | Files, messages, notifications and contacts: `Browse` (a relay that saves what the phone answers), `Visits` (who gave the password), `Download` (from the socket of the phone to the HTTP answer), `Downloads` |
 | `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
 | `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore` (rooms, phones, tunnels), `SettingsStore`, `EventLog`, `TelemetryLog` |
 
@@ -78,8 +78,10 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/logs/telemetry` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `at` + 1 |
 | `/api/admin/logs/commands` | admin | `deviceId, from, to, beforeId?` | `[{id, at, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
 | `/api/admin/shell/open` * | admin | `deviceId, password` | `{shellId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Remote shell" |
-| `/api/admin/browse/open` * | admin | `deviceId, password` | `{browseId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Files, messages, notifications and contacts" |
+| `/api/admin/browse/open` * | admin | `deviceId, password` | `{browseId, problem}`. `problem` is why the phone did not open it, else null. See `../proto/README.md`, "Files, messages, notifications and contacts" |
 | `/api/admin/browse/download` | admin | `browseId, path` | `{downloadId}` once the phone sends, else 409 with the reason. Only for the login that opened the browsing |
+| `/api/admin/browse/saved` | admin | `browseId, what, path?, conversationId?, beforeAt?, beforeId?` | What is saved, for the login that opened the browsing: `{reply, savedAt, more}`, with `lastId, lastAt` for conversations and notifications. `what` is `folder`, `contacts`, `conversations`, `messages` or `notifications`; `reply` is a `BrowseReply` in base64; messages and notifications come 100 at a time, newest first |
+| `/api/admin/browse/forget` | admin | `browseId` | `{ok}`. Deletes all that is saved of this phone and ends the browsing |
 | `GET /api/admin/browse/file?downloadId=` | admin | | The file, or a ZIP of the folder. Once, for the same login. A failure in the middle closes the connection |
 | `/api/admin/connections` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
 
@@ -136,7 +138,8 @@ flowchart LR
 ## Data
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
 - Schema changes: append an entry to `Database.MIGRATIONS`, never edit a released one. Entries are split at `;`.
-- `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 6 MB for a phone that is online all day. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates, serial data and what is seen or downloaded from a phone are never stored; that it was looked at, and the path of a download, are.
+- `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 6 MB for a phone that is online all day. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates, serial data and downloaded files are never stored; that a phone was looked at, and the path of a download, are.
+- `saved_lists` and `saved_items` (`PhoneData`) hold what admins have seen of a phone, as plain protobuf. No time limit: it goes when an admin deletes it or the phone is removed. The log settings do not touch it. A save needs no answer before the message goes on to the browser, because the database thread runs it before anything asked for later. At most 2,000 folders per phone, and no list over 8 MB.
 - A room is known by its random `room_key`. `room_id` is what people type on the phone; ID and name are unique, passwords need not be.
 - Which rooms a user may enter is in `users.all_rooms` and `user_rooms`. `DeviceStore.allowed` is the only check: anything a user does with a phone gets it from `deviceOf`.
 - `workspaces` has one row, the owner's global session: settings and TURN servers belong to it. It has nothing to do with `sessions`, which are logins. `Server` reads its id once at the start and passes it to `SettingsStore`.
@@ -146,6 +149,8 @@ flowchart LR
 - The last `DeviceHello` and `DeviceState` are saved when the phone connects or leaves and when the stream changes its phase, so a browser sees an offline phone's details also after a restart.
 
 ## Rules
+- Loggers need a name below `ussoi`, else `logback.xml` hides their INFO lines.
+- Never log what is saved or seen of a phone's data.
 - Never log passwords, tokens, cookies, TURN credentials or SDP, and never a whole `Envelope`, `Request`, `StartStream`, `Ok` or `IceServers`. Pass text from outside through `Text.clean` before logging or storing it.
 - Every request gets exactly one response: the phone's, or an error after 10 s or when the phone leaves.
 - Errors for people are plain sentences that say what to do.

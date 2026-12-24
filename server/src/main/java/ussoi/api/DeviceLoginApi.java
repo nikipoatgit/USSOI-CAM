@@ -20,7 +20,7 @@ import java.util.concurrent.CompletableFuture;
 
 /** Phone login, see proto/README.md. */
 public final class DeviceLoginApi {
-    private static final Logger log = LoggerFactory.getLogger("DeviceLogin");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.DeviceLogin");
 
     private static final String PATH = "/api/device/authenticate";
     private static final String WRONG_ROOM = "Wrong room or room password.";

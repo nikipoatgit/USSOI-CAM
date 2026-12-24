@@ -22,8 +22,8 @@ export const isIdle = (state) => state === Session.IDLE || state === Session.FAI
 
 const TRANSITIONS = {
   IDLE: { START: Session.REQUESTING },
-  REQUESTING: { ACCEPTED: Session.NEGOTIATING, FAIL: Session.FAILED, STOP: Session.STOPPING },
-  NEGOTIATING: { CONNECTED: Session.LIVE, FAIL: Session.FAILED, STOP: Session.STOPPING, PHONE_STOPPED: Session.IDLE },
+  REQUESTING: { ACCEPTED: Session.NEGOTIATING, INTERRUPTED: Session.RECOVERING, FAIL: Session.FAILED, STOP: Session.STOPPING },
+  NEGOTIATING: { CONNECTED: Session.LIVE, INTERRUPTED: Session.RECOVERING, FAIL: Session.FAILED, STOP: Session.STOPPING, PHONE_STOPPED: Session.IDLE },
   LIVE: { INTERRUPTED: Session.RECOVERING, RESTART: Session.REQUESTING, FAIL: Session.FAILED, STOP: Session.STOPPING, PHONE_STOPPED: Session.IDLE },
   RECOVERING: { CONNECTED: Session.LIVE, RESTART: Session.REQUESTING, FAIL: Session.FAILED, STOP: Session.STOPPING, PHONE_STOPPED: Session.IDLE },
   STOPPING: { STOPPED: Session.IDLE, FAIL: Session.FAILED },
@@ -33,6 +33,11 @@ const TRANSITIONS = {
 const COMPONENT = 'stream'
 const CONNECT_TIMEOUT_MS = 15_000
 const RECOVER_TIMEOUT_MS = 10_000
+/** How long a lost stream is started again by itself. Later nobody may be watching, and the camera should stay off. */
+const RETRY_LIMIT_MS = 5 * 60_000
+const RETRY_GAP_MS = 3_000
+/** What another try can cure: the network, not a missing permission or another owner. */
+const RETRYABLE = new Set([ErrorCode.NO_UDP_PATH, ErrorCode.TIMEOUT, ErrorCode.DEVICE_OFFLINE, ErrorCode.UNSPECIFIED])
 const STALL_CHECK_MS = 1_000
 const STALLED_MS = 5_000
 const STALL_RESTART_GAP_MS = 15_000
@@ -139,6 +144,8 @@ export class StreamSession {
 
   /** Whether the phone is connected to the ground station. Its state is known only then. */
   phoneOnline(online) {
+    // It may have found a new path already, so give that a moment.
+    if (online && !this.online && this.#in(Session.RECOVERING)) this.#waitForPhone(this.attempt, RECOVER_TIMEOUT_MS)
     this.online = online
     if (!online) this.phonePhase = Phase.UNSPECIFIED
   }
@@ -152,7 +159,13 @@ export class StreamSession {
       this.#restartIfPhoneFree()
     } else if (stream.phase === Phase.FAILED) {
       attempt.phoneActive = false
-      this.#fail(stream.error ? fromProtoError(stream.error) : lostError())
+      const error = stream.error ? fromProtoError(stream.error) : lostError()
+      if (this.#in(Session.NEGOTIATING) || !RETRYABLE.has(error.code)) {
+        this.#fail(error)
+      } else {
+        attempt.restart = true
+        this.#restartIfPhoneFree()
+      }
     } else if (stream.phase === Phase.OFF) {
       attempt.phoneActive = false
       this.#release(attempt)
@@ -202,7 +215,7 @@ export class StreamSession {
 
   // ---- One attempt ----
 
-  #begin(config, wanted = null) {
+  #begin(config, wanted = null, retryUntil = 0) {
     this.error = null
     const attempt = {
       config,
@@ -213,6 +226,7 @@ export class StreamSession {
       live: null, // the last state the phone reported while live, with what was changed since the start
       restoring: false,
       restart: false, // begin again once the phone reports that it is free
+      retryUntil, // until then a failure leads to another try. 0 for what the operator started
       media: null, // from the phone's Ok on
       timer: null,
       stallTimer: null,
@@ -288,6 +302,7 @@ export class StreamSession {
     if (state === Media.UP) {
       if (this.#in(Session.LIVE)) return
       clearTimeout(attempt.timer)
+      attempt.retryUntil = 0
       this.#fire('CONNECTED', 'media path is up')
       if (attempt.media.player) this.#watchPicture(attempt)
     } else if (this.#in(Session.LIVE)) {
@@ -321,7 +336,7 @@ export class StreamSession {
   }
 
   async #reconnect(attempt) {
-    log('warn', COMPONENT, 'no picture for 5 s, connecting again')
+    log('warn', COMPONENT, 'no picture, connecting again')
     attempt.restart = true
     try {
       await this.control.request('stopStream')
@@ -338,7 +353,38 @@ export class StreamSession {
 
   #recover(attempt, reason) {
     this.#fire('INTERRUPTED', reason)
-    attempt.timer = setTimeout(() => this.#fail(lostError()), RECOVER_TIMEOUT_MS)
+    attempt.retryUntil = Date.now() + RETRY_LIMIT_MS
+    this.#waitForPhone(attempt, RECOVER_TIMEOUT_MS)
+  }
+
+  /** While RECOVERING: looks again and again whether the phone can start a new stream, until the limit. */
+  #waitForPhone(attempt, delayMs) {
+    clearTimeout(attempt.timer)
+    attempt.timer = setTimeout(() => {
+      if (Date.now() >= attempt.retryUntil) {
+        this.#fail(lostError())
+        return
+      }
+      this.#waitForPhone(attempt, RECOVER_TIMEOUT_MS)
+      if (!this.linkUp || !this.online || attempt.orphaned) return
+      if (!this.#phoneFree()) {
+        this.#reconnect(attempt)
+        return
+      }
+      attempt.restart = true
+      this.#restartIfPhoneFree()
+    }, delayMs)
+  }
+
+  /** Whether a failed automatic start is tried again. */
+  #tryAgain(attempt, error) {
+    if (Date.now() >= attempt.retryUntil || !RETRYABLE.has(error.code)) return false
+    // A new object, so that callbacks of the failed one do nothing.
+    const next = { ...attempt, media: null, phoneActive: false, orphaned: !this.linkUp, restart: true, restoring: false }
+    this.attempt = next
+    this.#fire('INTERRUPTED', `trying again: ${error.message}`, error.requestId)
+    this.#waitForPhone(next, RETRY_GAP_MS)
+    return true
   }
 
   #restartIfPhoneFree() {
@@ -346,7 +392,7 @@ export class StreamSession {
     if (!this.linkUp || !this.online || !attempt?.restart || !this.#in(Session.LIVE, Session.RECOVERING)) return
     if (!this.#phoneFree()) return
     this.#release(attempt)
-    if (this.#fire('RESTART', 'the phone is free again')) this.#begin({ ...attempt.config, video: attempt.live?.video ?? attempt.config.video, takeOver: false }, attempt.wanted ?? attempt.live)
+    if (this.#fire('RESTART', 'the phone is free again')) this.#begin({ ...attempt.config, video: attempt.live?.video ?? attempt.config.video, takeOver: false }, attempt.wanted ?? attempt.live, attempt.retryUntil || Date.now() + RETRY_LIMIT_MS)
   }
 
   // ---- Leaving ----
@@ -355,7 +401,7 @@ export class StreamSession {
     const { attempt } = this
     this.#release(attempt)
     this.cleanup = this.#stopPhone(attempt)
-    this.#enterFailed(error)
+    if (!this.#tryAgain(attempt, error)) this.#enterFailed(error)
   }
 
   #enterFailed(error) {

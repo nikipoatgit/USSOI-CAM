@@ -1,35 +1,74 @@
 import { useEffect, useState } from 'react'
+import { newestFirst, withListed } from '../../../core/browse.js'
 import { dateTime } from '../../../core/format.js'
+import { Button, ErrorText } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
 import css from './data.module.css'
 import LongList from './LongList.jsx'
+import { loadSaved, olderThan } from './saved.js'
 
-export default function Notifications({ client, notifications }) {
-  const [result, setResult] = useState({ loaded: false, error: null })
+export default function Notifications({ data: { browseId, live } }) {
+  const [notes, setNotes] = useState(null)
+  const [more, setMore] = useState(false)
+  const [error, setError] = useState(null)
   useEffect(() => {
     let current = true
-    client.watchNotifications().then(
-      () => current && setResult({ loaded: true, error: null }),
-      (failure) => current && setResult({ loaded: false, error: failure.message }),
+    let stop
+    const load = async () => {
+      const saved = await loadSaved(browseId, 'notifications')
+      if (!current) return
+      // One that is known already may be newer than the saved one.
+      if (saved.entries.length || !live) setNotes((known) => newestFirst(saved.entries, known ?? []))
+      setMore(saved.more)
+      if (!live) return
+      stop = live.onNotification((note) => setNotes((known) => newestFirst(known ?? [], [note])))
+      const listed = await live.request('listNotifications', { afterId: saved.lastId })
+      if (current) setNotes((known) => withListed(known ?? [], listed))
+    }
+    load().then(
+      () => current && setError(null),
+      (failure) => current && setError(failure.message),
     )
     return () => {
       current = false
+      stop?.()
     }
-  }, [client])
+  }, [browseId, live])
+  const showOlder = async () => {
+    try {
+      const older = await loadSaved(browseId, 'notifications', olderThan(notes.at(-1)))
+      setNotes((known) => newestFirst(older.entries, known))
+      setMore(older.more)
+      setError(null)
+    } catch (failure) {
+      setError(failure.message)
+    }
+  }
   return (
-    <LongList entries={result.loaded ? notifications : null} error={result.error} empty="No notifications yet.">
-      {({ id, app, title, text, atMs, showing }) => (
-        <li key={id} className={ui.row}>
-          <span className={ui.rowMain}>
-            <small>
-              {app}, {dateTime(atMs)}
-            </small>
-            {title && <strong>{title}</strong>}
-            {text && <span className={css.text}>{text}</span>}
-          </span>
-          {!showing && <span className={ui.muted}>Dismissed</span>}
-        </li>
-      )}
-    </LongList>
+    <>
+      <LongList entries={notes} error={error} empty={live ? 'No notifications yet.' : 'Nothing saved yet.'}>
+        {({ id, app, title, text, atMs, showing }) => (
+          <li key={id} className={ui.row}>
+            <span className={ui.rowMain}>
+              <small>
+                {app}, {dateTime(atMs)}
+              </small>
+              {title && <strong>{title}</strong>}
+              {text && <span className={css.text}>{text}</span>}
+            </span>
+            {!showing && <span className={ui.muted}>Dismissed</span>}
+          </li>
+        )}
+      </LongList>
+      {more && <Older onClick={showOlder} />}
+    </>
+  )
+}
+
+export function Older({ onClick }) {
+  return (
+    <div>
+      <Button onClick={onClick}>Show older</Button>
+    </div>
   )
 }

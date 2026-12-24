@@ -34,7 +34,7 @@ public final class UserApi {
     static final int MIN_PASSWORD = 8;
     static final int MAX_PASSWORD = 256;
     private static final Duration SESSION_LIFETIME = Duration.ofDays(7);
-    private static final Logger log = LoggerFactory.getLogger("Api");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
 
     private final UserStore users;
     private final DeviceStore store;

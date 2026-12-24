@@ -56,9 +56,9 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.FolderEntry;
 import ussoi.v1.ListContacts;
 import ussoi.v1.ListFolder;
-import ussoi.v1.ListMessages;
 import ussoi.v1.Notification;
 import ussoi.v1.Response;
+import ussoi.v1.SyncMessages;
 
 /** Real sockets and files on this computer; only what Android would give is a fake. */
 public class RemoteBrowseTest {
@@ -142,7 +142,7 @@ public class RemoteBrowseTest {
         Remote remote = opened();
         remote.next();
         remote.ask(BrowseRequest.newBuilder().setId(1).setListFolder(ListFolder.newBuilder().setPath(storage.getPath())));
-        remote.ask(BrowseRequest.newBuilder().setId(2).setListMessages(ListMessages.getDefaultInstance()));
+        remote.ask(BrowseRequest.newBuilder().setId(2).setSyncMessages(SyncMessages.getDefaultInstance()));
         remote.ask(BrowseRequest.newBuilder().setId(3).setListContacts(ListContacts.getDefaultInstance()));
         int entries = 0;
         for (int part = 1; part <= 3; part++) {
@@ -158,6 +158,25 @@ public class RemoteBrowseTest {
         BrowseReply contacts = remote.next().getReply();
         assertEquals(3, contacts.getId());
         assertEquals("Ada", contacts.getContacts().getContacts(0).getName());
+    }
+
+    @Test
+    public void aKnownListIsNotSentAgain() throws Exception {
+        assertTrue(new File(storage, "a").createNewFile());
+        ListFolder.Builder folder = ListFolder.newBuilder().setPath(storage.getPath());
+        Remote remote = opened();
+        remote.next();
+        remote.ask(BrowseRequest.newBuilder().setId(1).setListFolder(folder));
+        BrowseReply first = remote.next().getReply();
+        assertFalse(first.getUnchanged());
+        assertEquals(16, first.getFingerprint().size());
+        remote.ask(BrowseRequest.newBuilder().setId(2).setListFolder(folder).setKnown(first.getFingerprint()));
+        BrowseReply same = remote.next().getReply();
+        assertTrue(same.getUnchanged() && same.getLast());
+        assertFalse(same.hasFolder());
+        assertTrue(new File(storage, "b").createNewFile());
+        remote.ask(BrowseRequest.newBuilder().setId(3).setListFolder(folder).setKnown(first.getFingerprint()));
+        assertEquals(2, remote.next().getReply().getFolder().getEntriesCount());
     }
 
     @Test
@@ -380,7 +399,7 @@ public class RemoteBrowseTest {
             } else if (request.getListFolder().getPath().equals("wait")) {
                 slowFolder.await();
             } else {
-                files.list(request.getListFolder().getPath(), sink);
+                files.list(request.getListFolder().getPath(), request.getKnown(), sink);
             }
         }
 

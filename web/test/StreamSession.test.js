@@ -252,7 +252,71 @@ describe('StreamSession', () => {
     expect(session.snapshot().error.message).toMatch(/You chose no TURN server/)
   })
 
-  it('recovers from a short interruption but not from a long one', async () => {
+  const noPath = { phase: Phase.FAILED, ownerPeerId: '', error: { code: ErrorCode.NO_UDP_PATH, message: 'lost' } }
+
+  it('starts again by itself when the phone lost its network and came back', async () => {
+    await live()
+    peers[0].become('disconnected')
+    session.phoneOnline(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(state()).toBe(Session.RECOVERING)
+    expect(names()).toEqual(['startStream'])
+    session.phoneOnline(true)
+    session.deviceState(noPath)
+    await flush()
+    expect(state()).toBe(Session.NEGOTIATING)
+    expect(names()).toEqual(['startStream', 'startStream'])
+    expectSameChoiceNewKey()
+    await session.signal({ kind: { case: 'answerSdp', value: 'ANSWER' } })
+    peers[1].become('connected')
+    expect(state()).toBe(Session.LIVE)
+  })
+
+  it('tries again when an automatic start finds no path, but not for ever', async () => {
+    await live()
+    session.deviceState(noPath)
+    await flush()
+    session.deviceState({ phase: Phase.WAITING_PEER, ownerPeerId: 'me' })
+    session.deviceState(noPath)
+    expect(state()).toBe(Session.RECOVERING)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(state()).toBe(Session.NEGOTIATING)
+    expect(starts().length).toBe(3)
+    for (let i = 0; i < 40; i++) {
+      await vi.advanceTimersByTimeAsync(10_000)
+      if (state() === Session.NEGOTIATING) session.deviceState(noPath)
+    }
+    expect(state()).toBe(Session.FAILED)
+    const tries = starts().length
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(starts().length).toBe(tries)
+    expect(peers.every((p) => p.closed)).toBe(true)
+  })
+
+  it('does not try again after Stop, a real error or somebody else', async () => {
+    await live()
+    session.phoneOnline(false)
+    peers[0].become('failed')
+    await session.stop()
+    session.phoneOnline(true)
+    session.deviceState(noPath)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect([state(), starts().length]).toEqual([Session.IDLE, 1])
+    await live()
+    session.deviceState(noPath)
+    control.answers.startStream = () => Promise.reject(new OperatorError(ErrorCode.BUSY, 'taken'))
+    await flush()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(state()).toBe(Session.FAILED)
+  })
+
+  it('a first start that finds no path is reported at once', async () => {
+    await negotiating()
+    session.deviceState(noPath)
+    expect(state()).toBe(Session.FAILED)
+  })
+
+  it('recovers from a short interruption, and asks for a new stream after a long one', async () => {
     await live()
     peers[0].become('disconnected')
     expect(state()).toBe(Session.RECOVERING)
@@ -263,7 +327,11 @@ describe('StreamSession', () => {
     expect(state()).toBe(Session.LIVE)
     peers[0].become('disconnected')
     vi.advanceTimersByTime(10_000)
-    expect(state()).toBe(Session.FAILED)
+    expect(state()).toBe(Session.RECOVERING)
+    expect(names().at(-1)).toBe('stopStream')
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    expect(state()).toBe(Session.NEGOTIATING)
   })
 
   it('follows the phone: failure, stop and take over', async () => {

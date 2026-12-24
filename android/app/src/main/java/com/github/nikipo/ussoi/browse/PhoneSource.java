@@ -5,6 +5,8 @@ import android.content.Context;
 import com.github.nikipo.ussoi.storage.Settings;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
 import ussoi.v1.BrowseReply;
@@ -33,26 +35,33 @@ final class PhoneSource implements BrowseSource {
     public void read(BrowseRequest request, Sink sink) throws IOException, InterruptedException {
         switch (request.getWhatCase()) {
             case LIST_FOLDER:
-                files.list(request.getListFolder().getPath(), sink);
+                files.list(request.getListFolder().getPath(), request.getKnown(), sink);
                 break;
             case LIST_CONVERSATIONS:
-                messages.conversations(sink);
+                messages.conversations(request.getKnown(), sink);
                 break;
-            case LIST_MESSAGES:
-                messages.messages(request.getListMessages(), sink);
+            case SYNC_MESSAGES:
+                messages.sync(request.getSyncMessages(), sink);
                 break;
             case LIST_NOTIFICATIONS:
-                Parts<Notification> parts = new Parts<>(sink, entries -> BrowseReply.newBuilder()
-                        .setNotifications(NotificationList.newBuilder().addAllNotifications(entries)));
-                for (Notification notification : history.listen(later)) parts.add(notification);
-                parts.finish();
+                notifications(request.getListNotifications().getAfterId(), sink);
                 break;
             case LIST_CONTACTS:
-                contacts.list(sink);
+                contacts.list(request.getKnown(), sink);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown request");
         }
+    }
+
+    private void notifications(long afterId, Sink sink) throws IOException, InterruptedException {
+        List<Notification> all = history.listen(later);
+        List<Long> showing = new ArrayList<>();
+        for (Notification notification : all) if (notification.getShowing()) showing.add(notification.getId());
+        Parts<Notification> parts = new Parts<>(sink, entries -> BrowseReply.newBuilder()
+                .setNotifications(NotificationList.newBuilder().addAllNotifications(entries).addAllShowingIds(showing)));
+        for (Notification notification : all) if (notification.getId() > afterId) parts.add(notification);
+        parts.finish();
     }
 
     @Override

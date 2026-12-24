@@ -22,7 +22,7 @@ public final class SealedRequests {
     /** Room for every field at its longest. */
     private static final int MAX_SEALED = 16 * 1024;
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Logger log = LoggerFactory.getLogger("Api");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
 
     private final SealedBox box = new SealedBox();
     private final Challenges challenges = new Challenges(System::currentTimeMillis);

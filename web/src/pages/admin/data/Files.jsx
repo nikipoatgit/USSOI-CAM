@@ -5,7 +5,7 @@ import { bytes, dateTime } from '../../../core/format.js'
 import { Button, ErrorText } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
 import css from './data.module.css'
-import LongList from './LongList.jsx'
+import LongList, { SavedAt } from './LongList.jsx'
 import RowMenu from './RowMenu.jsx'
 import { useList } from './useList.js'
 
@@ -21,10 +21,11 @@ function save(downloadId) {
   link.remove()
 }
 
-export default function Files({ client, browseId }) {
+export default function Files({ data }) {
   const [trail, setTrail] = useState([STORAGES])
   const { path } = trail.at(-1)
-  const { entries, error, reload } = useList(client, 'listFolder', 'path', path)
+  const { browseId, live } = data
+  const { entries, error, savedAt, reload } = useList(data, 'folder', 'listFolder', path)
   const sorted = useMemo(() => entries && sortEntries(entries), [entries])
   const [menu, setMenu] = useState(null)
   const [asking, setAsking] = useState(null)
@@ -74,17 +75,20 @@ export default function Files({ client, browseId }) {
             ),
           )}
         </nav>
-        <Button kind="plain" onClick={reload}>
-          Reload
-        </Button>
+        {live && (
+          <Button kind="plain" onClick={reload}>
+            Reload
+          </Button>
+        )}
       </div>
       <ErrorText>{failed}</ErrorText>
       <p role="status" className={ui.muted} hidden={!asking}>
         {asking && `Asking the phone for "${asking}"…`}
       </p>
-      <LongList key={path} entries={sorted} error={error} empty="This folder is empty.">
+      {!live && <SavedAt at={savedAt} />}
+      <LongList key={path} entries={sorted} error={error} empty={live || savedAt ? 'This folder is empty.' : 'This folder was not saved yet.'}>
         {(entry) => (
-          <li key={entry.path} className={ui.row} onContextMenu={path ? (event) => openMenu(event, entry) : undefined}>
+          <li key={entry.path} className={ui.row} onContextMenu={live && path ? (event) => openMenu(event, entry) : undefined}>
             {entry.isFolder ? (
               <button type="button" className={`${ui.rowMain} ${css.open}`} onClick={() => go(entry)}>
                 <strong>{entry.name}</strong>
@@ -98,7 +102,7 @@ export default function Files({ client, browseId }) {
                 </small>
               </span>
             )}
-            {path && (
+            {live && path && (
               <Button kind="plain" aria-label={`Download ${entry.name}`} onClick={() => download(entry)}>
                 Download
               </Button>
@@ -106,7 +110,7 @@ export default function Files({ client, browseId }) {
           </li>
         )}
       </LongList>
-      {menu && (
+      {live && menu && (
         <RowMenu
           key={`${menu.entry.path} ${menu.x} ${menu.y}`}
           {...menu}

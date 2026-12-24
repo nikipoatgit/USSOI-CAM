@@ -1,4 +1,46 @@
-import { BrowseAccess_State as Access } from '../gen/ussoi/v1/ussoi_pb.js'
+import { fromBinary } from '@bufbuild/protobuf'
+import { BrowseAccess_State as Access, BrowseReplySchema } from '../gen/ussoi/v1/ussoi_pb.js'
+
+export const isReady = (state) => state === Access.READY
+
+/** The field of a reply that holds its entries. */
+const ENTRIES = { folder: 'entries', conversations: 'conversations', messages: 'messages', notifications: 'notifications', contacts: 'contacts' }
+
+export const entriesOf = ({ case: kind, value }) => value?.[ENTRIES[kind]] ?? []
+
+/** An answer of the ground station with saved entries. */
+export function readSaved({ reply, savedAt, more, lastId = 0, lastAt = 0 }) {
+  const { what, fingerprint } = fromBinary(BrowseReplySchema, Uint8Array.from(atob(reply), (c) => c.charCodeAt(0)))
+  return { entries: entriesOf(what), fingerprint, savedAt, more, lastId: BigInt(lastId), lastAt: BigInt(lastAt) }
+}
+
+/** Messages or notifications as one list. With the same id and time the one in `winning` counts. */
+export function newestFirst(entries, winning) {
+  const all = new Map([...entries, ...winning].map((entry) => [`${entry.id} ${entry.atMs}`, entry]))
+  return [...all.values()].sort((a, b) => Number(b.atMs - a.atMs) || Number(b.id - a.id))
+}
+
+/** Adds the new notifications of the phone, which also says which ones it still shows. */
+export function withListed(known, { entries, showingIds }) {
+  const showing = new Set(showingIds)
+  // One that came by itself is newer than the list.
+  return newestFirst(entries, known).map((note) => (note.showing && !showing.has(note.id) ? { ...note, showing: false } : note))
+}
+
+/**
+ * Asks for all messages after the last saved one, part by part. The server saves them on the way.
+ * `onPart(count)` returns false to stop.
+ */
+export async function syncMessages(client, { lastId, lastAt }, onPart) {
+  let count = 0
+  for (;;) {
+    const { entries, more } = await client.request('syncMessages', { afterId: lastId, afterAtMs: lastAt })
+    count += entries.length
+    if (!onPart(count) || !more || !entries.length) return
+    lastId = entries.at(-1).id
+    lastAt = entries.at(-1).atMs
+  }
+}
 
 /** Why one of Files, Messages, Notifications and Contacts cannot be shown, or null. */
 export function accessProblem(name, state) {

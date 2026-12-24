@@ -40,8 +40,12 @@ public final class Relays<T extends Relay> {
     }
 
     public void cancel(String id) {
+        end(id, "The phone did not open it.");
+    }
+
+    public void end(String id, String reason) {
         T relay = live.get(id);
-        if (relay != null) relay.end(CloseCode.NORMAL, "The phone did not open it.");
+        if (relay != null) relay.end(CloseCode.NORMAL, reason);
     }
 
     public Optional<T> ofPhone(String id, String deviceId) {

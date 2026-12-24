@@ -58,7 +58,7 @@ Decided:
 - Roles are viewer, operator and admin. Only admins add rooms, users and TURN servers, and choose which rooms a user may enter. Operators choose the TURN servers of a stream by name.
 - The phone can run unattended for a long time: *Stay connected* starts the app again after a reboot, an update or a kill.
 - Remote shell on the phone: admins only, off by default in the app, on sockets of its own that give way to the control socket.
-- Files, messages (SMS), notifications and contacts of the phone: admins only, read only, with one switch for each in the app, all off by default. The admin's password is asked once for each visit. Downloads stream through the server and are never stored there; folders come as ZIP files.
+- Files, messages (SMS), notifications and contacts of the phone: admins only, read only, with one switch for each in the app, all off by default. The admin's password is asked once for each visit. What an admin has seen is saved on the server, so that it can be read again while the phone is offline and only what is new is sent: folder lists, contacts, and every message and notification, until an admin deletes it or the phone is removed. Downloads stream through the server and are never stored there; folders come as ZIP files.
 
 ## Where 3.0.0 stands
 

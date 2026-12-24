@@ -311,18 +311,21 @@ message BrowseRequest {
   oneof what {
     ListFolder list_folder = 2;
     ListConversations list_conversations = 3;
-    ListMessages list_messages = 4;
+    SyncMessages sync_messages = 4;
     ListNotifications list_notifications = 5;
     ListContacts list_contacts = 6;
   }
+  // For folder, conversations and contacts: the fingerprint of the list that is saved, so that it is not sent again.
+  bytes known = 7;
 }
 message ListFolder { string path = 1; }  // empty = the storages of the phone
 message ListConversations {}
-message ListMessages {
-  int64 conversation_id = 1;
-  int64 before_id = 2;  // 0 = the newest ones, else older than this message
+// Those of all conversations that came after this one, oldest first. 0 = from the beginning.
+message SyncMessages {
+  int64 after_id = 1;
+  int64 after_at_ms = 2;  // finds the place again when that message is no longer on the phone
 }
-message ListNotifications {}
+message ListNotifications { int64 after_id = 1; }
 message ListContacts {}
 
 // One or more for each request. An error is always the last one.
@@ -337,6 +340,9 @@ message BrowseReply {
     NotificationList notifications = 7;
     ContactList contacts = 8;
   }
+  // Only in the last reply for folder, conversations and contacts:
+  bytes fingerprint = 9;  // of the whole list
+  bool unchanged = 10;    // it is the known one, so nothing else is sent
 }
 
 message Folder { repeated FolderEntry entries = 1; }  // in no order
@@ -362,8 +368,8 @@ message Person {
 }
 
 message MessageList {
-  repeated TextMessage messages = 1;  // newest first
-  bool more = 2;                      // there are older ones, ask with before_id
+  repeated TextMessage messages = 1;
+  bool more = 2;  // ask again after the last one
 }
 message TextMessage {
   int64 id = 1;
@@ -371,11 +377,15 @@ message TextMessage {
   bool sent = 3;  // by this phone, else received
   string text = 4;
   string number = 5;  // of the sender, for received ones
+  int64 conversation_id = 6;
 }
 
-message NotificationList { repeated Notification notifications = 1; }  // newest first
+message NotificationList {
+  repeated Notification notifications = 1;  // newest first
+  repeated int64 showing_ids = 2;           // all that are still on the phone, also older ones
+}
 message Notification {
-  int64 id = 1;
+  int64 id = 1;  // grows, and is never used again
   string app = 2;  // its name
   string title = 3;
   string text = 4;

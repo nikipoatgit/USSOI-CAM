@@ -52,7 +52,7 @@ public final class DeviceSession {
     private static final int MAX_REQUEST_ID = 64;
     /** Phones send a reading every 2 s. More than this is not stored. */
     private static final long TELEMETRY_LOG_MS = 1_000;
-    private static final Logger log = LoggerFactory.getLogger("Device");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.Device");
 
     /** Why a request does not go to the phone. */
     private static final class Refusal extends Exception {

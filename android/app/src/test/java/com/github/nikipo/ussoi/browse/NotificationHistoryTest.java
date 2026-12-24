@@ -97,6 +97,18 @@ public class NotificationHistoryTest {
     }
 
     @Test
+    public void neverUsesAnIdAgainAfterItWasDeleted() throws Exception {
+        history.posted(posted("a", "one", 1));
+        long old = all().get(0).getId();
+        history.clear();
+        all();
+        Thread.sleep(5);
+        history = new NotificationHistory(file, 10);
+        history.posted(posted("a", "two", 2));
+        assertTrue(all().get(0).getId() > old);
+    }
+
+    @Test
     public void isDeletedWhenTurnedOff() throws Exception {
         history.posted(posted("a", "one", 1));
         while (!file.exists()) Thread.sleep(5);

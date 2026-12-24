@@ -33,7 +33,8 @@ import ussoi.v1.Notification;
  */
 public final class NotificationHistory {
 
-    static final int MAX = 300;
+    /** The server saves them when an admin looks, so this has to last until then. */
+    static final int MAX = 2_000;
     /** writeUTF takes at most 65535 bytes, and a character needs up to 3. */
     private static final int MAX_CHARS = 5_000;
     private static final long SAVE_AFTER_MS = 30_000;
@@ -149,7 +150,9 @@ public final class NotificationHistory {
             if (entry.shown.getTitle().equals(posted.title) && entry.shown.getText().equals(posted.text)) return;
             hide(entry);
         }
-        Entry entry = new Entry(posted.key, Notification.newBuilder().setId(++lastId).setApp(posted.app)
+        // By the clock, because after the history was deleted no old id may come back: the server still has them.
+        lastId = Math.max(lastId + 1, System.currentTimeMillis());
+        Entry entry = new Entry(posted.key, Notification.newBuilder().setId(lastId).setApp(posted.app)
                 .setTitle(posted.title).setText(posted.text).setAtMs(posted.atMs).setShowing(true).build());
         entries.add(entry);
         while (entries.size() > MAX) entries.remove();

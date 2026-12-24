@@ -1,8 +1,8 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { BrowseClient, MAX_NOTIFICATIONS } from '../src/core/BrowseClient.js'
-import { accessProblem, enter, findContacts, menuStep, sortEntries } from '../src/core/browse.js'
-import { BrowseAccess_State as Access, BrowseMessageSchema, ErrorCode } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import { BrowseClient } from '../src/core/BrowseClient.js'
+import { accessProblem, enter, findContacts, menuStep, newestFirst, readSaved, sortEntries, syncMessages, withListed } from '../src/core/browse.js'
+import { BrowseAccess_State as Access, BrowseMessageSchema, BrowseReplySchema, ErrorCode } from '../src/gen/ussoi/v1/ussoi_pb.js'
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -25,9 +25,9 @@ const note = (id, title, showing = true) => ({ id: BigInt(id), title, atMs: BigI
 it('collects replies until the last one, also for two requests at once', async () => {
   const { socket, client, reply } = setUp()
   const folder = client.request('listFolder', { path: '/a' })
-  const messages = client.request('listMessages', { conversationId: 5n, beforeId: 9n })
-  expect(socket.sent.map(({ id, what }) => [id, what.case])).toEqual([[1, 'listFolder'], [2, 'listMessages']])
-  expect(socket.sent[1].what.value.beforeId).toBe(9n)
+  const messages = client.request('syncMessages', { afterId: 9n })
+  expect(socket.sent.map(({ id, what }) => [id, what.case])).toEqual([[1, 'listFolder'], [2, 'syncMessages']])
+  expect(socket.sent[1].what.value.afterId).toBe(9n)
   reply(1, false, 'folder', { entries: [{ name: 'x' }] })
   reply(2, true, 'messages', { messages: [{ text: 'hi' }], more: true })
   reply(7, true, 'folder', { entries: [{ name: 'nobody asked' }] })
@@ -40,7 +40,7 @@ it('accepts a last reply without content', async () => {
   const { client, reply } = setUp()
   const folder = client.request('listFolder', { path: '' })
   reply(1, true, undefined)
-  expect(await folder).toEqual({ entries: [], more: false })
+  expect(await folder).toMatchObject({ entries: [], more: false })
 })
 
 it('fails a request with the text of the phone, or when it stays silent', async () => {
@@ -72,38 +72,55 @@ it('says nothing when closed here', async () => {
   expect([socket.closed, ends]).toEqual([true, []])
 })
 
-it('keeps notifications up to date, newest first', async () => {
-  const { socket, client, receive, reply } = setUp()
-  receive('access', READY)
-  const loaded = client.watchNotifications()
-  client.watchNotifications()
-  expect(socket.sent.length).toBe(1)
-  receive('notification', note(2, 'changed meanwhile', false))
-  reply(1, true, 'notifications', { notifications: [note(2, 'old'), note(1, 'first')] })
-  await loaded
-  receive('notification', note(3, 'new'))
-  const titles = () => client.getSnapshot().notifications.map((n) => n.title)
-  expect(titles()).toEqual(['new', 'changed meanwhile', 'first'])
-  for (let id = 10; id < 10 + MAX_NOTIFICATIONS; id++) receive('notification', note(id, `n${id}`))
-  expect([titles().length, titles().at(-1)]).toEqual([MAX_NOTIFICATIONS, 'n10'])
+it('tells what the phone allows and passes notifications on', () => {
+  const { client, receive } = setUp()
+  const seen = vi.fn()
+  const notes = []
+  client.subscribe(seen)
+  const stop = client.onNotification((n) => notes.push(n.title))
+  expect(client.getSnapshot()).toBe(null)
+  receive('access', { ...READY, notifications: Access.OFF })
+  expect(client.getSnapshot()).toMatchObject({ files: Access.READY, notifications: Access.OFF })
+  receive('notification', note(1, 'one'))
+  stop()
+  receive('notification', note(2, 'two'))
+  expect([seen.mock.calls.length, notes]).toEqual([1, ['one']])
 })
 
-it('forgets notifications when they are turned off, and asks again later', async () => {
-  const { socket, client, receive, reply } = setUp()
-  const seen = vi.fn()
-  client.subscribe(seen)
-  expect(client.getSnapshot().access).toBe(null)
-  receive('access', READY)
-  const loaded = client.watchNotifications()
-  reply(1, true, 'notifications', { notifications: [note(1, 'secret')] })
-  await loaded
-  receive('access', { ...READY, notifications: Access.OFF })
-  expect(client.getSnapshot()).toMatchObject({ access: { notifications: Access.OFF }, notifications: [] })
-  expect(seen).toHaveBeenCalledTimes(3)
-  receive('access', READY)
-  client.watchNotifications().catch(() => {})
-  expect(socket.sent.length).toBe(2)
-  client.close()
+it('sends the known fingerprint and learns that nothing changed', async () => {
+  const { socket, client, receive } = setUp()
+  const folder = client.request('listFolder', { path: '/a' }, Uint8Array.of(1, 2))
+  expect([...socket.sent[0].known]).toEqual([1, 2])
+  receive('reply', { id: 1, last: true, unchanged: true, fingerprint: Uint8Array.of(1, 2) })
+  expect(await folder).toMatchObject({ entries: [], unchanged: true })
+})
+
+it('reads what the server saved', () => {
+  const bytes = toBinary(BrowseReplySchema, create(BrowseReplySchema, { fingerprint: Uint8Array.of(7), what: { case: 'contacts', value: { contacts: [{ name: 'Jürgen' }] } } }))
+  const saved = readSaved({ reply: btoa(String.fromCharCode(...bytes)), savedAt: 5, more: true, lastId: 9 })
+  expect(saved).toMatchObject({ entries: [{ name: 'Jürgen' }], savedAt: 5, more: true, lastId: 9n, lastAt: 0n })
+  expect([...saved.fingerprint]).toEqual([7])
+  expect(readSaved({ reply: '', savedAt: 0, more: false }).entries).toEqual([])
+})
+
+it('joins saved, listed and live notifications', () => {
+  const known = newestFirst([note(1, 'old'), note(2, 'saved as showing')], [note(2, 'live wins'), note(3, 'dismissed meanwhile')])
+  expect(known.map((n) => n.title)).toEqual(['dismissed meanwhile', 'live wins', 'old'])
+  const joined = withListed(known, { entries: [note(4, 'new'), note(3, 'older copy')], showingIds: [4n, 2n] })
+  expect(joined.map((n) => [n.title, n.showing])).toEqual([['new', true], ['dismissed meanwhile', false], ['live wins', true], ['old', false]])
+})
+
+it('gets new messages part by part after the last saved one', async () => {
+  const parts = [{ entries: [{ id: 6n, atMs: 60n }, { id: 7n, atMs: 70n }], more: true }, { entries: [{ id: 9n, atMs: 90n }], more: false }]
+  const asked = []
+  const client = { request: async (what, value) => { asked.push([what, value.afterId, value.afterAtMs]); return parts[asked.length - 1] } }
+  const counts = []
+  await syncMessages(client, { lastId: 5n, lastAt: 50n }, (count) => counts.push(count))
+  expect(asked).toEqual([['syncMessages', 5n, 50n], ['syncMessages', 7n, 70n]])
+  expect(counts).toEqual([2, 3])
+  asked.length = 0
+  await syncMessages(client, { lastId: 0n, lastAt: 0n }, () => false)
+  expect(asked.length).toBe(1)
 })
 
 it('says what to do on the phone', () => {

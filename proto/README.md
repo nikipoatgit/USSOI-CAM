@@ -170,23 +170,31 @@ An admin can look at these on a phone and download files and folders. Nothing ca
 
 **Opening**
 
-1. The browser calls `/api/admin/browse/open` with `{deviceId, password}`, always sealed, for the reason given under "Remote shell". The password is asked once and holds until the page is closed.
+1. The browser calls `/api/admin/browse/open` with `{deviceId, password}`, always sealed, for the reason given under "Remote shell". The password is asked once and holds until the page is closed. An id is also good for `/api/admin/browse/saved` as long as the login lasts.
 2. The server sends `open_browse` with a new id to the phone. Only the server sends it; from a browser it gets `UNAUTHORIZED`, and so does `open_download`.
-3. The phone refuses with `PERMISSION` if all four switches are off. Otherwise it opens `/ws/device/browse` and only then answers `Ok`. The call returns `{browseId}`.
+3. The phone refuses with `PERMISSION` if all four switches are off. Otherwise it opens `/ws/device/browse` and only then answers `Ok`. The call returns `{browseId, problem}`. If the phone is offline or refused, `problem` says why, and the id is good only for what is saved.
 4. The browser opens `/ws/admin/browse`. Both sockets must be there within 20 s of the request.
 
 - The phone's first message is `access`, which it sends again whenever a switch or an Android permission changes. A request for something not `READY` gets an error `PERMISSION`.
 - The phone answers requests one after the other. Long lists come in several replies, each with at most 200 entries, the last one marked `last`. A new `list_folder` ends an older one that is still running, whose last reply then has no entries. At most 16 requests may wait; more get `BUSY`.
 - An id works once, for one phone and one login. One at a time per phone: a new one ends the old with `4409`.
 - It ends when either socket closes, the login ends, or the phone loses its control connection.
-- The server passes on what the phone sends without reading or storing it. It logs who opened it, the first time each of the four is looked at, and every download with its path.
+- The server logs who opened it, the first time each of the four is looked at, and every download with its path.
 
 **What there is**
 
 - Files: the shared storage and SD cards, never the app's own data. The phone checks the real path, after links, for lists and downloads.
-- Messages: SMS, 50 at a time. MMS and chat messages (RCS) are not included.
-- Notifications: those showing now and the last 300 since the switch was turned on, kept on the phone and deleted when it is turned off. After `list_notifications` new and changed ones follow by themselves. Those of this app, ongoing ones and group summaries are left out.
+- Messages: SMS. MMS and chat messages (RCS) are not included.
+- Notifications: those showing now and the last 2,000 since the switch was turned on, kept on the phone and deleted when it is turned off. After `list_notifications` new and changed ones follow by themselves. Those of this app, ongoing ones and group summaries are left out.
 - Contacts: names, numbers and e-mail addresses.
+
+**What is saved**
+
+The server reads the answers of the phone on their way to the browser and saves them: folder lists, contacts and conversations as they were last, and every message and notification, also those later deleted on the phone. The phone sends nothing by itself while nobody looks. The browser shows what is saved first and then asks the phone for the rest:
+
+- Folders, contacts, conversations: the request carries `known`, the fingerprint of the saved list. If it still fits, the phone answers `unchanged` without the list. Only a finished list has a fingerprint, and only such a list is saved.
+- Messages: `sync_messages` gives up to 500 after the last saved one, oldest first; while `more` is set the browser asks again. If that message is no longer on the phone, later ones are found by date, because some phones use an id again. The server therefore keeps messages apart by id and time.
+- Notifications: `list_notifications` gives those after the last saved id. `showing_ids` names all that are still on the phone; the server marks the others as dismissed.
 
 **Downloads**
 
@@ -195,7 +203,7 @@ An admin can look at these on a phone and download files and folders. Nothing ca
 3. The browser opens `GET /api/admin/browse/file?downloadId=` as an ordinary download, with the same login, within 20 s. The id works once.
 4. After the head every frame is raw bytes, at most 64 KB. **An empty frame means complete.** If the socket closes before it, the download has failed: the server then breaks off the HTTP answer, so that the browser does not take half a file for a whole one.
 
-- Nothing is stored on the server. While the browser is slow, the server does not read from the phone, and the phone does not read the file.
+- Downloads are not stored on the server. While the browser is slow, the server does not read from the phone, and the phone does not read the file.
 - A folder comes as a ZIP file made while it is sent, without compression, so that the phone has little work. Files that could not be read are named in `not-included.txt` inside it.
 - At most 3 downloads at a time per phone; more get `BUSY`. A download goes on when the page is closed or the control connection is lost. It ends with the login, when the switch for files is turned off, or when the phone is removed or stopped.
 - A download has a socket of its own, marked as background traffic, and becomes slower while the link is slow.

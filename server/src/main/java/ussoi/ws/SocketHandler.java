@@ -22,7 +22,7 @@ public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocke
     private static final int PING_INTERVAL_S = 10;
     private static final int PONG_INTERVAL_S = 4;
     private static final int CLOSE_GRACE_S = 3;
-    private static final Logger log = LoggerFactory.getLogger("Socket");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.Socket");
 
     private static final AttributeKey<Boolean> CLOSING = AttributeKey.valueOf("ussoi.closing");
 

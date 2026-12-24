@@ -123,7 +123,8 @@ any -> CLOSED                                        stop
 - A session ends with the control connection; downloads go on and end with the switch, the service or their own socket. An empty frame is sent only when nothing is missing: a failed download just loses its socket.
 - `SharedFiles.resolve` is the only way from a path of the browser to a file. It checks the real path, after links, and leaves out this app's own folder.
 - `Pace` starts a download gently and quarters its speed on every tick with a slow link, so that it gives way before `LinkGuard` lowers the video.
-- `NotificationHistory` keeps the last 300 in a plain file of the app, written at most every 30 s and deleted when the switch is turned off. A changed text is a new entry.
+- `NotificationHistory` keeps the last 2,000 in a plain file of the app, written at most every 30 s and deleted when the switch is turned off. A changed text is a new entry. Ids follow the clock and never come again, because the server has saved the old ones.
+- `Parts` with a `known` fingerprint reads the whole list first and does not send it if nothing changed.
 - `NotificationListener` is started by Android, also while the service is stopped.
 - Messages come from providers that Android does not document (`content://mms-sms/`); a phone that refuses them gets a plain error.
 

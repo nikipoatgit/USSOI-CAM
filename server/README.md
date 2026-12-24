@@ -179,11 +179,15 @@ What you type is stored in the command log of the phone, the output is not. So d
 
 ## Files, messages, notifications and contacts
 
-Under **Admin > Phones**, **Data** shows these for a phone that is online, and downloads files and folders. Nothing on the phone can be changed. The user of the phone must first turn on each of the four in the app's settings. You type your own password once each time you open it.
+Under **Admin > Phones**, **Data** shows these, and downloads files and folders. Nothing on the phone can be changed. The user of the phone must first turn on each of the four in the app's settings. You type your own password once each time you open it.
 
 A folder arrives as a ZIP file. Files that could not be read are listed in `not-included.txt` inside it. A download that breaks off is shown as failed by the browser; start it again.
 
-The command log of the phone keeps who looked at what kind of data and which files were downloaded, not what was in them. Nothing passes through the disk of the server. Without HTTPS others on the network could read along.
+What you look at is saved on this server: folder lists, contacts, and all text messages and notifications, also those deleted on the phone later. So you can read them again while the phone is offline, and next time the phone sends only what is new. New messages and notifications arrive when somebody opens the page, not by themselves. Downloaded files are not kept here.
+
+Saved data stays until you press **Delete saved data** or remove the phone. It is not encrypted in the `data` folder, so protect that folder and its backups: text messages often hold login codes.
+
+The command log of the phone keeps who looked at what kind of data and which files were downloaded, not what was in them. Without HTTPS others on the network could read along.
 
 ## If something does not work
 

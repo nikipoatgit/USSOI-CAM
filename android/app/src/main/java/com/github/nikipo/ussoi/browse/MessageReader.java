@@ -6,6 +6,8 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.Telephony;
 
+import com.google.protobuf.ByteString;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,15 +19,15 @@ import ussoi.v1.BrowseReply;
 import ussoi.v1.Conversation;
 import ussoi.v1.ConversationList;
 import ussoi.v1.ErrorCode;
-import ussoi.v1.ListMessages;
 import ussoi.v1.MessageList;
 import ussoi.v1.Person;
+import ussoi.v1.SyncMessages;
 import ussoi.v1.TextMessage;
 
 /** SMS, as Android's own store has them. */
 final class MessageReader {
 
-    private static final int PAGE = 50;
+    private static final int PAGE = 500;
     private static final int MAX_CHARS = 20_000;
     /** Not in Android's public list, but on every phone. "simple" gives one row for each conversation. */
     private static final Uri THREADS = Uri.parse("content://mms-sms/conversations?simple=true");
@@ -39,8 +41,8 @@ final class MessageReader {
         this.contacts = contacts;
     }
 
-    void conversations(BrowseSource.Sink sink) throws IOException, InterruptedException {
-        Parts<Conversation> parts = new Parts<>(sink, entries -> BrowseReply.newBuilder()
+    void conversations(ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
+        Parts<Conversation> parts = new Parts<>(sink, known, entries -> BrowseReply.newBuilder()
                 .setConversations(ConversationList.newBuilder().addAllConversations(entries)));
         Map<String, String> numbers = new HashMap<>();
         try (Cursor rows = query(ADDRESSES, null, null, null, null)) {
@@ -69,41 +71,41 @@ final class MessageReader {
         parts.finish();
     }
 
-    void messages(ListMessages wanted, BrowseSource.Sink sink) throws IOException, InterruptedException {
-        List<String> values = new ArrayList<>();
-        String where = "thread_id=? AND type<>" + Telephony.Sms.MESSAGE_TYPE_DRAFT;
-        values.add(Long.toString(wanted.getConversationId()));
-        if (wanted.getBeforeId() != 0) {
-            // By date, because messages from a restored backup have new ids.
-            String date = dateOf(wanted.getBeforeId());
-            where += " AND (date<? OR date=? AND _id<?)";
-            values.add(date);
-            values.add(date);
-            values.add(Long.toString(wanted.getBeforeId()));
-        }
+    /** One page of all conversations by id, because new messages get higher ones. */
+    void sync(SyncMessages wanted, BrowseSource.Sink sink) throws IOException, InterruptedException {
         List<TextMessage> page = new ArrayList<>();
         boolean more;
-        try (Cursor rows = query(Telephony.Sms.CONTENT_URI, new String[]{"_id", "date", "type", "body", "address"}, where,
-                values.toArray(new String[0]), "date DESC, _id DESC")) {
+        try (Cursor rows = query(Telephony.Sms.CONTENT_URI,
+                new String[]{"_id", "date", "type", "body", "address", "thread_id"},
+                "_id>? AND type<>" + Telephony.Sms.MESSAGE_TYPE_DRAFT,
+                new String[]{Long.toString(startOf(wanted))}, "_id ASC")) {
             while (page.size() < PAGE && rows.moveToNext()) {
                 boolean sent = rows.getInt(2) != Telephony.Sms.MESSAGE_TYPE_INBOX;
                 page.add(TextMessage.newBuilder().setId(rows.getLong(0)).setAtMs(rows.getLong(1)).setSent(sent)
-                        .setText(cut(rows.getString(3))).setNumber(sent ? "" : Objects.toString(rows.getString(4), "")).build());
+                        .setText(cut(rows.getString(3))).setNumber(sent ? "" : Objects.toString(rows.getString(4), ""))
+                        .setConversationId(rows.getLong(5)).build());
             }
             more = page.size() == PAGE && rows.moveToNext();
         }
-        boolean older = more;
+        boolean newer = more;
         Parts<TextMessage> parts = new Parts<>(sink, entries -> BrowseReply.newBuilder()
-                .setMessages(MessageList.newBuilder().addAllMessages(entries).setMore(older)));
+                .setMessages(MessageList.newBuilder().addAllMessages(entries).setMore(newer)));
         for (TextMessage message : page) parts.add(message);
         parts.finish();
     }
 
-    private String dateOf(long id) throws BrowseException {
-        try (Cursor row = query(Telephony.Sms.CONTENT_URI, new String[]{"date"}, "_id=?", new String[]{Long.toString(id)}, null)) {
-            if (row.moveToFirst()) return row.getString(0);
+    /** On some phones the id of a deleted newest message is used again. Then later ones are found by their date. */
+    private long startOf(SyncMessages wanted) throws BrowseException {
+        long id = wanted.getAfterId();
+        String at = Long.toString(wanted.getAfterAtMs());
+        if (id == 0) return 0;
+        String[] columns = {"_id"};
+        try (Cursor row = query(Telephony.Sms.CONTENT_URI, columns, "_id=? AND date=?", new String[]{Long.toString(id), at}, null)) {
+            if (row.moveToFirst()) return id;
         }
-        throw new BrowseException(ErrorCode.ERROR_CODE_NOT_FOUND, "The messages have changed. Open the conversation again.");
+        try (Cursor row = query(Telephony.Sms.CONTENT_URI, columns, "date>?", new String[]{at}, "_id ASC")) {
+            return row.moveToFirst() ? Math.min(id, row.getLong(0) - 1) : id;
+        }
     }
 
     private Cursor query(Uri uri, String[] columns, String where, String[] values, String order) throws BrowseException {

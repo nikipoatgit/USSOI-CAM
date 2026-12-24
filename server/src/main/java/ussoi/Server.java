@@ -33,9 +33,11 @@ import ussoi.auth.Role;
 import ussoi.auth.Tokens;
 import ussoi.browse.Browse;
 import ussoi.browse.Downloads;
+import ussoi.browse.Visits;
 import ussoi.db.Database;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
+import ussoi.db.PhoneData;
 import ussoi.db.SettingsStore;
 import ussoi.db.TelemetryLog;
 import ussoi.db.UserStore;
@@ -107,8 +109,10 @@ public final class Server implements AutoCloseable {
         OpenLogins logins = new OpenLogins();
         Relays<Shell> shells = new Relays<>(loops, "Another shell was opened on this phone.",
                 (owner, loop, onEnd) -> new Shell(owner, loop, events, onEnd));
+        Visits visits = new Visits(events);
+        PhoneData saved = new PhoneData(db);
         Relays<Browse> browses = new Relays<>(loops, "The data of this phone was opened on another page.",
-                (owner, loop, onEnd) -> new Browse(owner, loop, events, onEnd));
+                (owner, loop, onEnd) -> new Browse(owner, loop, visits, saved, onEnd));
         Downloads downloads = new Downloads(loops, logins);
         IceServers ice = new IceServers(config.stunUrls(), config.turnUrls(), config.turnSecret(), System::currentTimeMillis);
         ice.setAdded(settings.turnServers().join());
@@ -122,7 +126,7 @@ public final class Server implements AutoCloseable {
         new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
         PasswordCheck check = new PasswordCheck(users, store, passwords, events);
         new ShellApi(check, devices, shells, sealed).register(routes);
-        new BrowseApi(check, devices, browses, downloads, sealed).register(routes);
+        new BrowseApi(check, devices, visits, saved, browses, downloads, events, sealed).register(routes);
         new LogsApi(telemetry, events).register(routes);
 
         scheduleUpkeep(events, telemetry, logins);

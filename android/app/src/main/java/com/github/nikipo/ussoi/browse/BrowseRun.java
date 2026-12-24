@@ -159,7 +159,7 @@ final class BrowseRun {
             case LIST_FOLDER:
                 return refusal(access.getFiles(), "Files");
             case LIST_CONVERSATIONS:
-            case LIST_MESSAGES:
+            case SYNC_MESSAGES:
                 return refusal(access.getMessages(), "Messages");
             case LIST_NOTIFICATIONS:
                 return refusal(access.getNotifications(), "Notifications");

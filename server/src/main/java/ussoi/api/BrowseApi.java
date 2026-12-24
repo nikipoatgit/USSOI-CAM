@@ -4,6 +4,9 @@ import ussoi.auth.Role;
 import ussoi.auth.Tokens;
 import ussoi.browse.Browse;
 import ussoi.browse.Downloads;
+import ussoi.browse.Visits;
+import ussoi.db.EventLog;
+import ussoi.db.PhoneData;
 import ussoi.device.DeviceSession;
 import ussoi.device.Devices;
 import ussoi.http.ApiException;
@@ -21,38 +24,43 @@ import java.util.concurrent.CompletableFuture;
 public final class BrowseApi {
     private static final String OPEN = "/api/admin/browse/open";
     /** Longer than any path Android allows. */
-    private static final int MAX_PATH = 4096;
+    static final int MAX_PATH = 4096;
 
     private final PasswordCheck check;
     private final Devices devices;
+    private final Visits visits;
     private final Relays<Browse> browses;
     private final Downloads downloads;
     private final SealedRequests sealed;
+    private final SavedDataApi savedData;
 
-    public BrowseApi(PasswordCheck check, Devices devices, Relays<Browse> browses, Downloads downloads, SealedRequests sealed) {
+    public BrowseApi(PasswordCheck check, Devices devices, Visits visits, PhoneData saved, Relays<Browse> browses,
+                     Downloads downloads, EventLog events, SealedRequests sealed) {
         this.check = check;
         this.devices = devices;
+        this.visits = visits;
         this.browses = browses;
         this.downloads = downloads;
         this.sealed = sealed;
+        savedData = new SavedDataApi(visits, saved, browses, events);
     }
 
     public void register(Routes routes) {
         routes.secured(OPEN, Role.ADMIN, sealed.opened(OPEN, this::open));
         routes.secured("/api/admin/browse/download", Role.ADMIN, this::download);
+        savedData.register(routes);
     }
 
+    /** Without the phone the answer has a problem beside the id, which then is good for what is saved. */
     private CompletableFuture<Reply> open(Call call) {
         return check.phone(call, "the data of a phone").thenCompose(device -> {
             String id = Tokens.random(24);
+            visits.open(id, device.deviceId(), call.session());
             Request request = Request.newBuilder().setOpenBrowse(OpenBrowse.newBuilder().setBrowseId(id)).build();
             return devices.session(device).ask(request, call.session().userId(),
                     () -> browses.open(id, device.deviceId(), call.session())).thenApply(problem -> {
-                if (problem.isPresent()) {
-                    browses.cancel(id);
-                    throw new ApiException(409, problem.get());
-                }
-                return Reply.of(Reply.object().put("browseId", id));
+                if (problem.isPresent()) browses.cancel(id);
+                return Reply.of(Reply.object().put("browseId", id).put("problem", problem.orElse(null)));
             });
         });
     }

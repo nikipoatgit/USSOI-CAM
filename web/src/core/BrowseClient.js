@@ -1,18 +1,14 @@
-import { BrowseAccess_State as Access, BrowseMessageSchema } from '../gen/ussoi/v1/ussoi_pb.js'
+import { BrowseMessageSchema } from '../gen/ussoi/v1/ussoi_pb.js'
+import { entriesOf } from './browse.js'
 import { fromProtoError } from './errors.js'
 import { SideSocket } from './SideSocket.js'
 
 /** The phone answers one request after the other, so this counts from its last sign of life. */
 const SILENCE_LIMIT_MS = 30_000
-/** As many as the phone keeps. */
-export const MAX_NOTIFICATIONS = 300
-
-/** The field of a reply that holds its entries. */
-const ENTRIES = { folder: 'entries', conversations: 'conversations', messages: 'messages', notifications: 'notifications', contacts: 'contacts' }
 
 /**
  * The browser end of a look at files, messages, notifications and contacts, used once. The snapshot
- * `{access, notifications}` is for useSyncExternalStore; `access` is null until the phone has sent it.
+ * for useSyncExternalStore is what the phone allows, or null until it has said so.
  */
 export class BrowseClient {
   #socket
@@ -21,10 +17,9 @@ export class BrowseClient {
   #nextId = 1
   #pending = new Map()
   #timer = 0
-  #watching = null
-  #notifications = new Map()
   #listeners = new Set()
-  #snapshot = { access: null, notifications: [] }
+  #noteListeners = new Set()
+  #access = null
 
   constructor({ url, onEnd, createSocket }) {
     this.#onEnd = onEnd
@@ -45,26 +40,27 @@ export class BrowseClient {
     return () => this.#listeners.delete(listener)
   }
 
-  getSnapshot = () => this.#snapshot
+  getSnapshot = () => this.#access
+
+  /** Calls back for each new or changed one, once listNotifications was asked for. Returns how to stop that. */
+  onNotification(listener) {
+    this.#noteListeners.add(listener)
+    return () => this.#noteListeners.delete(listener)
+  }
 
   /**
-   * Sends one request, for example `request('listFolder', { path })`. Gives `{entries, more}` once the last reply is
-   * there, or fails with text for the operator.
+   * Sends one request, for example `request('listFolder', { path })`. Gives `{entries, more, unchanged,
+   * showingIds}` once the last reply is there, or fails with text for the operator. `known` is the fingerprint of the
+   * saved list: if it still fits, the answer is `unchanged` and has no entries.
    */
-  request(what, value = {}) {
+  request(what, value = {}, known = undefined) {
     if (this.#ended) return Promise.reject(new Error(this.#ended))
     const id = this.#nextId++
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { entries: [], resolve, reject })
-      this.#socket.send('request', { id, what: { case: what, value } })
+      this.#socket.send('request', { id, known, what: { case: what, value } })
       this.#watchSilence()
     })
-  }
-
-  /** Fills `notifications` in the snapshot and keeps them up to date. Asks the phone only once. */
-  watchNotifications() {
-    this.#watching ??= this.#loadNotifications()
-    return this.#watching
   }
 
   close() {
@@ -72,29 +68,17 @@ export class BrowseClient {
     this.#socket.close()
   }
 
-  async #loadNotifications() {
-    try {
-      const { entries } = await this.request('listNotifications')
-      // One that changed meanwhile has already arrived by itself and is newer than the one in the list.
-      for (const entry of entries) if (!this.#notifications.has(entry.id)) this.#notifications.set(entry.id, entry)
-      this.#publishNotifications()
-    } catch (error) {
-      this.#watching = null
-      throw error
-    }
-  }
-
   #receive(kind) {
     this.#watchSilence()
     if (kind.case === 'reply') this.#onReply(kind.value)
-    else if (kind.case === 'access') this.#onAccess(kind.value)
-    else if (kind.case === 'notification') {
-      this.#notifications.set(kind.value.id, kind.value)
-      this.#publishNotifications()
+    else if (kind.case === 'notification') this.#noteListeners.forEach((listener) => listener(kind.value))
+    else if (kind.case === 'access') {
+      this.#access = kind.value
+      this.#listeners.forEach((listener) => listener())
     }
   }
 
-  #onReply({ id, last, what }) {
+  #onReply({ id, last, what, unchanged }) {
     const waiting = this.#pending.get(id)
     if (!waiting) return
     if (what.case === 'error') {
@@ -102,30 +86,10 @@ export class BrowseClient {
       waiting.reject(fromProtoError(what.value))
       return
     }
-    for (const entry of what.value?.[ENTRIES[what.case]] ?? []) waiting.entries.push(entry)
+    for (const entry of entriesOf(what)) waiting.entries.push(entry)
     if (!last) return
     this.#pending.delete(id)
-    waiting.resolve({ entries: waiting.entries, more: what.value?.more ?? false })
-  }
-
-  #onAccess(access) {
-    // The phone deletes them when they are turned off.
-    if (access.notifications !== Access.READY) {
-      this.#watching = null
-      this.#notifications.clear()
-      this.#publish({ access, notifications: [] })
-    } else this.#publish({ access })
-  }
-
-  #publishNotifications() {
-    const newestFirst = [...this.#notifications.values()].sort((a, b) => Number(b.atMs - a.atMs) || Number(b.id - a.id))
-    for (const { id } of newestFirst.splice(MAX_NOTIFICATIONS)) this.#notifications.delete(id)
-    this.#publish({ notifications: newestFirst })
-  }
-
-  #publish(change) {
-    this.#snapshot = { ...this.#snapshot, ...change }
-    for (const listener of this.#listeners) listener()
+    waiting.resolve({ entries: waiting.entries, more: what.value?.more ?? false, unchanged, showingIds: what.value?.showingIds ?? [] })
   }
 
   #watchSilence() {

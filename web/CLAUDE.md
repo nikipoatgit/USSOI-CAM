@@ -30,14 +30,14 @@ Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run
 | `src/core/logs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |
 | `src/core/SideSocket.js` | A socket beside the control socket, used once: open, send, one reason for its end |
 | `src/core/ShellClient.js` | The browser end of a remote shell |
-| `src/core/BrowseClient.js` | Files, messages, notifications and contacts of a phone: requests matched by id, access, live notifications |
-| `src/core/browse.js` | Pure parts of that page: sorting, the way to a folder, menu keys, search, why something is off |
+| `src/core/BrowseClient.js` | Files, messages, notifications and contacts of a phone: requests matched by id, access, live notifications. It keeps no data |
+| `src/core/browse.js` | Pure parts of that page: reading what the server saved, joining it with what is new, sorting, the way to a folder, menu keys, search, why something is off |
 | `src/core/roomAccess.js` | Which rooms a user may enter: the admin's choice as request fields, and in words |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
 | `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone and draws with `Graph.jsx`. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
-| `src/pages/admin/data/` | "Data" of a phone. `Data.jsx` asks for the password, then loads `Browser.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu |
+| `src/pages/admin/data/` | "Data" of a phone. `Data.jsx` asks for the password, then loads `Browser.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu. Each tab shows what the server saved first (`saved.js`, `useList.js`), then what the phone has new; without the phone, or with its switch off, only what is saved |
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Network (TURN servers of the stream), Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
 | `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
@@ -54,7 +54,7 @@ Both use `StateMachine.js`: a transition table, illegal events ignored and logge
   - An automatic restart keeps what was changed live: camera and bitrate go into the new `start_stream`, and mute, pause and rotation follow as an `update_stream` as soon as the phone is live.
   - If only the control link drops, the picture stays as long as the phone sends. When the link is back and the phone reports `OFF`, the same stream is started again.
   - The phone's state counts only while it is online. Before that the server sends the last one it knows, which may be old.
-  - Lost media goes to `RECOVERING` for 10 s, because the phone's reason or the news of a dropped control link may arrive after the media closed.
+  - Lost media goes to `RECOVERING`. For 10 s it may come back by itself. Then, or as soon as the phone reports that it lost the path, the browser stops the old stream and starts it again, for up to 5 minutes, also when the phone was offline meanwhile. It does not after Stop, when somebody else took the stream, for an error that a new network cannot cure, or for a first start that failed.
 
 ## Look
 The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here:

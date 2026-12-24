@@ -2,11 +2,11 @@ import { useDeferredValue, useMemo, useState } from 'react'
 import { findContacts } from '../../../core/browse.js'
 import { Field } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
-import LongList from './LongList.jsx'
+import LongList, { SavedAt } from './LongList.jsx'
 import { useList } from './useList.js'
 
-export default function Contacts({ client }) {
-  const { entries, error } = useList(client, 'listContacts')
+export default function Contacts({ data }) {
+  const { entries, error, savedAt } = useList(data, 'contacts', 'listContacts')
   const [typed, setTyped] = useState('')
   const text = useDeferredValue(typed)
   const found = useMemo(() => entries && findContacts(entries, text), [entries, text])
@@ -15,7 +15,8 @@ export default function Contacts({ client }) {
       <Field label="Search">
         <input type="search" value={typed} onChange={(event) => setTyped(event.target.value)} />
       </Field>
-      <LongList key={text} entries={found} error={error} empty={text ? 'Nothing found.' : 'No contacts.'}>
+      {!data.live && <SavedAt at={savedAt} />}
+      <LongList key={text} entries={found} error={error} empty={text ? 'Nothing found.' : data.live ? 'No contacts.' : 'Nothing saved yet.'}>
         {({ id, name, numbers, emails }) => (
           <li key={id} className={ui.row}>
             <span className={ui.rowMain}>

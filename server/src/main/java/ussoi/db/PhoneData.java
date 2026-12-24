@@ -1,0 +1,198 @@
+package ussoi.db;
+
+import com.google.protobuf.InvalidProtocolBufferException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ussoi.v1.Conversation;
+import ussoi.v1.ConversationList;
+import ussoi.v1.Notification;
+import ussoi.v1.NotificationList;
+import ussoi.v1.TextMessage;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * What admins have seen of the phones: lists as they were last, and every message and notification, also those that are
+ * no longer on the phone. It stays until an admin deletes it or the phone is removed. A save counts before any call
+ * that is made after it, because the database does one thing after the other.
+ */
+public final class PhoneData {
+    public static final String FOLDER = "folder";
+    public static final String CONTACTS = "contacts";
+    public static final String CONVERSATIONS = "conversations";
+    private static final String MESSAGE = "message";
+    private static final String NOTIFICATION = "notification";
+    /** Of one phone. The ones not opened for longest go first. */
+    private static final int MAX_FOLDERS = 2_000;
+    private static final Logger log = LoggerFactory.getLogger(PhoneData.class);
+
+    /** data is the protobuf message of the list, fingerprint the one that the phone made. */
+    public record SavedList(byte[] data, byte[] fingerprint, long savedAt) {}
+
+    /** A place in a list by time. */
+    public record Place(long at, long id) {
+        public static final Place NEWEST = new Place(Long.MAX_VALUE, Long.MAX_VALUE);
+    }
+
+    private final Database db;
+
+    public PhoneData(Database db) {
+        this.db = db;
+    }
+
+    /** @param key the path of a folder, else empty */
+    public void saveList(String deviceId, String kind, String key, byte[] data, byte[] fingerprint) {
+        save(c -> {
+            byte[] kept = kind.equals(CONVERSATIONS) ? withDeleted(c, deviceId, data) : data;
+            Sql.update(c, "INSERT OR REPLACE INTO saved_lists(device_id,kind,key,data,fingerprint,saved_at)"
+                    + " SELECT device_id,?,?,?,?,? FROM devices WHERE device_id=?",
+                    kind, key, kept, fingerprint, System.currentTimeMillis(), deviceId);
+            if (kind.equals(FOLDER)) {
+                Sql.update(c, "DELETE FROM saved_lists WHERE device_id=? AND kind=? AND key IN (SELECT key FROM saved_lists"
+                        + " WHERE device_id=? AND kind=? ORDER BY saved_at DESC LIMIT -1 OFFSET ?)",
+                        deviceId, kind, deviceId, kind, MAX_FOLDERS);
+            }
+        });
+    }
+
+    /** The phone says that a saved list is still right. */
+    public void confirmList(String deviceId, String kind, String key) {
+        save(c -> Sql.update(c, "UPDATE saved_lists SET saved_at=? WHERE device_id=? AND kind=? AND key=?",
+                System.currentTimeMillis(), deviceId, kind, key));
+    }
+
+    public void saveMessages(String deviceId, List<TextMessage> messages) {
+        save(c -> {
+            for (TextMessage m : messages) {
+                put(c, deviceId, MESSAGE, m.getId(), m.getAtMs(), m.getConversationId(), false, m.toByteArray());
+            }
+        });
+    }
+
+    public void saveNotification(String deviceId, Notification notification) {
+        save(c -> put(c, deviceId, notification));
+    }
+
+    /** @param last then all others than the showing ones have been dismissed */
+    public void saveNotifications(String deviceId, NotificationList list, boolean last) {
+        save(c -> {
+            for (Notification notification : list.getNotificationsList()) put(c, deviceId, notification);
+            if (!last) return;
+            Set<Long> showing = new HashSet<>(list.getShowingIdsList());
+            for (long id : Sql.list(c, rs -> rs.getLong(1),
+                    "SELECT id FROM saved_items WHERE device_id=? AND kind=? AND showing=1", deviceId, NOTIFICATION)) {
+                if (showing.contains(id)) continue;
+                Sql.update(c, "UPDATE saved_items SET showing=0 WHERE device_id=? AND kind=? AND id=?", deviceId, NOTIFICATION, id);
+            }
+        });
+    }
+
+    public CompletableFuture<Optional<SavedList>> list(String deviceId, String kind, String key) {
+        return db.call(c -> Sql.one(c, rs -> new SavedList(rs.getBytes(1), rs.getBytes(2), rs.getLong(3)),
+                "SELECT data,fingerprint,saved_at FROM saved_lists WHERE device_id=? AND kind=? AND key=?", deviceId, kind, key));
+    }
+
+    /** Newest first. */
+    public CompletableFuture<List<TextMessage>> messages(String deviceId, long conversationId, Place before, int limit) {
+        return db.call(c -> items(c, deviceId, MESSAGE, conversationId, before, limit,
+                (data, showing) -> TextMessage.parseFrom(data)));
+    }
+
+    /** Newest first. */
+    public CompletableFuture<List<Notification>> notifications(String deviceId, Place before, int limit) {
+        return db.call(c -> items(c, deviceId, NOTIFICATION, 0, before, limit,
+                (data, showing) -> Notification.parseFrom(data).toBuilder().setShowing(showing).build()));
+    }
+
+    /** The one with the highest id, from which the phone goes on. */
+    public CompletableFuture<Optional<Place>> lastMessage(String deviceId) {
+        return last(deviceId, MESSAGE);
+    }
+
+    public CompletableFuture<Optional<Place>> lastNotification(String deviceId) {
+        return last(deviceId, NOTIFICATION);
+    }
+
+    public CompletableFuture<Void> forget(String deviceId) {
+        return db.callAtomic(c -> {
+            Sql.update(c, "DELETE FROM saved_lists WHERE device_id=?", deviceId);
+            Sql.update(c, "DELETE FROM saved_items WHERE device_id=?", deviceId);
+            return null;
+        }).thenCompose(done -> db.call(c -> {
+            Database.forgetDeleted(c);
+            return null;
+        }));
+    }
+
+    private interface Change {
+        void run(Connection c) throws SQLException;
+    }
+
+    private interface Reader<T> {
+        T read(byte[] data, boolean showing) throws InvalidProtocolBufferException;
+    }
+
+    private void save(Change change) {
+        db.callAtomic(c -> {
+            change.run(c);
+            return null;
+        }).whenComplete((done, e) -> {
+            if (e != null) log.warn("cannot save the data of a phone: {}", e.getMessage());
+        });
+    }
+
+    private static void put(Connection c, String deviceId, Notification n) throws SQLException {
+        put(c, deviceId, NOTIFICATION, n.getId(), n.getAtMs(), 0, n.getShowing(), n.toByteArray());
+    }
+
+    private static void put(Connection c, String deviceId, String kind, long id, long at, long groupId, boolean showing,
+                            byte[] data) throws SQLException {
+        // The SELECT makes what arrives while its phone is being removed go nowhere.
+        Sql.update(c, "INSERT OR REPLACE INTO saved_items(device_id,kind,id,at,group_id,showing,data)"
+                + " SELECT device_id,?,?,?,?,?,? FROM devices WHERE device_id=?", kind, id, at, groupId, showing ? 1 : 0, data, deviceId);
+    }
+
+    private static <T> List<T> items(Connection c, String deviceId, String kind, long groupId, Place before, int limit,
+                                     Reader<T> reader) throws SQLException {
+        return Sql.list(c, rs -> {
+            try {
+                return reader.read(rs.getBytes(1), rs.getInt(2) == 1);
+            } catch (InvalidProtocolBufferException e) {
+                throw new SQLException("a saved entry is damaged", e);
+            }
+        }, "SELECT data,showing FROM saved_items WHERE device_id=? AND kind=? AND group_id=? AND (at,id)<(?,?)"
+                + " ORDER BY at DESC,id DESC LIMIT ?", deviceId, kind, groupId, before.at(), before.id(), limit);
+    }
+
+    private CompletableFuture<Optional<Place>> last(String deviceId, String kind) {
+        return db.call(c -> Sql.one(c, rs -> new Place(rs.getLong(2), rs.getLong(1)),
+                "SELECT id,at FROM saved_items WHERE device_id=? AND kind=? ORDER BY id DESC,at DESC LIMIT 1", deviceId, kind));
+    }
+
+    /** Adds the saved conversations that the phone does not have any more. */
+    private static byte[] withDeleted(Connection c, String deviceId, byte[] fresh) throws SQLException {
+        Optional<byte[]> old = Sql.one(c, rs -> rs.getBytes(1),
+                "SELECT data FROM saved_lists WHERE device_id=? AND kind=? AND key=''", deviceId, CONVERSATIONS);
+        if (old.isEmpty()) return fresh;
+        try {
+            Map<Long, Conversation> all = new LinkedHashMap<>();
+            for (Conversation known : ConversationList.parseFrom(old.get()).getConversationsList()) all.put(known.getId(), known);
+            for (Conversation now : ConversationList.parseFrom(fresh).getConversationsList()) all.put(now.getId(), now);
+            List<Conversation> sorted = new ArrayList<>(all.values());
+            sorted.sort(Comparator.comparingLong(Conversation::getAtMs).reversed());
+            return ConversationList.newBuilder().addAllConversations(sorted).build().toByteArray();
+        } catch (InvalidProtocolBufferException e) {
+            throw new SQLException("a saved list is damaged", e);
+        }
+    }
+}

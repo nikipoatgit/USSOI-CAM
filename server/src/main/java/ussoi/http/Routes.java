@@ -23,7 +23,7 @@ public final class Routes {
 
     private record Route(Role needs, Handler handler) {}
 
-    private static final Logger log = LoggerFactory.getLogger("Api");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
 
     private final Map<String, Route> routes = new HashMap<>();
     private final UserStore users;

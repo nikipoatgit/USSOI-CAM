@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
 
 /** Users, devices and live connections, for admins only. */
 public final class AdminApi {
-    private static final Logger log = LoggerFactory.getLogger("Api");
+    private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
 
     private final UserStore users;
     private final DeviceStore store;

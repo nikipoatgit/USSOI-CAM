@@ -7,6 +7,8 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
 
+import com.google.protobuf.ByteString;
+
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -135,8 +137,8 @@ final class SharedFiles {
         return file.getName();
     }
 
-    void list(String path, BrowseSource.Sink sink) throws IOException, InterruptedException {
-        Parts<FolderEntry> parts = new Parts<>(sink,
+    void list(String path, ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
+        Parts<FolderEntry> parts = new Parts<>(sink, known,
                 entries -> BrowseReply.newBuilder().setFolder(Folder.newBuilder().addAllEntries(entries)));
         if (path.isEmpty()) {
             for (Root root : roots.get()) add(parts, root.name, root.folder.getPath());
