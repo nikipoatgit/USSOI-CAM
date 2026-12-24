@@ -1,3 +1,4 @@
+.tabs { display: flex; flex-wrap: wrap; flex: 1; }
 .days { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; max-width: 340px; }
 .failed { max-width: 50%; color: var(--red); overflow-wrap: anywhere; }
 
@@ -10,3 +11,20 @@
 .plot i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-muted); }
 .plot small { position: absolute; top: 2px; left: -36px; color: var(--text-muted); font-size: 13px; line-height: 1; pointer-events: none; }
 .plot small:last-child { top: auto; bottom: 2px; }
+
+/* As high as leaves the timeline in view. */
+.map { height: clamp(260px, calc(100dvh - 570px), 640px); border-radius: var(--radius); isolation: isolate; }
+.speeds { display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--text-muted); font-size: 13px; }
+.speeds li { display: flex; align-items: center; gap: 6px; }
+.speeds i { width: 16px; height: 4px; border-radius: 2px; }
+.now { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--control-height); }
+.now strong { margin-right: 8px; color: var(--text-strong); font-weight: 400; }
+/* The strip starts and ends where the middle of the slider's knob does. */
+.strip { display: block; width: calc(100% - 16px); height: 12px; margin: 0 8px; }
+.time.time { display: block; height: var(--control-height); margin: 0; padding: 0; background: none; accent-color: var(--main); cursor: pointer; }
+.ends { display: flex; justify-content: space-between; gap: 12px; color: var(--text-muted); font-size: 13px; }
+.play { display: grid; grid-template-columns: auto minmax(0, 120px) minmax(0, 180px); justify-content: start; align-items: end; gap: 12px; }
+
+@media (max-width: 480px) {
+  .tabs { flex-basis: 100%; order: 1; margin: 0 -10px; }
+}

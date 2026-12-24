@@ -4,6 +4,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.UnknownFieldSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ussoi.v1.Location;
 import ussoi.v1.Telemetry;
 
 import java.sql.Connection;
@@ -17,6 +18,15 @@ import java.util.concurrent.TimeUnit;
 public final class TelemetryLog {
     public record Reading(long at, Telemetry telemetry) {}
 
+    /** Where a phone was, and when the server and the phone say so. Unknown accuracy and speed are null. */
+    public record Place(long at, long fixAt, double latitude, double longitude, Float accuracyM, Float speedMps) {}
+
+    /** The next part starts at `next`. `more` says whether it has readings already. */
+    public record Path(List<Place> places, long next, boolean more) {}
+
+    /** Steps shorter than this, in meters, are left out of a path for up to STILL_MS. */
+    private static final double STEP_M = 3;
+    private static final long STILL_MS = 30_000;
     /** A real reading has about 100 bytes. */
     private static final int MAX_BYTES = 1024;
     private static final Logger log = LoggerFactory.getLogger(TelemetryLog.class);
@@ -57,6 +67,46 @@ public final class TelemetryLog {
             }
             return result;
         });
+    }
+
+    /** Where the phone was, oldest first, from at most so many readings. Leaves out what adds nothing to the way. */
+    public CompletableFuture<Path> path(String deviceId, long from, long to, int limit) {
+        return db.call(c -> {
+            List<Reading> readings = query(c, deviceId, from, to, limit);
+            long next = readings.isEmpty() ? from : readings.getLast().at + 1;
+            return new Path(way(readings), next, readings.size() == limit);
+        });
+    }
+
+    static List<Place> way(List<Reading> readings) {
+        List<Place> way = new ArrayList<>();
+        long lastFix = 0;
+        Place left = null;  // the newest one left out: a phone that starts to move does so from there
+        for (Reading r : readings) {
+            if (!r.telemetry.hasLocation()) continue;
+            Location l = r.telemetry.getLocation();
+            if (l.getFixAtMs() != 0 && l.getFixAtMs() == lastFix) continue;  // the phone repeats a fix until it has a new one
+            lastFix = l.getFixAtMs();
+            Place place = new Place(r.at, l.getFixAtMs(), l.getLatitude(), l.getLongitude(),
+                    l.hasAccuracyM() ? l.getAccuracyM() : null, l.hasSpeedMps() ? l.getSpeedMps() : null);
+            boolean step = way.isEmpty() || meters(way.getLast(), place) >= STEP_M;
+            if (!step && r.at - way.getLast().at < STILL_MS) {
+                left = place;
+                continue;
+            }
+            if (step && left != null) way.add(left);
+            left = null;
+            way.add(place);
+        }
+        if (left != null) way.add(left);
+        return way;
+    }
+
+    /** Good enough for a few meters. */
+    private static double meters(Place a, Place b) {
+        double north = b.latitude - a.latitude;
+        double east = (b.longitude - a.longitude) * Math.cos(Math.toRadians(a.latitude));
+        return Math.hypot(north, east) * 111_195;
     }
 
     private static List<Reading> query(Connection c, String deviceId, long from, long to, int limit) throws SQLException {

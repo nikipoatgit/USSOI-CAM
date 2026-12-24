@@ -149,7 +149,7 @@ class ServerIntegrationTest {
 
     private Http phoneLogin(JsonNode key, String roomPassword, int version) throws Exception {
         Map<String, Object> body = new HashMap<>(seal(key, "/api/device/authenticate", Map.of("roomId", "r1",
-                "roomPwd", roomPassword, "deviceId", DEVICE, "deviceName", "Drone", "appVersion", "3.0.0")));
+                "roomPwd", roomPassword, "deviceId", DEVICE, "deviceName", "Drone", "appVersion", "3.0.0", "androidId", "a1b2")));
         body.put("protocolVersion", version);
         return post("/api/device/authenticate", null, body);
     }
@@ -869,6 +869,7 @@ class ServerIntegrationTest {
         JsonNode rooms = post("/api/user/devices", admin, Map.of()).body;
         assertEquals("r1", rooms.get(0).get("roomId").asText());
         assertTrue(rooms.get(0).get("devices").get(0).get("online").asBoolean());
+        assertFalse(rooms.toString().contains("a1b2"), "browsers never get the Android ID");
     }
 
     @Test
@@ -1072,7 +1073,17 @@ class ServerIntegrationTest {
         assertEquals(2.5, readings.get(0).get("longitude").asDouble());
         assertFalse(readings.get(0).has("wifiDbm"));
 
-        assertEquals(403, post("/api/admin/logs/telemetry", addUser("op", "operator"), all).status);
+        JsonNode path = post("/api/admin/logs/path", admin, all).body;
+        assertEquals(1, path.get("places").size());
+        assertEquals(readings.get(0).get("at").asLong(), path.get("places").get(0).get(0).asLong());
+        assertEquals(2.5, path.get("places").get(0).get(3).asDouble());
+        assertTrue(path.get("places").get(0).get(5).isNull(), "no speed");
+        assertEquals(readings.get(0).get("at").asLong() + 1, path.get("next").asLong());
+        assertFalse(path.get("more").asBoolean());
+
+        String operator = addUser("op", "operator");
+        assertEquals(403, post("/api/admin/logs/telemetry", operator, all).status);
+        assertEquals(403, post("/api/admin/logs/path", operator, all).status);
         assertEquals(400, post("/api/admin/logs/telemetry", admin, Map.of("deviceId", DEVICE, "from", 5, "to", 5)).status);
         assertEquals(400, post("/api/admin/settings/logs", admin, Map.of("logTelemetry", true, "keepDays", 0)).status);
         assertEquals(200, post("/api/admin/settings/logs", admin, Map.of("logTelemetry", false, "keepDays", 30)).status);

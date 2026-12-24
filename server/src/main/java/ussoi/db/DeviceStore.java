@@ -5,8 +5,10 @@ import ussoi.auth.Tokens;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 /** Rooms, the phones in them, and the serial tunnels of each phone. */
 public final class DeviceStore {
@@ -84,20 +86,32 @@ public final class DeviceStore {
         return db.call(c -> Sql.one(c, DeviceStore::device, "SELECT * FROM devices WHERE token_hash=?", tokenHash));
     }
 
+    /** Entries of phones whose app was installed again since, each with the id of the newest entry of the same phone. */
+    public CompletableFuture<Map<String, String>> reinstalled() {
+        return db.call(c -> Sql.list(c, rs -> Map.entry(rs.getString(1), rs.getString(2)), """
+                SELECT d.device_id, (SELECT o.device_id FROM devices o JOIN device_numbers m USING(device_id)
+                    WHERE o.android_id=d.android_id ORDER BY m.nr DESC LIMIT 1) AS newest
+                FROM devices d WHERE d.android_id IS NOT NULL AND newest<>d.device_id""")
+                .stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+    }
+
     /**
      * Creates the device or gives the known one a new token.
      * The password of one room must not be enough to take over a device of another one.
      * A new device also gets the number that stands for it in the large tables. It keeps it until it is removed, and
-     * no other device ever gets the same.
+     * no other device ever gets the same. androidId is only a hint for people and may be null: it never says which device
+     * this is, because anyone can send any.
      */
-    public CompletableFuture<Enrollment> enroll(String deviceId, String roomKey, String name, String tokenHash) {
+    public CompletableFuture<Enrollment> enroll(String deviceId, String roomKey, String name, String tokenHash,
+                                                String androidId) {
         return db.callAtomic(c -> {
-            int stored = Sql.update(c, "INSERT INTO devices(device_id,room_key,name,token_hash,last_seen_at)"
-                            + " SELECT ?,room_key,?,?,? FROM rooms WHERE room_key=?"
+            int stored = Sql.update(c, "INSERT INTO devices(device_id,room_key,name,token_hash,last_seen_at,android_id)"
+                            + " SELECT ?,room_key,?,?,?,? FROM rooms WHERE room_key=?"
                             + " ON CONFLICT(device_id) DO UPDATE SET name=excluded.name,"
-                            + " token_hash=excluded.token_hash, last_seen_at=excluded.last_seen_at"
+                            + " token_hash=excluded.token_hash, last_seen_at=excluded.last_seen_at,"
+                            + " android_id=coalesce(excluded.android_id,android_id)"
                             + " WHERE room_key=excluded.room_key",
-                    deviceId, name, tokenHash, System.currentTimeMillis(), roomKey);
+                    deviceId, name, tokenHash, System.currentTimeMillis(), androidId, roomKey);
             if (stored == 1) {
                 Sql.update(c, "INSERT OR IGNORE INTO device_numbers(device_id) VALUES(?)", deviceId);
                 return Enrollment.DONE;

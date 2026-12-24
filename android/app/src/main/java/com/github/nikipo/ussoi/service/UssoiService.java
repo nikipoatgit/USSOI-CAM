@@ -137,7 +137,7 @@ public final class UssoiService extends Service {
         state = State.IDLE;
         problem = "";
         refused = false;
-        session = new Session(this, SessionConfig.from(settings), settings, afterProcessEnd,
+        session = new Session(this, SessionConfig.from(this, settings), settings, afterProcessEnd,
                 new Session.Listener() {
                     @Override
                     public void onState(State next, String reason) {

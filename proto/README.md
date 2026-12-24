@@ -80,9 +80,9 @@ The limits are those above. On plain HTTP somebody who copies the cookie or the 
 
 ## Phone login (HTTP, JSON)
 
-`POST /api/device/authenticate` with `{protocolVersion, sealed}` returns `{deviceToken, deviceId}`. Inside `sealed`: `{roomId, roomPwd, deviceId, deviceName, appVersion, challenge}`. The version stays outside so that it can be checked first.
+`POST /api/device/authenticate` with `{protocolVersion, sealed}` returns `{deviceToken, deviceId}`. Inside `sealed`: `{roomId, roomPwd, deviceId, deviceName, appVersion, androidId?, challenge}`. The version stays outside so that it can be checked first.
 
-`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. Errors: `401 {error}` wrong room or password, or the phone belongs to another room (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff and a new challenge).
+`deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. A new install creates a new one. `androidId` is `Settings.Secure.ANDROID_ID`, which usually stays the same then and changes with a factory reset. It is only a hint that shows admins which entries are the same phone: it never identifies a phone or gives access, because anyone can send any. Errors: `401 {error}` wrong room or password, or the phone belongs to another room (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff and a new challenge).
 
 ## Request rules
 

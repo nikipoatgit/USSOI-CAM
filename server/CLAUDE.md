@@ -59,7 +59,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/user/login` * | open | `userId, password` | `{ok, role, name}` and the login cookie |
 | `/api/user/logout` | viewer | | `{ok}` |
 | `/api/user/me` | viewer | | `{userId, name, role}` |
-| `/api/user/devices` | viewer | | Only rooms the user may enter: `[{roomKey, roomId, roomName, devices: [{deviceId, name, online, lastSeenMs}]}]` |
+| `/api/user/devices` | viewer | | Only rooms the user may enter: `[{roomKey, roomId, roomName, devices: [{deviceId, name, online, lastSeenMs, reinstalledAs?}]}]`. `reinstalledAs`, for admins only, is the newest entry of the same phone after the app was installed again |
 | `/api/user/rooms/add` * | admin | `roomId, roomName, password` | `{ok}`. ID and name must be new. |
 | `/api/user/rooms/remove` | admin | `roomKey` | `{ok}`, removes its devices too |
 | `/api/device/tunnels` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]`. The token is the caller's own |
@@ -76,6 +76,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/settings/turn/remove` | admin | `id` | `{ok}`. A stream that uses it goes on, the next start is refused |
 | `/api/admin/logs/graph` | admin | `deviceId, from, to` | `[{at, batteryPercent, ...}]`, at most 300 readings spread over the time |
 | `/api/admin/logs/telemetry` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `at` + 1 |
+| `/api/admin/logs/path` | admin | `deviceId, from, to` | `{places: [[at, fixAt, latitude, longitude, accuracyM, speedMps]], next, more, now}`, oldest first, from at most 20,000 readings. Repeated fixes and steps under 3 m within 30 s are left out; unknown accuracy and speed are null. Ask again from `next` while there is `more`, or later for what is new |
 | `/api/admin/logs/commands` | admin | `deviceId, from, to, beforeId?` | `[{id, at, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
 | `/api/admin/shell/open` * | admin | `deviceId, password` | `{shellId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Remote shell" |
 | `/api/admin/browse/open` * | admin | `deviceId, password` | `{browseId, problem}`. `problem` is why the phone did not open it, else null. See `../proto/README.md`, "Files, messages, notifications and contacts" |
@@ -148,6 +149,7 @@ flowchart LR
 - `workspaces` has one row, the owner's global session: settings and TURN servers belong to it. It has nothing to do with `sessions`, which are logins. `Server` reads its id once at the start and passes it to `SettingsStore`.
 - `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServers` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them, or credentials made from them. An id is never used again, because browsers remember their choice.
 - `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
+- `devices.android_id` tells people that two entries are the same phone (`DeviceStore.reinstalled`). Never identify a phone, join its data or allow anything by it. It is not logged, and not sent to browsers.
 - A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.
 - The last `DeviceHello` and `DeviceState` are saved when the phone connects or leaves and when the stream changes its phase, so a browser sees an offline phone's details also after a restart.
 

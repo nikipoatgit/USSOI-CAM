@@ -88,6 +88,7 @@ final class LoginClient {
                     .put("deviceId", config.deviceId)
                     .put("deviceName", config.phoneName)
                     .put("appVersion", BuildConfig.VERSION_NAME)
+                    .putOpt("androidId", config.androidId)
                     .put("challenge", key.getString("challenge"))
                     .toString().getBytes(StandardCharsets.UTF_8);
             post(config.server.login(), new JSONObject()

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { api } from '../../api.js'
 import { phoneName } from '../../core/format.js'
 import { commandName, commandsCsv, dayOf, isFailure, resultText, spanOf, telemetryCsv } from '../../core/logs.js'
@@ -8,19 +8,31 @@ import ui from '../../ui/ui.module.css'
 import Graph from './Graph.jsx'
 import css from './Logs.module.css'
 
+const MapHistory = lazy(() => import('./MapHistory.jsx'))
+
+const TABS = ['Readings', 'Map history']
 const SHOWN = 20
 
-/** Telemetry and commands of one phone, a day or several. */
+/** Telemetry and commands of one phone, or the way it went, on a day or several. */
 export default function Logs({ device, onClose }) {
   const today = dayOf(new Date())
   const [first, setFirst] = useState(today)
   const [last, setLast] = useState(today)
+  const [tab, setTab] = useState(TABS[0])
   const span = spanOf(first, last)
+  const days = `${first}_${last}`
 
   return (
     <>
       <div className={ui.pageHead}>
         <h2>Logs of {phoneName(device)}</h2>
+        <nav className={css.tabs} aria-label="Logs">
+          {TABS.map((name) => (
+            <button key={name} type="button" className={ui.tab} aria-pressed={name === tab} onClick={() => setTab(name)}>
+              {name}
+            </button>
+          ))}
+        </nav>
         <Button kind="plain" onClick={onClose}>
           Close
         </Button>
@@ -33,13 +45,17 @@ export default function Logs({ device, onClose }) {
           <input type="date" value={last} max={today} onChange={(event) => setLast(event.target.value)} />
         </Field>
       </div>
-      {span ? (
+      {!span && <ErrorText>The first day must not be after the last.</ErrorText>}
+      {span && tab === 'Readings' && (
         <>
-          <Telemetry key={`t${first}_${last}`} deviceId={device.deviceId} span={span} days={`${first}_${last}`} />
-          <Commands key={`c${first}_${last}`} deviceId={device.deviceId} span={span} days={`${first}_${last}`} />
+          <Telemetry key={`t${days}`} deviceId={device.deviceId} span={span} days={days} />
+          <Commands key={`c${days}`} deviceId={device.deviceId} span={span} days={days} />
         </>
-      ) : (
-        <ErrorText>The first day must not be after the last.</ErrorText>
+      )}
+      {span && tab === 'Map history' && (
+        <Suspense fallback={<p className={ui.muted}>Loading map…</p>}>
+          <MapHistory key={days} deviceId={device.deviceId} {...span} />
+        </Suspense>
       )}
     </>
   )

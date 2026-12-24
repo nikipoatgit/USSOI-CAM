@@ -177,7 +177,7 @@ Rules:
 - An encoder never gets both camera and drawn frames: MediaTek ones keep the first pixel format and then show lines. `H264UdpPath` makes a new encoder when a recording joins.
 - `Settings` resets itself if the keystore key no longer matches. The phone then has a new `deviceId` and empty fields. The key store also fails for a moment at times, mostly after a reboot: `Settings.get` then tries again for 2 s and throws `Unavailable` without deleting anything. Only the screens use `getOrReset`.
 - Android keeps the `Runnable` of a finished thread as long as the `Thread` object. Do not let it hold an earlier attempt.
-- Backup is off, so that a second phone cannot get the same `deviceId`.
+- Backup is off, so that a second phone cannot get the same `deviceId`. A new install gets a new one; the login also carries `ANDROID_ID`, only so that admins see that it is the same phone. From Android 8 it also changes with the key that signs the APK.
 - Clear text traffic is allowed for `http://` servers on a LAN; the UI warns when the address is not a private one.
 - `ServerFinder` runs only while the setup screen is visible. Android before 14 resolves one service at a time, so `ResolveQueue` asks in turn, and up to Android 13 a multicast lock is needed. Each run needs a new listener.
 - A found server is only a hint, because anyone on the network can announce one. Choosing a row never connects.

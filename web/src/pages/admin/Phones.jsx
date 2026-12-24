@@ -34,6 +34,7 @@ export default function Phones() {
                 {!device.online && `, seen ${ago(device.lastSeenMs)}`}
               </small>
               <small>{device.deviceId}</small>
+              {device.reinstalledAs && <small>App installed again, now {device.reinstalledAs}</small>}
             </Link>
             {device.online ? <State tone="good">Online</State> : <span className={ui.muted}>Offline</span>}
             <span className={ui.rowActions}>

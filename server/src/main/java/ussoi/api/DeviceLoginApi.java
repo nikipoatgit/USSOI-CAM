@@ -26,7 +26,7 @@ public final class DeviceLoginApi {
     private static final String WRONG_ROOM = "Wrong room or room password.";
 
     /** Who is logging in, as far as it says so itself. */
-    private record Phone(String deviceId, String name, String appVersion, String address) {}
+    private record Phone(String deviceId, String name, String appVersion, String androidId, String address) {}
 
     private final DeviceStore store;
     private final Passwords passwords;
@@ -59,7 +59,7 @@ public final class DeviceLoginApi {
     private CompletableFuture<Reply> login(Call call) {
         String address = call.client().address();
         Phone phone = new Phone(deviceId(call), Text.clean(call.text("deviceName", 256), Call.MAX_NAME),
-                call.text("appVersion", 32), address);
+                call.text("appVersion", 32), call.body().has("androidId") ? call.text("androidId", 64) : null, address);
         String roomId = call.raw("roomId", 256);
         String password = call.raw("roomPwd", UserApi.MAX_PASSWORD);
         if (!loginLimit.tryAcquire(address)) throw tooMany(call);
@@ -73,7 +73,7 @@ public final class DeviceLoginApi {
 
     private CompletableFuture<Reply> enroll(Phone phone, Room room) {
         String token = Tokens.random(32);
-        return store.enroll(phone.deviceId, room.roomKey(), phone.name, Tokens.hash(token)).thenApply(result -> switch (result) {
+        return store.enroll(phone.deviceId, room.roomKey(), phone.name, Tokens.hash(token), phone.androidId).thenApply(result -> switch (result) {
             case ROOM_GONE -> throw refused(phone, WRONG_ROOM);
             case IN_OTHER_ROOM -> throw refused(phone, "This phone belongs to another room. Ask an admin"
                     + " to remove the phone on the admin page, then connect again.");

@@ -142,6 +142,8 @@ public final class Database implements AutoCloseable {
             DROP TABLE old_saved_items;
             CREATE INDEX saved_items_by_time ON saved_items (device_nr, kind, group_id, at, id);
             CREATE INDEX saved_items_showing ON saved_items (device_nr, kind, id) WHERE showing=1;
+            """, """
+            ALTER TABLE devices ADD COLUMN android_id TEXT;
             """);
 
     @FunctionalInterface

@@ -20,6 +20,7 @@ import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -47,8 +48,8 @@ class DatabaseTest {
             db.open(dir);
             DeviceStore store = new DeviceStore(db);
             store.addRoom("r", "Room", "h").join();
-            assertEquals(Enrollment.ROOM_GONE, store.enroll("d", "nowhere", "Phone", "t").join());
-            assertEquals(Enrollment.DONE, store.enroll("d", key(store, "r"), "Phone", "t1").join());
+            assertEquals(Enrollment.ROOM_GONE, store.enroll("d", "nowhere", "Phone", "t", null).join());
+            assertEquals(Enrollment.DONE, store.enroll("d", key(store, "r"), "Phone", "t1", null).join());
             store.ensureTunnel("d", "usb-0").join().orElseThrow();
             User user = new User("u", "User", Role.OPERATOR, 0, "h");
             UserStore users = new UserStore(db);
@@ -57,14 +58,14 @@ class DatabaseTest {
             String token = store.tunnels("d", "s").join().getFirst().token();
             assertTrue(store.tunnels("d", "ended").join().isEmpty());
 
-            assertEquals(Enrollment.DONE, store.enroll("d", key(store, "r"), "Phone", "t2").join());
+            assertEquals(Enrollment.DONE, store.enroll("d", key(store, "r"), "Phone", "t2", null).join());
             store.ensureTunnel("d", "usb-0").join().orElseThrow();
             assertEquals(token, store.tunnels("d", "s").join().getFirst().token(), "the address stays the same");
             assertEquals("u", store.tunnelByToken(token).join().orElseThrow().userId());
             assertTrue(store.deviceByToken("t1").join().isEmpty());
 
             store.addRoom("other", "Other", "h").join();
-            assertEquals(Enrollment.IN_OTHER_ROOM, store.enroll("d", key(store, "other"), "Impostor", "t3").join());
+            assertEquals(Enrollment.IN_OTHER_ROOM, store.enroll("d", key(store, "other"), "Impostor", "t3", null).join());
             assertTrue(store.deviceByToken("t2").join().isPresent());
 
             assertEquals(List.of("d"), store.removeRoom(key(store, "r")).join().orElseThrow());
@@ -96,7 +97,7 @@ class DatabaseTest {
             TelemetryLog log = new TelemetryLog(db, settings);
             DeviceStore store = new DeviceStore(db);
             store.addRoom("r", "Room", "h").join();
-            store.enroll("d", key(store, "r"), "Phone", "t").join();
+            store.enroll("d", key(store, "r"), "Phone", "t", null).join();
             long now = System.currentTimeMillis();
             long day = TimeUnit.DAYS.toMillis(1);
             for (long at : new long[]{now - 20 * day, now - 10 * day, now - 2, now - 1}) {
@@ -124,6 +125,50 @@ class DatabaseTest {
             store.removeDevice("d").join();
             assertTrue(log.read("d", 0, now, 100).join().isEmpty());
         }
+    }
+
+    @Test
+    void aPhoneWithItsAppInstalledAgainIsKnownByItsAndroidId(@TempDir Path dir) throws Exception {
+        try (Database db = new Database()) {
+            db.open(dir);
+            DeviceStore store = new DeviceStore(db);
+            store.addRoom("r", "Room", "h").join();
+            String room = key(store, "r");
+            store.enroll("z-first", room, "Phone", "t1", "a").join();
+            store.enroll("other", room, "Phone", "t2", null).join();
+            store.enroll("old app", room, "Phone", "t3", null).join();
+            assertEquals(Map.of(), store.reinstalled().join(), "unknown ids are not the same phone");
+            store.enroll("b-second", room, "Phone", "t4", "a").join();
+            store.enroll("a-third", room, "Phone", "t5", "a").join();
+            store.enroll("z-first", room, "Phone", "t6", null).join();
+            assertEquals(Map.of("z-first", "a-third", "b-second", "a-third"), store.reinstalled().join());
+        }
+    }
+
+    @Test
+    void aPathLeavesOutWhatAddsNothing(@TempDir Path dir) throws Exception {
+        try (Database db = new Database()) {
+            db.open(dir);
+            TelemetryLog log = new TelemetryLog(db, settings(db));
+            DeviceStore store = new DeviceStore(db);
+            store.addRoom("r", "Room", "h").join();
+            store.enroll("d", key(store, "r"), "Phone", "t", null).join();
+            // Still for 40 s, then 0.001 degrees (111 m) north; the last fix is sent twice. One reading has no location.
+            for (int s = 0; s <= 40; s += 2) log.add("d", 1000 * s + 1, located(1000 * s + 1, 10));
+            log.add("d", 42_001, Telemetry.getDefaultInstance());
+            log.add("d", 44_001, located(44_001, 10.001));
+            log.add("d", 46_001, located(44_001, 10.001));
+            TelemetryLog.Path all = log.path("d", 0, 100_000, 100).join();
+            assertEquals(List.of(1L, 30_001L, 40_001L, 44_001L), all.places().stream().map(TelemetryLog.Place::at).toList());
+            assertEquals(46_002, all.next());
+            assertFalse(all.more());
+            assertTrue(log.path("d", 0, 100_000, 3).join().more());
+            assertEquals(new TelemetryLog.Path(List.of(), 90_000, false), log.path("d", 90_000, 100_000, 3).join());
+        }
+    }
+
+    private static Telemetry located(long fixAt, double latitude) {
+        return Telemetry.newBuilder().setLocation(ussoi.v1.Location.newBuilder().setFixAtMs(fixAt).setLatitude(latitude)).build();
     }
 
     @Test
@@ -254,7 +299,7 @@ class DatabaseTest {
             TelemetryLog log = new TelemetryLog(db, settings(db));
             assertEquals(50, log.read("d1", 0, 9, 9).join().getFirst().telemetry().getBatteryPercent());
             long number = count(db, "SELECT nr FROM device_numbers WHERE device_id='d1'");
-            assertEquals(Enrollment.DONE, store.enroll("d1", "k", "One", "t3").join());
+            assertEquals(Enrollment.DONE, store.enroll("d1", "k", "One", "t3", null).join());
             assertEquals(number, count(db, "SELECT nr FROM device_numbers WHERE device_id='d1'"), "a new login changes nothing");
             assertEquals(2, log.read("d1", 0, 9, 9).join().size());
             assertTrue(saved.list("d1", PhoneData.FOLDER, "/a").join().isPresent());
@@ -266,7 +311,7 @@ class DatabaseTest {
             for (String table : List.of("device_numbers", "telemetry", "saved_items", "saved_lists")) {
                 assertEquals(0, count(db, "SELECT count(*) FROM " + table), table);
             }
-            store.enroll("d1", "k", "One", "t4").join();
+            store.enroll("d1", "k", "One", "t4", null).join();
             assertTrue(count(db, "SELECT nr FROM device_numbers") > newest, "a number is not used again");
             log.add("d1", 7, Telemetry.getDefaultInstance());
             saved.saveMessages("d1", List.of(TextMessage.newBuilder().setId(3).build()));
@@ -281,7 +326,7 @@ class DatabaseTest {
             db.open(dir);
             DeviceStore store = new DeviceStore(db);
             store.addRoom("r", "Room", "h").join();
-            store.enroll("d", key(store, "r"), "Phone", "t").join();
+            store.enroll("d", key(store, "r"), "Phone", "t", null).join();
             PhoneData saved = new PhoneData(db);
             Notification first = Notification.newBuilder().setId(1).setAtMs(5).setShowing(true).build();
             Notification second = Notification.newBuilder().setId(2).setAtMs(6).setShowing(true).build();

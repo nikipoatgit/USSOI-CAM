@@ -28,6 +28,7 @@ Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
 | `src/core/turnAddress.js`, `iceJson.js` | STUN and TURN addresses as typed; the pasted JSON of a provider, checked and sorted by login |
 | `src/core/logs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |
+| `src/core/track.js` | The way of a phone from saved locations: rests, gaps, speeds and their colours, lines for the map, playing |
 | `src/core/SideSocket.js` | A socket beside the control socket, used once: open, send, one reason for its end |
 | `src/core/ShellClient.js` | The browser end of a remote shell |
 | `src/core/BrowseClient.js` | Files, messages, notifications and contacts of a phone: requests matched by id, access, live notifications. It keeps no data |
@@ -36,11 +37,12 @@ Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
-| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone and draws with `Graph.jsx`. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
+| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
 | `src/pages/admin/data/` | "Data" of a phone. `Data.jsx` asks for the password, then loads `Browser.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu. Each tab shows what the server saved first (`saved.js`, `useList.js`), then what the phone has new; without the phone, or with its switch off, only what is saved |
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Network (TURN servers of the stream), Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
 | `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
+| `src/ui/map.js` | The Leaflet map with its tiles, for the device page and the map history |
 | `src/hooks.js`, `src/RequireUser.jsx` | API polling while the tab is in view, removing after a question, signed-in user, role guard |
 
 ## State machines
@@ -59,7 +61,7 @@ Both use `StateMachine.js`: a transition table, illegal events ignored and logge
 ## Look
 The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here:
 - **Device page:** the video is the page. Top line with the connection, then video, notices, controls and key values; all of it stays in view without scrolling. Everything else is in the side panel, closed by default, below the controls when narrow.
-- `global.css` has all colours. Only `State`, `.good`, `.warn`, `.bad` and `ErrorText` use green, amber and red, always with a word. The one main button of a page is `kind="primary"`; rarely used actions are `kind="plain"`.
+- `global.css` has all colours. Only `State`, `.good`, `.warn`, `.bad` and `ErrorText` use green, amber and red, always with a word. The one exception is the speed on the map history (`SPEEDS` in `track.js`), with its legend and the speed in numbers. The one main button of a page is `kind="primary"`; rarely used actions are `kind="plain"`.
 - No boxes: `.list` rows and `.group` parts are separated by a thin line. Add forms open on demand.
 - Text says why the main action is not possible (on the video, next to Start). Other disabled controls have a `reason` on hover, and controls that do not apply are left out.
 - Errors and warnings show above the controls until dismissed or tried again. State errors stay as long as the state.
@@ -74,7 +76,8 @@ The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here
 - Plain HTTP on a LAN is supported: do not use `crypto.randomUUID`, `navigator.clipboard` or other secure-context APIs. Only H264_UDP may need HTTPS, and it says so.
 - H264_UDP decoding runs on the main thread. A frame is lost when a packet more than 2 frames newer arrives; the decoder skips to a keyframe when it is more than 8 frames behind.
 - Styles are CSS modules. `global.css` holds only tokens and bare elements.
-- No third-party hosts except map tiles (Esri, OpenStreetMap), and the map loads only when its tab is opened and the phone sent a location.
+- No third-party hosts except map tiles (Esri, OpenStreetMap), and a map loads only when its tab is opened and there is a location.
 - Data of a phone: paths come from the phone, never build one from names. Long lists go through `LongList`. A download is an ordinary link to the server, so no file is held in the page.
-- Never log what a phone's data page shows, SDP, ICE servers, their keys and boxes, or tunnel tokens.
+- Never log what a phone's data page or map history shows, SDP, ICE servers, their keys and boxes, or tunnel tokens.
+- Map history: a position counts as a move only beyond what its accuracy explains, because a phone at rest reports positions around it. A rest of a minute or more is one point with two times. After 2 minutes without a location the line is dashed and the speed unknown. The phone's own speed goes before the one from distance and time. Its times are the server's, never this computer's clock.
 - 64-bit proto fields are `bigint`; convert before arithmetic.

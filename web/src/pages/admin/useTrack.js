@@ -1,0 +1,50 @@
+import { useEffect, useState } from 'react'
+import { api } from '../../api.js'
+import { EMPTY, addPlaces } from '../../core/track.js'
+import { useUser } from '../../hooks.js'
+
+const EVERY_MS = 2_000 // as often as phones send
+const SENDING_MS = 10_000
+const FIX_MS = 35_000 // phones repeat a location for up to 30 s
+
+/** The way of a phone between two times, loaded in parts. Until the end has come it goes on with what is new. */
+export function useTrack(deviceId, from, to) {
+  const [result, setResult] = useState({ track: EMPTY, ready: false, live: false, error: null })
+  const { recheck } = useUser()
+
+  useEffect(() => {
+    let track = EMPTY
+    let next = from
+    let timer
+    let stopped = false
+    const load = async () => {
+      let again = true
+      try {
+        for (let more = !document.hidden; more; ) {
+          const answer = await api('/api/admin/logs/path', { deviceId, from: next, to }, 15_000)
+          if (stopped) return
+          ;({ next, more } = answer)
+          const { now } = answer
+          track = addPlaces(track, answer.places)
+          again = now < to && next < to
+          if (more && next < to) continue
+          more = false
+          const live = again && now - next < SENDING_MS && now - (track.seen?.at ?? 0) < FIX_MS
+          setResult({ track, ready: true, live, error: null })
+        }
+      } catch (failure) {
+        if (stopped) return
+        setResult((last) => ({ ...last, live: false, error: failure.message }))
+        if (failure.status === 401) return recheck()
+      }
+      if (again) timer = setTimeout(load, EVERY_MS)
+    }
+    timer = setTimeout(load)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [deviceId, from, to, recheck])
+
+  return result
+}

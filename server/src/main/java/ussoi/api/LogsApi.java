@@ -20,6 +20,7 @@ import java.util.concurrent.CompletableFuture;
 /** What was logged about one phone. For admins only, because it shows where the phone was and who used it. */
 public final class LogsApi {
     private static final int MAX_READINGS = 5_000;
+    private static final int PATH_READINGS = 20_000;
     private static final int MAX_COMMANDS = 1_000;
     private static final int GRAPH_POINTS = 300;
 
@@ -41,6 +42,10 @@ public final class LogsApi {
         routes.secured("/api/admin/logs/telemetry", Role.ADMIN, call -> {
             Span span = span(call);
             return telemetry.read(span.deviceId, span.from, span.to, MAX_READINGS).thenApply(LogsApi::readings);
+        });
+        routes.secured("/api/admin/logs/path", Role.ADMIN, call -> {
+            Span span = span(call);
+            return telemetry.path(span.deviceId, span.from, span.to, PATH_READINGS).thenApply(LogsApi::path);
         });
         routes.secured("/api/admin/logs/commands", Role.ADMIN, this::commands);
     }
@@ -65,6 +70,18 @@ public final class LogsApi {
             }
             return Reply.of(result);
         });
+    }
+
+    /** Lists instead of named fields, because a day can have 40,000 places. */
+    private static Reply path(TelemetryLog.Path path) {
+        ObjectNode result = Reply.object().put("next", path.next()).put("more", path.more()).put("now", System.currentTimeMillis());
+        ArrayNode places = result.putArray("places");
+        for (TelemetryLog.Place p : path.places()) {
+            places.addArray().add(p.at()).add(p.fixAt()).add(rounded(p.latitude(), 1_000_000)).add(rounded(p.longitude(), 1_000_000))
+                    .add(p.accuracyM() == null ? null : rounded(p.accuracyM(), 10))
+                    .add(p.speedMps() == null ? null : rounded(p.speedMps(), 100));
+        }
+        return Reply.of(result);
     }
 
     /** Values the phone did not know are left out. */

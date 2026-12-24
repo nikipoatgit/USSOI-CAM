@@ -27,6 +27,7 @@ import ussoi.ws.OpenLogins;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /** Login, and what a logged-in user sees outside a device page. */
@@ -120,6 +121,8 @@ public final class UserApi {
     }
 
     private CompletableFuture<Reply> devices(Call call) {
+        CompletableFuture<Map<String, String>> reinstalled = call.session().role() == Role.ADMIN
+                ? store.reinstalled() : CompletableFuture.completedFuture(Map.of());
         return store.roomsOf(call.session().userId()).thenCombine(store.devices(), (rooms, all) -> {
             ArrayNode result = Reply.array();
             for (Room room : rooms) {
@@ -129,8 +132,10 @@ public final class UserApi {
                 for (Device device : all) {
                     if (!device.roomKey().equals(room.roomKey())) continue;
                     boolean online = devices.online(device.deviceId());
-                    list.addObject().put("deviceId", device.deviceId()).put("name", device.name()).put("online", online)
+                    ObjectNode entry = list.addObject().put("deviceId", device.deviceId()).put("name", device.name()).put("online", online)
                             .put("lastSeenMs", online ? System.currentTimeMillis() : device.lastSeenAt());
+                    String newest = reinstalled.join().get(device.deviceId());  // asked first, so it is there
+                    if (newest != null) entry.put("reinstalledAs", newest);
                 }
             }
             return Reply.of(result);
