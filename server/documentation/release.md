@@ -50,7 +50,8 @@ The examples use version 3.0.1.
    GitHub builds and tests again and makes a draft release. It stops if the tag and `proto/version.properties` differ.
 8. **Check the draft** on the Releases page. It must have five files: two `.deb` (`x64` and `arm64`), one `.exe` and two `.dmg`. Install one over the version before, and check that the accounts and rooms are still there. Write what changed.
 9. **Publish it.** Release the server before the phone app, because servers are updated first.
-10. **After server and app are both published**, run `npm run proto:accept` in `web/` and commit the result. Later changes of the messages are then compared with this release.
+10. **Update the website:** on GitHub open **Actions > Documentation > Run workflow**.
+11. **After server and app are both published**, run `npm run proto:accept` in `web/` and commit the result. Later changes of the messages are then compared with this release.
 
 ## If something goes wrong
 

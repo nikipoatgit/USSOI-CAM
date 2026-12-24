@@ -1,9 +1,8 @@
 # Builds the documentation website and publishes it on GitHub Pages.
+# Runs only by hand: Actions > Documentation > Run workflow.
 name: Documentation
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

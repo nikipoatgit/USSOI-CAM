@@ -24,7 +24,7 @@ Remote access to a phone: its camera, telemetry and serial devices. Drones are o
 
 - Run commands from inside the part's folder.
 - **Code comments are the documentation** (Javadoc and JSDoc; each part makes a website from them, see its CLAUDE.md; never commit it). Every class and exported function says what it is for; every method that others use says what a caller must know: units, null, thread, order of calls. Simple English, short sentences, no comment that only repeats the name. A Java package is described in its `package-info.java`. Change the comment with the code.
-- **Guides for people** are Markdown pages in the `documentation/` folder of each part; the READMEs stay short. `docs/` only joins them into one website with Sphinx (`docs/index.md` is its menu: add new pages there). GitHub builds and publishes it with every push to `main`, together with the websites of the code comments. Change a page with the behaviour it describes.
+- **Guides for people** are Markdown pages in the `documentation/` folder of each part; the READMEs stay short. `docs/` only joins them into one website with Sphinx (`docs/index.md` is its menu: add new pages there). GitHub builds and publishes it only when the owner starts the workflow **Documentation** by hand, together with the websites of the code comments. Change a page with the behaviour it describes.
 - Branches made before the move (such as `origin/tunnel-fix`) use the old paths. Merge them with `git merge -X subtree=android <branch>`; a plain merge conflicts.
 - **The GitHub repo is public.** Never commit databases, keys, tokens or passwords. Open security problems go in `SECURITY_TODO.local.md` (gitignored), not in tracked files.
 
