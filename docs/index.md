@@ -14,7 +14,8 @@ Video goes straight from the phone to the browser over UDP. Everything else goes
 
 1. [Start the ground station](../server/documentation/start.md).
 2. [Set up the phone](../android/documentation/setup.md).
-3. To reach it from outside your network, [choose a setup](../server/documentation/hosting.md).
+3. [Watch and control the phone](../web/documentation/watch.md) in the browser.
+4. To reach it from outside your network, [choose a setup](../server/documentation/hosting.md).
 
 ```{toctree}
 :caption: Ground station
@@ -38,6 +39,15 @@ Video goes straight from the phone to the browser over UDP. Everything else goes
 ../android/documentation/serial-devices
 ../android/documentation/admin-access
 ../android/documentation/troubleshooting
+```
+
+```{toctree}
+:caption: Browser
+:hidden:
+
+../web/documentation/watch
+../web/documentation/video-settings
+../web/documentation/recording
 ```
 
 ```{toctree}

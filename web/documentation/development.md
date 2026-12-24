@@ -1,8 +1,8 @@
-# Browser interface
+# Work on the browser interface
 
-The ground station serves this interface; there is nothing to install. It is written in React and built with Vite. To use it, see [Start the ground station](../../server/documentation/start.md).
+The ground station serves this interface; there is nothing to install. It is written in React and built with Vite. To use it, see [Watch and control a phone](watch.md).
 
-## Work on it
+## Run it
 
 Start the ground station on port 8080, then run in `web/`:
 
