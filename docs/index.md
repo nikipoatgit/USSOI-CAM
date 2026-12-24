@@ -56,6 +56,7 @@ Video goes straight from the phone to the browser over UDP. Everything else goes
 
 ../web/documentation/development
 ../server/documentation/release
+../android/documentation/release
 ../proto/README
 Code of the phone app <https://nikipoatgit.github.io/USSOI-CAM/code/android/>
 Code of the ground station <https://nikipoatgit.github.io/USSOI-CAM/code/server/>

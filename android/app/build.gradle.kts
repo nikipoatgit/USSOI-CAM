@@ -31,8 +31,21 @@ android {
         buildConfigField("boolean", "PERSONAL_DATA", "$personalData")
     }
 
+    // Only .github/workflows/app.yml sets these. Android Studio asks for the key instead, and without a key
+    // assembleRelease makes an unsigned APK.
+    fun env(name: String) = providers.environmentVariable(name).orNull
+    val releaseKey = env("ANDROID_KEYSTORE_FILE")?.let { keystore ->
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = env("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = env("ANDROID_KEY_ALIAS")
+            keyPassword = env("ANDROID_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = releaseKey
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

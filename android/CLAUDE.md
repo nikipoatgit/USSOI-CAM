@@ -14,7 +14,7 @@ Run from `android/`, and open `android/` (not the repo root) in Android Studio.
 ./gradlew testDebugUnitTest    # JVM tests, no device needed
 ./gradlew lintDebug            # must stay at 0 errors
 ./gradlew installDebug         # install on a connected device
-./gradlew assembleRelease      # unsigned: there is no signingConfig
+./gradlew assembleRelease      # unsigned, unless ANDROID_KEYSTORE_FILE and the others are set; see documentation/release.md
 doxygen                        # website of the code comments, in build/docs/html
 ```
 
