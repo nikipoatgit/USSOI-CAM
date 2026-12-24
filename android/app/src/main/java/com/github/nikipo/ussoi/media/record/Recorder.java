@@ -98,7 +98,7 @@ final class Recorder {
      * Starts the thread, but opens nothing yet.
      *
      * @param folder the videos folder, or {@code null} from it if there is none; asked on the recorder thread
-     * @param mode   first word of the file name, from {@link RecordingName#mode}
+     * @param mode   first word of the file name, from {@link RecordingFileName#mode}
      * @param media  handler of the media thread, where all results go
      */
     Recorder(Context context, Supplier<DocumentFile> folder, String mode, VideoConfig video, boolean audio,
@@ -127,7 +127,7 @@ final class Recorder {
                 media.post(() -> result.done(null, e.toProto()));
             } catch (IOException | RuntimeException e) {
                 MediaLog.e(COMPONENT, "", "Cannot prepare the recording", e);
-                media.post(() -> result.done(null, MediaException.error(ErrorCode.ERROR_CODE_ENCODER,
+                media.post(() -> result.done(null, MediaException.error(ErrorCode.ERROR_CODE_ENCODER_ERROR,
                         "The phone's recorder does not accept this size, rate and bitrate.")));
             }
         });
@@ -143,7 +143,8 @@ final class Recorder {
                 startedAtMs = SystemClock.elapsedRealtime();
             } catch (RuntimeException e) {
                 MediaLog.e(COMPONENT, "", "Cannot start the recorder", e);
-                error = MediaException.error(ErrorCode.ERROR_CODE_ENCODER, "The phone's recorder could not start.");
+                error = MediaException.error(ErrorCode.ERROR_CODE_ENCODER_ERROR,
+                        "The phone's recorder could not start.");
             }
             Error outcome = error;
             media.post(() -> result.done(outcome));
@@ -186,7 +187,7 @@ final class Recorder {
             return null;
         }
         MediaLog.e(COMPONENT, "", "Cannot finalise the recording", cause);
-        return MediaException.error(ErrorCode.ERROR_CODE_STORAGE,
+        return MediaException.error(ErrorCode.ERROR_CODE_STORAGE_ERROR,
                 "The recording could not be completed. The last file may be missing or damaged.");
     }
 
@@ -243,17 +244,17 @@ final class Recorder {
 
     private void fault(String message) {
         media.post(() -> listener.onRecorderFault(
-                MediaException.error(ErrorCode.ERROR_CODE_STORAGE, message)));
+                MediaException.error(ErrorCode.ERROR_CODE_STORAGE_ERROR, message)));
     }
 
     /** Creates and opens the next file in the videos folder. */
     private Part createPart() throws MediaException {
         DocumentFile parent = folder.get();
         if (parent == null || !parent.canWrite()) {
-            throw new MediaException(ErrorCode.ERROR_CODE_STORAGE,
+            throw new MediaException(ErrorCode.ERROR_CODE_STORAGE_ERROR,
                     "The videos folder is not available. Choose the storage folder in the app again.");
         }
-        String name = RecordingName.of(mode, new Date(), video, ++partNumber);
+        String name = RecordingFileName.of(mode, new Date(), video, ++partNumber);
         DocumentFile document = null;
         ParcelFileDescriptor descriptor = null;
         Exception cause = null;
@@ -265,7 +266,7 @@ final class Recorder {
         }
         if (descriptor == null) {
             if (document != null) document.delete();
-            throw new MediaException(ErrorCode.ERROR_CODE_STORAGE, "The video file could not be created.", cause);
+            throw new MediaException(ErrorCode.ERROR_CODE_STORAGE_ERROR, "The video file could not be created.", cause);
         }
         return new Part(document, descriptor, name);
     }

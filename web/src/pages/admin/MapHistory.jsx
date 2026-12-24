@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { clock } from '../../core/format.js'
-import { SPEEDS, kmh, placeAt, skipRest, timeline } from '../../core/track.js'
+import { SPEEDS, locationAt, skipRest, timeline, toKmh } from '../../core/locationTrack.js'
 import { Button, ErrorText, Field, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Logs.module.css'
 import PathMap from './PathMap.jsx'
-import { useTrack } from './useTrack.js'
+import { useLocationTrack } from './useLocationTrack.js'
 
 const MINUTE = 60_000
 /** How much of the way to draw before the chosen time, in minutes. */
@@ -25,7 +25,7 @@ const DAY = 24 * 60 * MINUTE
  * @param {number} props.to end in milliseconds since 1970; when it has not come yet, new locations are added
  */
 export default function MapHistory({ deviceId, from, to }) {
-  const { track, ready, live, error } = useTrack(deviceId, from, to)
+  const { track, ready, live, error } = useLocationTrack(deviceId, from, to)
   return (
     <section className={ui.section}>
       <ErrorText>{error}</ErrorText>
@@ -42,7 +42,7 @@ export default function MapHistory({ deviceId, from, to }) {
  * The map with its speed legend, timeline and play controls.
  *
  * @param {object} props
- * @param {{points: object[], seen: object}} props.track from `useTrack`, with at least one point
+ * @param {{points: object[], seen: object}} props.track from `useLocationTrack`, with at least one point
  * @param {boolean} props.live whether the phone sends locations at the moment
  */
 function History({ track, live }) {
@@ -54,7 +54,7 @@ function History({ track, live }) {
   const start = track.points[0].at
   const end = track.seen.at
   const at = chosen ?? end
-  const place = placeAt(track, at)
+  const location = locationAt(track, at)
   const when = (ms) => (end - start > DAY ? `${new Date(ms).toLocaleDateString()} ` : '') + clock(ms)
   const atEnd = chosen === null
 
@@ -82,7 +82,7 @@ function History({ track, live }) {
     setTime(next)
   }
   const moved = useCallback(() => setFollowing(false), [])
-  const speed = place.lost ? 'no location' : `${Math.round(kmh(place.speed))} km/h`
+  const speed = location.lost ? 'no location' : `${Math.round(toKmh(location.speed))} km/h`
 
   return (
     <>

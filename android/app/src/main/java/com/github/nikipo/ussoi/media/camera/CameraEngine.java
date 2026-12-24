@@ -118,7 +118,7 @@ public final class CameraEngine {
             if (!isCurrent()) return;
             MediaLog.w(COMPONENT, requestId, message, cause);
             closeDevice();
-            finish(MediaException.error(ErrorCode.ERROR_CODE_CAMERA, message));
+            finish(MediaException.error(ErrorCode.ERROR_CODE_CAMERA_ERROR, message));
         }
 
         private void finish(Error error) {
@@ -340,7 +340,7 @@ public final class CameraEngine {
             attempt.fail(message, null);
         } else {
             MediaLog.e(COMPONENT, requestId, message, null);
-            endAll(active, MediaException.error(ErrorCode.ERROR_CODE_CAMERA, message));
+            endAll(active, MediaException.error(ErrorCode.ERROR_CODE_CAMERA_ERROR, message));
         }
     }
 

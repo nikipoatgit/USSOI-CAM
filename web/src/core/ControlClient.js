@@ -64,7 +64,7 @@ function newRequestId() {
 export class ControlClient {
   /**
    * @param {object} options
-   * @param {string} options.url address of `/ws/user` with the `deviceId`
+   * @param {string} options.url address of `/ws/browser/control` with the `deviceId`
    * @param {(body: {case: string, value: *}) => void} options.onMessage gets every message that is not a response
    * @param {(state: string) => void} options.onState gets the new Link state after each change
    * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
@@ -102,8 +102,8 @@ export class ControlClient {
    * Sends one command and waits for its response.
    * @param {string} command the case name in the proto, for example `startStream`
    * @param {object} [value] the fields of the command
-   * @returns {Promise<object>} the response's `info` or `ok` message. Rejects with an OperatorError, also when the link
-   *   is not ready or breaks
+   * @returns {Promise<object>} the response's `deviceInfo` or `ok` message. Rejects with an OperatorError, also when the
+   *   link is not ready or breaks
    */
   request(command, value = {}) {
     if (this.state !== Link.READY) {
@@ -118,19 +118,19 @@ export class ControlClient {
         this.#lost('request timed out')
       }, REQUEST_TIMEOUT_MS)
       this.pending.set(requestId, { command, resolve, reject, timer })
-      this.#send({ requestId, body: { case: 'request', value: { cmd: { case: command, value } } } })
+      this.#send({ requestId, body: { case: 'request', value: { command: { case: command, value } } } })
     })
   }
 
   /**
    * Sends an SDP or an ICE candidate to the phone. There is no answer to wait for.
-   * @param {'offerSdp' | 'answerSdp' | 'ice'} kind
+   * @param {'offerSdp' | 'answerSdp' | 'iceCandidate'} payloadCase the case name in the proto
    * @param {string | object} value the SDP, or the fields of the candidate
    * @returns {boolean} false when the link is down, and then nothing is sent
    */
-  signal(kind, value) {
+  signal(payloadCase, value) {
     if (this.state !== Link.READY) return false
-    this.#send({ body: { case: 'signal', value: { kind: { case: kind, value } } } })
+    this.#send({ body: { case: 'signal', value: { payload: { case: payloadCase, value } } } })
     return true
   }
 
@@ -164,7 +164,7 @@ export class ControlClient {
    */
   #expectTraffic() {
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.request('getInfo').catch(() => {}), SILENCE_LIMIT_MS)
+    this.timer = setTimeout(() => this.request('getDeviceInfo').catch(() => {}), SILENCE_LIMIT_MS)
   }
 
   #receive(data) {
@@ -197,7 +197,7 @@ export class ControlClient {
   }
 
   #answer(pending, result, requestId) {
-    if (result.case === 'ok' || result.case === 'info') pending.resolve(result.value)
+    if (result.case === 'ok' || result.case === 'deviceInfo') pending.resolve(result.value)
     else {
       const error = result.case === 'error'
         ? fromProtoError(result.value, requestId)

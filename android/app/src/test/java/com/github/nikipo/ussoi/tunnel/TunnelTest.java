@@ -66,7 +66,7 @@ public class TunnelTest {
             FakeLink link = new FakeLink(deviceOpens);
             links.add(link);
             return new TunnelAttempt(config.id, link,
-                    on -> new ServerSocket(client, address.tunnel(config.id), "secret", on), previous, events);
+                    on -> new ServerSocket(client, address.tunnelUrl(config.id), "secret", on), previous, events);
         }, (changed, error) -> states.add(changed.state()));
     }
 
@@ -83,7 +83,7 @@ public class TunnelTest {
         ServerSide remote = expectSocket();
         FakeLink link = open();
         RecordedRequest request = server.takeRequest();
-        assertEquals("/ws/device/data?tunnelId=bt-001122334455", request.getTarget());
+        assertEquals("/ws/device/tunnel?tunnelId=bt-001122334455", request.getTarget());
         assertEquals("Bearer secret", request.getHeaders().get("Authorization"));
 
         byte[] up = numbered(50_000, 1);

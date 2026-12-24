@@ -5,7 +5,7 @@ import { ago, phoneName } from '../../core/format.js'
 import { useApi, useRemove } from '../../hooks.js'
 import { Button, ErrorText, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
-import Data from './data/Data.jsx'
+import DeviceData from './data/DeviceData.jsx'
 import Logs from './Logs.jsx'
 import Shell from './Shell.jsx'
 
@@ -14,14 +14,14 @@ import Shell from './Shell.jsx'
  * Files and shell need the phone to be online.
  */
 export default function Phones() {
-  const { data: rooms, error, reload } = useApi('/api/user/devices', { everyMs: 5000 })
-  const { remove, removeError } = useRemove('/api/admin/devices/remove', reload)
+  const { data: rooms, error, reload } = useApi('/api/rooms/list', { everyMs: 5000 })
+  const { remove, removeError } = useRemove('/api/admin/devices/delete', reload)
   const devices = rooms?.flatMap((room) => room.devices.map((device) => ({ ...device, roomName: room.roomName })))
 
   const [logsOf, setLogsOf] = useState(null)
   const [shellOn, setShellOn] = useState(null)
   const [dataOf, setDataOf] = useState(null)
-  if (dataOf) return <Data device={dataOf} onClose={() => setDataOf(null)} />
+  if (dataOf) return <DeviceData device={dataOf} onClose={() => setDataOf(null)} />
   if (logsOf) return <Logs device={logsOf} onClose={() => setLogsOf(null)} />
   if (shellOn) return <Shell device={shellOn} onClose={() => setShellOn(null)} />
 
@@ -36,10 +36,10 @@ export default function Phones() {
               <strong>{phoneName(device)}</strong>
               <small>
                 {device.roomName}
-                {!device.online && `, seen ${ago(device.lastSeenMs)}`}
+                {!device.online && `, seen ${ago(device.lastSeenAt)}`}
               </small>
               <small>{device.deviceId}</small>
-              {device.reinstalledAs && <small>App installed again, now {device.reinstalledAs}</small>}
+              {device.replacedByDeviceId && <small>App installed again, now {device.replacedByDeviceId}</small>}
             </Link>
             {device.online ? <State tone="good">Online</State> : <span className={ui.muted}>Offline</span>}
             <span className={ui.rowActions}>

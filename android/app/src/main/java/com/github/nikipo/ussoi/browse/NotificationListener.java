@@ -31,7 +31,7 @@ public final class NotificationListener extends NotificationListenerService {
     private final Map<String, String> appNames = new HashMap<>();
 
     /**
-     * Takes what is showing now, because the switch was turned on. Main thread.
+     * Takes the active notifications, because the switch was turned on. Main thread.
      * If Android has not connected the listener, it is asked to do so.
      */
     public static void turnedOn(Context context) {
@@ -68,7 +68,7 @@ public final class NotificationListener extends NotificationListenerService {
         if (isWanted()) NotificationHistory.of(this).removed(removed.getKey());
     }
 
-    /** Gives the history everything that is showing. */
+    /** Gives the history all active notifications. */
     private void readAll() {
         if (!isWanted()) return;
         try {
@@ -79,7 +79,7 @@ public final class NotificationListener extends NotificationListenerService {
                 NotificationHistory.Posted read = read(posted);
                 if (read != null) all.add(read);
             }
-            NotificationHistory.of(this).showing(all);
+            NotificationHistory.of(this).setActive(all);
         } catch (RuntimeException e) {
             // Access was taken away in this moment, or there is too much to hand over.
             AppLog.w("notifications", "Cannot be read: " + e.getClass().getSimpleName());

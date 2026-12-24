@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit;
  * A socket of a phone joined to one of the admin who asked for it. It is used once and ends when either side leaves, or
  * if they are not both there within the time of {@link #JOIN_LIMIT_S}.
  *
- * <p>{@link Relays} creates it before the phone is asked. State belongs to one event loop. A side that cannot keep up
- * stops the reading of the other.
+ * <p>{@link RelayRegistry} creates it before the phone is asked. State belongs to one event loop. A side that cannot
+ * keep up stops the reading of the other.
  */
 public abstract class Relay implements RelaySocket.Target {
     /**

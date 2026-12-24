@@ -14,9 +14,9 @@ const ROLES = { viewer: 'Viewer', operator: 'Operator', admin: 'Admin' }
  */
 export default function Users() {
   const me = useUser().user
-  const { data: users, error, reload } = useApi('/api/admin/users')
-  const { data: rooms, error: roomsError } = useApi('/api/user/devices', { everyMs: 5000 })
-  const { remove, removeError } = useRemove('/api/admin/users/remove', reload)
+  const { data: users, error, reload } = useApi('/api/admin/users/list')
+  const { data: rooms, error: roomsError } = useApi('/api/rooms/list', { everyMs: 5000 })
+  const { remove, removeError } = useRemove('/api/admin/users/delete', reload)
   const [open, setOpen] = useState({}) // the one open form: 'add', or 'password' or 'rooms' of a user
   const close = () => setOpen({})
 
@@ -61,7 +61,7 @@ export default function Users() {
             </div>
             {open.form === 'rooms' && open.userId === user.userId && <UserRooms user={user} rooms={rooms} onDone={reload} onClose={close} />}
             {open.form === 'password' && open.userId === user.userId && (
-              <ApiForm label="Set password" path="/api/admin/users/password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
+              <ApiForm label="Set password" path="/api/admin/users/set-password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
                 <Field label={`New password for ${user.userId}`}>
                   <input name="password" type="password" autoComplete="new-password" required autoFocus />
                 </Field>
@@ -88,7 +88,7 @@ function AddUser({ rooms, onDone, onClose }) {
   return (
     <ApiForm
       label="Add user"
-      path="/api/admin/users/add"
+      path="/api/admin/users/create"
       fixed={roomFields(role, choice, rooms)}
       validate={() => roomProblem(role, choice, rooms)}
       onDone={onDone}
@@ -125,7 +125,7 @@ function UserRooms({ user, rooms, onDone, onClose }) {
   return (
     <ApiForm
       label="Save rooms"
-      path="/api/admin/users/rooms"
+      path="/api/admin/users/set-rooms"
       send={api}
       fixed={{ userId: user.userId, ...roomFields(role, choice, rooms) }}
       validate={() => (rooms || choice.all ? null : 'The rooms are still loading.')}

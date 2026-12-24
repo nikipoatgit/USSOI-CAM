@@ -12,7 +12,7 @@ import { VideoMode, camerasWith, fitMode, fitVideo, loadChoices, recordingVideo,
  * @param {import('../../core/DeviceModel.js').DeviceModel} options.model takes the changes while live
  * @param {object} options.view snapshot of the model
  * @param {object} options.reasons from `controlReasons`
- * @returns {object} the saved choices (`turnServer`, `audio`, `recordOwn`, `recordAudio`) and:
+ * @returns {object} the saved choices (`turnSelection`, `audio`, `recordOwn`, `recordAudio`) and:
  *   - `cameras`: the phone's cameras that fit the mode, `modes`: keys of the modes this phone can do
  *   - `turnServers`: `{ id, name }` of the servers to choose from
  *   - `mine`: whether this browser's stream runs or changes
@@ -30,7 +30,7 @@ export default function useVideoChoices({ deviceId, model, view, reasons }) {
     saveChoices(deviceId, next)
   }
 
-  const allCameras = view.device?.cameras ?? []
+  const allCameras = view.deviceHello?.cameras ?? []
   const { session, state } = view
   const mine = !isIdle(session.state)
   // The mode cannot be changed while the stream runs.

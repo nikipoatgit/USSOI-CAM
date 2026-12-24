@@ -22,7 +22,7 @@ function cipher(sharedSecret, purpose) {
 /**
  * Encrypts an object so that only the server can read it, as described in proto/README.md. In JavaScript, because
  * browsers offer their own cryptography only on HTTPS and localhost, and a ground station on a LAN has neither.
- * @param {string} publicKey the server's key from `/api/key`, in base64
+ * @param {string} publicKey the server's key from `/api/auth/public-key`, in base64
  * @param {string} purpose the API path of the call. The box opens only for this path
  * @param {object} value sent as JSON
  * @returns {string} the box in base64
@@ -50,7 +50,7 @@ export const newKeyPair = () => xWing.keygen()
  * @returns {Uint8Array} the bytes inside
  * @throws {Error} when it was not made for this key and purpose
  */
-export function open(secretKey, purpose, box) {
+export function openBox(secretKey, purpose, box) {
   const sharedSecret = xWing.decapsulate(box.subarray(0, CIPHERTEXT_LENGTH), secretKey)
   return cipher(sharedSecret, purpose).decrypt(box.subarray(CIPHERTEXT_LENGTH))
 }

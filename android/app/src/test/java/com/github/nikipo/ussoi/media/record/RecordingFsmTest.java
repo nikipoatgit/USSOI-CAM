@@ -16,7 +16,7 @@ import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 
 public class RecordingFsmTest {
-    private static final Error STORAGE = MediaException.error(ErrorCode.ERROR_CODE_STORAGE, "x");
+    private static final Error STORAGE = MediaException.error(ErrorCode.ERROR_CODE_STORAGE_ERROR, "x");
 
     private final List<String> log = new ArrayList<>();
     private final RecordingFsm fsm = new RecordingFsm(new RecordingFsm.Actions() {
@@ -87,12 +87,12 @@ public class RecordingFsmTest {
     public void failureStillFinalisesTheFile() {
         start();
         fsm.opened();
-        fsm.fail(MediaException.error(ErrorCode.ERROR_CODE_CAMERA, "x"));
+        fsm.fail(MediaException.error(ErrorCode.ERROR_CODE_CAMERA_ERROR, "x"));
         fsm.fail(STORAGE);
         expect(State.STOPPING, "open", "start ok", "close");
         fsm.closed(STORAGE);
         expect(State.FAILED);
-        assertEquals(ErrorCode.ERROR_CODE_CAMERA, fsm.error().getCode());
+        assertEquals(ErrorCode.ERROR_CODE_CAMERA_ERROR, fsm.error().getCode());
         start();
         expect(State.STARTING, "open");
     }
@@ -103,7 +103,7 @@ public class RecordingFsmTest {
         fsm.opened();
         stop();
         fsm.closed(STORAGE);
-        expect(State.FAILED, "open", "start ok", "close", "stop STORAGE");
+        expect(State.FAILED, "open", "start ok", "close", "stop STORAGE_ERROR");
         stop();
         expect(State.OFF, "stop ok");
     }

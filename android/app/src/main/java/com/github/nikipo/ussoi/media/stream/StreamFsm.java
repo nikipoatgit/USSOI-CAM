@@ -20,14 +20,14 @@ import ussoi.v1.StartStream;
  */
 final class StreamFsm {
     /**
-     * OFF: nothing is open. STARTING: camera and encoder are opening. WAITING_PEER: they are ready, and the browser is
-     * not connected yet. LIVE: the browser is connected, or has a short interruption. STOPPING: everything is being
+     * OFF: nothing is open. STARTING: camera and encoder are opening. WAITING_FOR_PEER: they are ready, and the browser
+     * is not connected yet. LIVE: the browser is connected, or has a short interruption. STOPPING: everything is being
      * released. FAILED: like OFF, after an error.
      */
-    public enum State {OFF, STARTING, WAITING_PEER, LIVE, STOPPING, FAILED}
+    public enum State {OFF, STARTING, WAITING_FOR_PEER, LIVE, STOPPING, FAILED}
 
     private static final String COMPONENT = "stream";
-    /** How long WAITING_PEER may last before the stream fails. */
+    /** How long WAITING_FOR_PEER may last before the stream fails. */
     static final long CONNECT_TIMEOUT_MS = 15_000;
     /** How long an interruption in LIVE may last before the stream fails. */
     static final long RECOVER_TIMEOUT_MS = 10_000;
@@ -115,9 +115,9 @@ final class StreamFsm {
         return state == State.FAILED ? error : null;
     }
 
-    /** Returns true in WAITING_PEER and LIVE, when camera, encoder and peer connection exist. */
+    /** Returns true in WAITING_FOR_PEER and LIVE, when camera, encoder and peer connection exist. */
     public boolean isRunning() {
-        return state == State.WAITING_PEER || state == State.LIVE;
+        return state == State.WAITING_FOR_PEER || state == State.LIVE;
     }
 
     /**
@@ -135,7 +135,7 @@ final class StreamFsm {
 
     /**
      * Starts a stream if none is open. With {@code take_over} it first stops the open one, whoever owns it.
-     * The request is answered when WAITING_PEER is reached, or with an error.
+     * The request is answered when WAITING_FOR_PEER is reached, or with an error.
      */
     public void start(Start start) {
         switch (state) {
@@ -191,7 +191,7 @@ final class StreamFsm {
     }
 
     /** Stops the stream of a browser that has left, and cancels its waiting take-over. */
-    public void peerGone(String peerId) {
+    public void peerDisconnected(String peerId) {
         if (next != null && next.peerId.equals(peerId)) cancelNext();
         if (isActive() && current.peerId.equals(peerId)) {
             tearDown(null, "owner disconnected", current.requestId, stoppedEarly());
@@ -208,13 +208,13 @@ final class StreamFsm {
     public void opened() {
         if (state != State.STARTING) return;
         timer.start(CONNECT_TIMEOUT_MS, () -> failNoPath("no connection within 15 s"));
-        moveTo(State.WAITING_PEER, "camera and encoder ready", current.requestId);
+        moveTo(State.WAITING_FOR_PEER, "camera and encoder ready", current.requestId);
         current.answer(null);
     }
 
     /** The peer connection is up, for the first time or again after an interruption. */
     public void connected() {
-        if (state == State.WAITING_PEER) {
+        if (state == State.WAITING_FOR_PEER) {
             timer.cancel();
             moveTo(State.LIVE, "peer connected", current.requestId);
         } else if (state == State.LIVE && recovering) {

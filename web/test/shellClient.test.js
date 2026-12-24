@@ -1,11 +1,11 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect, it } from 'vitest'
 import { ShellClient } from '../src/core/ShellClient.js'
-import { isFailure, resultText } from '../src/core/logs.js'
+import { isFailure, resultText } from '../src/core/adminLogs.js'
 import { ShellMessageSchema } from '../src/gen/ussoi/v1/ussoi_pb.js'
 
 function setUp() {
-  const socket = { readyState: 0, sent: [], send: (m) => socket.sent.push(fromBinary(ShellMessageSchema, m).kind), close: () => (socket.closed = true) }
+  const socket = { readyState: 0, sent: [], send: (m) => socket.sent.push(fromBinary(ShellMessageSchema, m).payload), close: () => (socket.closed = true) }
   const seen = []
   const client = new ShellClient({
     url: 'ws://x',
@@ -14,8 +14,8 @@ function setUp() {
     onEnd: (text) => seen.push(`end: ${text}`),
     createSocket: () => socket,
   })
-  const receive = (kind) => {
-    const bytes = toBinary(ShellMessageSchema, create(ShellMessageSchema, { kind }))
+  const receive = (payload) => {
+    const bytes = toBinary(ShellMessageSchema, create(ShellMessageSchema, { payload }))
     socket.onmessage({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) })
   }
   const open = () => {
@@ -31,8 +31,8 @@ it('keeps early input until the socket is open, and splits long input', () => {
   client.type('é'.repeat(3000))
   expect(socket.sent).toEqual([])
   open()
-  expect(socket.sent.map((kind) => kind.case)).toEqual(['size', 'data', 'data'])
-  const bytes = socket.sent.slice(1).flatMap((kind) => [...kind.value])
+  expect(socket.sent.map((payload) => payload.case)).toEqual(['size', 'data', 'data'])
+  const bytes = socket.sent.slice(1).flatMap((payload) => [...payload.value])
   expect(new TextDecoder().decode(new Uint8Array(bytes))).toBe('é'.repeat(3000))
   expect(client.type('x'.repeat(200_000))).toBe(false)
   expect(socket.sent.length).toBe(3)

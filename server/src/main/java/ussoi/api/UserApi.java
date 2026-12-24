@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import ussoi.Text;
+import ussoi.TextUtils;
 import ussoi.auth.Passwords;
 import ussoi.auth.RateLimiter;
 import ussoi.auth.Role;
@@ -14,16 +14,16 @@ import ussoi.db.DeviceStore.Device;
 import ussoi.db.DeviceStore.Room;
 import ussoi.db.EventLog;
 import ussoi.db.UserStore;
-import ussoi.device.Devices;
+import ussoi.device.DeviceRegistry;
 import ussoi.http.ApiException;
-import ussoi.http.Call;
-import ussoi.http.Client;
-import ussoi.http.Reply;
+import ussoi.http.ApiRequest;
+import ussoi.http.ApiResponse;
+import ussoi.http.ClientInfo;
 import ussoi.http.Routes;
 import ussoi.http.SessionCookie;
 import ussoi.tunnel.Tunnel;
-import ussoi.tunnel.Tunnels;
-import ussoi.ws.OpenLogins;
+import ussoi.tunnel.TunnelRegistry;
+import ussoi.ws.LoginSocketRegistry;
 
 import java.time.Duration;
 import java.util.List;
@@ -44,16 +44,16 @@ public final class UserApi {
 
     private final UserStore users;
     private final DeviceStore store;
-    private final Devices devices;
-    private final Tunnels tunnels;
-    private final OpenLogins logins;
+    private final DeviceRegistry devices;
+    private final TunnelRegistry tunnels;
+    private final LoginSocketRegistry logins;
     private final Passwords passwords;
     private final EventLog events;
     private final SealedRequests sealed;
     private final RateLimiter loginLimit = new RateLimiter(10, 5 * 60_000, System::currentTimeMillis);
 
-    public UserApi(UserStore users, DeviceStore store, Devices devices, Tunnels tunnels, OpenLogins logins,
-                   Passwords passwords, EventLog events, SealedRequests sealed) {
+    public UserApi(UserStore users, DeviceStore store, DeviceRegistry devices, TunnelRegistry tunnels,
+                   LoginSocketRegistry logins, Passwords passwords, EventLog events, SealedRequests sealed) {
         this.users = users;
         this.store = store;
         this.devices = devices;
@@ -66,23 +66,23 @@ public final class UserApi {
 
     /** Adds the paths of this class to the table. Called once at the start. */
     public void register(Routes routes) {
-        routes.open("/api/user/login", sealed.opened("/api/user/login", this::login));
-        routes.secured("/api/user/logout", Role.VIEWER, this::logout);
-        routes.secured("/api/user/me", Role.VIEWER, this::me);
-        routes.secured("/api/user/devices", Role.VIEWER, this::devices);
-        routes.secured("/api/user/rooms/add", Role.ADMIN, sealed.opened("/api/user/rooms/add", this::addRoom));
-        routes.secured("/api/user/rooms/remove", Role.ADMIN, this::removeRoom);
-        routes.secured("/api/device/tunnels", Role.OPERATOR, this::tunnels);
+        routes.open("/api/auth/login", sealed.opened("/api/auth/login", this::login));
+        routes.secured("/api/auth/logout", Role.VIEWER, this::logout);
+        routes.secured("/api/auth/me", Role.VIEWER, this::me);
+        routes.secured("/api/rooms/list", Role.VIEWER, this::listRooms);
+        routes.secured("/api/rooms/create", Role.ADMIN, sealed.opened("/api/rooms/create", this::createRoom));
+        routes.secured("/api/rooms/delete", Role.ADMIN, this::deleteRoom);
+        routes.secured("/api/tunnels/list", Role.OPERATOR, this::listTunnels);
     }
 
     /**
      * Checks the password. It is also checked if there is no such user. At most 10 attempts in 5 minutes for each
      * address; a right password does not count.
      */
-    private CompletableFuture<Reply> login(Call call) {
-        String userId = call.text("userId", Call.MAX_NAME);
-        String password = call.raw("password", MAX_PASSWORD);
-        String address = call.client().address();
+    private CompletableFuture<ApiResponse> login(ApiRequest request) {
+        String userId = request.text("userId", ApiRequest.MAX_NAME);
+        String password = request.raw("password", MAX_PASSWORD);
+        String address = request.client().address();
         if (!loginLimit.tryAcquire(address)) {
             log.warn("too many logins from {}", address);
             throw new ApiException(429, "Too many attempts. Wait 5 minutes and try again.");
@@ -92,20 +92,21 @@ public final class UserApi {
             return passwords.verify(password, user == null ? null : user.passwordHash()).thenCompose(correct -> {
                 if (!correct) throw wrongLogin(userId, address);
                 loginLimit.release(address);
-                return openSession(user, call.client());
+                return openSession(user, request.client());
             });
         });
     }
 
     /** Stores a new session and answers with its cookie. */
-    private CompletableFuture<Reply> openSession(UserStore.User user, Client client) {
+    private CompletableFuture<ApiResponse> openSession(UserStore.User user, ClientInfo client) {
         String token = Tokens.random(32);
         long expiresAt = System.currentTimeMillis() + SESSION_LIFETIME.toMillis();
         return users.addSession(user, Tokens.hash(token), expiresAt).thenApply(stored -> {
             if (!stored) throw wrongLogin(user.userId(), client.address());
             log.info("user {} logged in from {}", user.userId(), client.address());
             events.add(EventLog.Level.INFO, "login", "logged in from " + client.address(), null, user.userId(), null);
-            return Reply.of(Reply.object().put("ok", true).put("role", user.role().json()).put("name", user.name()))
+            return ApiResponse.of(ApiResponse.object().put("ok", true).put("role", user.role().json())
+                    .put("name", user.name()))
                     .withCookie(SessionCookie.set(token, SESSION_LIFETIME.toSeconds(), client.secure()));
         });
     }
@@ -122,19 +123,19 @@ public final class UserApi {
     }
 
     /** Ends this login and closes its sockets. Tunnel tokens stay, so that a ground control program keeps running. */
-    private CompletableFuture<Reply> logout(Call call) {
-        String tokenHash = call.session().tokenHash();
+    private CompletableFuture<ApiResponse> logout(ApiRequest request) {
+        String tokenHash = request.session().tokenHash();
         return users.removeSession(tokenHash).thenApply(done -> {
             logins.closeSession(tokenHash);
-            log.info("user {} logged out", call.session().userId());
-            return Reply.ok().withCookie(SessionCookie.clear(call.client().secure()));
+            log.info("user {} logged out", request.session().userId());
+            return ApiResponse.ok().withCookie(SessionCookie.clear(request.client().secure()));
         });
     }
 
     /** Answers with who is logged in. */
-    private CompletableFuture<Reply> me(Call call) {
-        UserStore.Session s = call.session();
-        return CompletableFuture.completedFuture(Reply.of(Reply.object()
+    private CompletableFuture<ApiResponse> me(ApiRequest request) {
+        UserStore.Session s = request.session();
+        return CompletableFuture.completedFuture(ApiResponse.of(ApiResponse.object()
                 .put("userId", s.userId()).put("name", s.name()).put("role", s.role().json())));
     }
 
@@ -142,11 +143,11 @@ public final class UserApi {
      * Answers with the rooms the user may enter and their phones. Admins also learn which entries are old ones of a
      * phone whose app was installed again.
      */
-    private CompletableFuture<Reply> devices(Call call) {
-        CompletableFuture<Map<String, String>> reinstalled = call.session().role() == Role.ADMIN
-                ? store.reinstalled() : CompletableFuture.completedFuture(Map.of());
-        return store.roomsOf(call.session().userId()).thenCombine(store.devices(), (rooms, all) -> {
-            ArrayNode result = Reply.array();
+    private CompletableFuture<ApiResponse> listRooms(ApiRequest request) {
+        CompletableFuture<Map<String, String>> replacedDevices = request.session().role() == Role.ADMIN
+                ? store.replacedDevices() : CompletableFuture.completedFuture(Map.of());
+        return store.roomsOf(request.session().userId()).thenCombine(store.devices(), (rooms, all) -> {
+            ArrayNode result = ApiResponse.array();
             for (Room room : rooms) {
                 ObjectNode node = result.addObject().put("roomKey", room.roomKey()).put("roomId", room.roomId())
                         .put("roomName", room.name());
@@ -155,48 +156,48 @@ public final class UserApi {
                     if (!device.roomKey().equals(room.roomKey())) continue;
                     boolean online = devices.online(device.deviceId());
                     ObjectNode entry = list.addObject().put("deviceId", device.deviceId()).put("name", device.name()).put("online", online)
-                            .put("lastSeenMs", online ? System.currentTimeMillis() : device.lastSeenAt());
-                    String newest = reinstalled.join().get(device.deviceId());  // asked first, so it is there
-                    if (newest != null) entry.put("reinstalledAs", newest);
+                            .put("lastSeenAt", online ? System.currentTimeMillis() : device.lastSeenAt());
+                    String newest = replacedDevices.join().get(device.deviceId());  // asked first, so it is there
+                    if (newest != null) entry.put("replacedByDeviceId", newest);
                 }
             }
-            return Reply.of(result);
+            return ApiResponse.of(result);
         });
     }
 
     /** Adds a room. Its ID and name must be new. */
-    private CompletableFuture<Reply> addRoom(Call call) {
-        String roomId = call.text("roomId", Call.MAX_NAME);
-        String name = call.text("roomName", Call.MAX_NAME);
-        String password = call.raw("password", MAX_PASSWORD);
+    private CompletableFuture<ApiResponse> createRoom(ApiRequest request) {
+        String roomId = request.text("roomId", ApiRequest.MAX_NAME);
+        String name = request.text("roomName", ApiRequest.MAX_NAME);
+        String password = request.raw("password", MAX_PASSWORD);
         requireStrong(password);
         return passwords.hash(password).thenCompose(hash -> store.addRoom(roomId, name, hash))
                 .thenApply(added -> {
                     if (!added) throw new ApiException(409, "A room with this ID or name already exists.");
-                    record(call, "added room " + roomId);
-                    return Reply.ok();
+                    record(request, "added room " + roomId);
+                    return ApiResponse.ok();
                 });
     }
 
     /** Removes a room with its phones and ends their connections. */
-    private CompletableFuture<Reply> removeRoom(Call call) {
-        String roomKey = call.text("roomKey", Call.MAX_NAME);
+    private CompletableFuture<ApiResponse> deleteRoom(ApiRequest request) {
+        String roomKey = request.text("roomKey", ApiRequest.MAX_NAME);
         return store.removeRoom(roomKey).thenApply(removed -> {
             List<String> ids = removed.orElseThrow(() -> new ApiException(404, "There is no such room."));
             ids.forEach(devices::remove);
-            record(call, "removed room " + roomKey + " with " + ids.size() + " devices");
-            return Reply.ok();
+            record(request, "removed room " + roomKey + " with " + ids.size() + " devices");
+            return ApiResponse.ok();
         });
     }
 
     /** Answers with the tunnels of a phone, who is connected, and the caller's own tokens. */
-    private CompletableFuture<Reply> tunnels(Call call) {
-        String deviceId = call.text("deviceId", Call.MAX_NAME);
-        return store.deviceOf(call.session().userId(), deviceId).thenCompose(device -> {
+    private CompletableFuture<ApiResponse> listTunnels(ApiRequest request) {
+        String deviceId = request.text("deviceId", ApiRequest.MAX_NAME);
+        return store.deviceOf(request.session().userId(), deviceId).thenCompose(device -> {
             if (device.isEmpty()) throw new ApiException(404, "There is no such device.");
-            return store.tunnels(deviceId, call.session().tokenHash());
+            return store.tunnels(deviceId, request.session().tokenHash());
         }).thenApply(rows -> {
-            ArrayNode result = Reply.array();
+            ArrayNode result = ApiResponse.array();
             for (DeviceStore.TunnelAccess access : rows) {
                 DeviceStore.TunnelRow row = access.tunnel();
                 Tunnel.Usage usage = tunnels.usage(row);
@@ -204,7 +205,7 @@ public final class UserApi {
                         .put("phoneConnected", usage.phoneConnected()).put("controllers", usage.controllers())
                         .put("listeners", usage.listeners());
             }
-            return Reply.of(result);
+            return ApiResponse.of(result);
         });
     }
 
@@ -215,8 +216,8 @@ public final class UserApi {
         }
     }
 
-    private void record(Call call, String what) {
-        log.info("user {} {}", call.session().userId(), Text.clean(what, 200));
-        events.add(EventLog.Level.INFO, "rooms", what, null, call.session().userId(), null);
+    private void record(ApiRequest request, String what) {
+        log.info("user {} {}", request.session().userId(), TextUtils.clean(what, 200));
+        events.add(EventLog.Level.INFO, "rooms", what, null, request.session().userId(), null);
     }
 }

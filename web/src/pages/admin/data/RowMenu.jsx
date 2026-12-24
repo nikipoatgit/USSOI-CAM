@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import { menuStep } from '../../../core/browse.js'
+import { nextMenuIndex } from '../../../core/browseUtils.js'
 import ui from '../../../ui/ui.module.css'
 import css from './data.module.css'
 
@@ -53,7 +53,7 @@ export default function RowMenu({ x, y, label, items, returnTo, onClose }) {
       return
     }
     const buttons = [...box.current.querySelectorAll('button')]
-    const next = menuStep(event.key, buttons.indexOf(document.activeElement), buttons.length)
+    const next = nextMenuIndex(event.key, buttons.indexOf(document.activeElement), buttons.length)
     if (next === null) return
     event.preventDefault()
     buttons[next].focus()

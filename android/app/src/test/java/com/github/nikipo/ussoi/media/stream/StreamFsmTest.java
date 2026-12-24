@@ -92,7 +92,7 @@ public class StreamFsmTest {
         start("a", false);
         expect(State.STARTING, "open a");
         fsm.opened();
-        expect(State.WAITING_PEER, "a start ok");
+        expect(State.WAITING_FOR_PEER, "a start ok");
         assertEquals(15_000, timerDelay);
         fsm.connected();
         expect(State.LIVE);
@@ -107,12 +107,12 @@ public class StreamFsmTest {
     @Test
     public void openFailureAnswersTheStartAndReleasesBeforeFailed() {
         start("a", false);
-        fsm.fail(MediaException.error(ErrorCode.ERROR_CODE_CAMERA, "x"));
-        expect(State.STOPPING, "open a", "a start CAMERA", "close");
+        fsm.fail(MediaException.error(ErrorCode.ERROR_CODE_CAMERA_ERROR, "x"));
+        expect(State.STOPPING, "open a", "a start CAMERA_ERROR", "close");
         assertNull(fsm.error());
         fsm.closed();
         expect(State.FAILED);
-        assertEquals(ErrorCode.ERROR_CODE_CAMERA, fsm.error().getCode());
+        assertEquals(ErrorCode.ERROR_CODE_CAMERA_ERROR, fsm.error().getCode());
         start("b", false);
         expect(State.STARTING, "open b");
         assertNull(fsm.error());
@@ -179,7 +179,7 @@ public class StreamFsmTest {
     public void takeOverIsDroppedWhenItsBrowserLeavesOrStops() {
         goLive("a");
         start("b", true);
-        fsm.peerGone("b");
+        fsm.peerDisconnected("b");
         fsm.closed();
         expect(State.OFF, "close", "b start INVALID_STATE");
         goLive("a");
@@ -230,9 +230,9 @@ public class StreamFsmTest {
     @Test
     public void onlyTheOwnerLeavingStopsTheStream() {
         goLive("a");
-        fsm.peerGone("b");
+        fsm.peerDisconnected("b");
         expect(State.LIVE);
-        fsm.peerGone("a");
+        fsm.peerDisconnected("a");
         fsm.closed();
         expect(State.OFF, "close");
     }
@@ -243,7 +243,7 @@ public class StreamFsmTest {
         fsm.connected();
         fsm.disconnected();
         fsm.connectionFailed();
-        fsm.fail(MediaException.error(ErrorCode.ERROR_CODE_CAMERA, "x"));
+        fsm.fail(MediaException.error(ErrorCode.ERROR_CODE_CAMERA_ERROR, "x"));
         fsm.closed();
         expect(State.OFF);
         stop("a");

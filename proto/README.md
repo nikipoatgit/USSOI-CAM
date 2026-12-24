@@ -2,6 +2,8 @@
 
 `ussoi/v1/ussoi.proto` defines every control message. This file covers what a schema cannot: sockets, login, packet layout and rules. **Change both in the same commit as the code.** `PROTOCOL_VERSION = 3`. There is no compatibility with 1.x and 2.x.
 
+Names follow the [Buf style guide](https://buf.build/docs/best-practices/style-guide/). Units are part of a name (`_ms`, `_bps`, `_dbm`), a time is `..._at_ms` or `timestamp_ms`, a yes or no reads as one (`is_last`, `has_more`). HTTP paths name the thing first, then the action: `/api/rooms/create`.
+
 Generated code: `android/` and `server/` generate at build time. `web/` commits its output in `src/gen`; run `npm run proto` after a change.
 
 ## Sockets
@@ -9,14 +11,14 @@ Generated code: `android/` and `server/` generate at build time. `web/` commits 
 | Path | Peer | Auth | Payload |
 |---|---|---|---|
 | `/ws/device/control` | phone | `Authorization: Bearer <deviceToken>` | binary frames, one `Envelope` each |
-| `/ws/user?deviceId=` | browser | session cookie | binary frames, one `Envelope` each |
-| `/ws/device/data?tunnelId=` | phone | Bearer | raw serial bytes |
-| `/ws/data?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads. Each user has their own token |
+| `/ws/browser/control?deviceId=` | browser | session cookie | binary frames, one `Envelope` each |
+| `/ws/device/tunnel?tunnelId=` | phone | Bearer | raw serial bytes |
+| `/ws/tunnel?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads. Each user has their own token |
 | `/ws/device/shell?shellId=` | phone | Bearer | binary frames, one `ShellMessage` each, at most 32 KB |
 | `/ws/admin/shell?shellId=` | browser | session cookie of the admin login that opened the shell | the same |
-| `/ws/device/browse?browseId=` | phone | Bearer | binary frames, one `BrowseMessage` each, at most 256 KB |
-| `/ws/admin/browse?browseId=` | browser | session cookie of the admin login that opened it | the same, at most 32 KB from a browser |
-| `/ws/device/download?downloadId=` | phone | Bearer | one `DownloadHead`, then raw bytes, see "Files, messages, notifications and contacts" |
+| `/ws/device/browse?browseSessionId=` | phone | Bearer | binary frames, one `BrowseMessage` each, at most 256 KB |
+| `/ws/admin/browse?browseSessionId=` | browser | session cookie of the admin login that opened it | the same, at most 32 KB from a browser |
+| `/ws/device/download?downloadId=` | phone | Bearer | one `DownloadHeader`, then raw bytes, see "Files, messages, notifications and contacts" |
 
 No video passes through the server. Query parameters may come in any order.
 
@@ -29,7 +31,7 @@ Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone soc
 Video goes another way than control, but both share the phone's radio. So video has to give way:
 
 - The phone sends `LinkProbe` twice a second, never more than one at a time, and the server sends it straight back. The time this takes shows queues that the phone cannot see, such as those in the radio.
-- When the time grows, the phone lowers the video bitrate in steps (60, 35, 20, 10 % of the wanted one) and then, only if the lowest one is still too much, pauses the video. It comes back in the same steps when the link is good again, or when a pause shows that video was not the cause and the link itself is slower than before. `StreamState.link_limit_bps` and `link_paused` tell the operator.
+- When the time grows, the phone lowers the video bitrate in steps (60, 35, 20, 10 % of the wanted one) and then, only if the lowest one is still too much, pauses the video. It comes back in the same steps when the link is good again, or when a pause shows that video was not the cause and the link itself is slower than before. `StreamState.link_bitrate_limit_bps` and `paused_by_link` tell the operator.
 - A data channel can stay nearly stopped after heavy loss. If live, unpaused H.264 video shows no picture for 5 s, the browser stops the stream and starts it again. If the phone does not confirm the stop, the browser tries again later.
 - While video is paused and the control connection is lost, it stays paused until the phone is connected again.
 
@@ -48,14 +50,14 @@ The phone listens only while its setup screen is visible and builds `http://<add
 
 ## Encrypted passwords
 
-A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/device/authenticate`, `/api/user/login`, `/api/admin/shell/open`, `/api/admin/browse/open`, `/api/user/rooms/add`, `/api/admin/users/add`, `/api/admin/users/password` and `/api/admin/settings/turn/add`.
+A LAN server has no HTTPS, so every call that carries a password encrypts its body, from phones and browsers alike, also over HTTPS. The server refuses these calls unencrypted: `/api/auth/device`, `/api/auth/login`, `/api/admin/shell/open`, `/api/admin/browse/open`, `/api/rooms/create`, `/api/admin/users/create`, `/api/admin/users/set-password` and `/api/admin/turn-servers/create`.
 
-1. `POST /api/key` returns `{publicKey, challenge}`. The key pair is new for each server process. A challenge works once, for 60 s.
+1. `POST /api/auth/public-key` returns `{publicKey, challenge}`. The key pair is new for each server process. A challenge works once, for 60 s.
 2. The body of the real call is `{sealed}`: base64 of the X-Wing ciphertext (1120 bytes) followed by the AES-256-GCM output with its 16 byte tag. The message inside is the JSON of the call's fields and `challenge`.
 
 - X-Wing joins X25519 and ML-KEM-768, so a recorded login stays closed also to a later quantum computer.
 - Key (32 bytes) and nonce (12 bytes), in this order: HKDF-SHA256 of the X-Wing secret, no salt, info `USSOI sealed box v1`.
-- Additional data: the API path as the server sees it, for example `/api/user/login`.
+- Additional data: the API path as the server sees it, for example `/api/auth/login`.
 - A message that cannot be opened, and a used or expired challenge, are a `503`: get a new key and try again.
 - `sealed-box-test.properties` is one message that the tests of all three sides open. Its seed is no real key.
 
@@ -67,12 +69,12 @@ The server sends TURN credentials only for one stream, only to its browser and i
 
 | Receiver | Its public key (1216 bytes) | The box | Additional data |
 |---|---|---|---|
-| browser | `StartStream.ice_key`, a new pair for each `start_stream` | `Ok.sealed_ice` | `ice for browser` |
-| phone | `DeviceHello.ice_key`, a new pair for each control connection | `StartStream.sealed_ice` | `ice for phone ` followed by the `request_id` that the phone sees |
+| browser | `StartStream.ice_public_key`, a new pair for each `start_stream` | `Ok.sealed_ice_servers` | `ice for browser` |
+| phone | `DeviceHello.ice_public_key`, a new pair for each control connection | `StartStream.sealed_ice_servers` | `ice for phone ` followed by the `request_id` that the phone sees |
 
 - The box is raw bytes, not base64: X-Wing ciphertext (1120 bytes), then the AES-256-GCM output with its tag. Key, nonce and info are the same as above. Inside is an `IceServers` message. It may be empty, and then has 0 bytes.
 - Every box has its own encapsulation. Private keys stay in memory and are forgotten with the stream request or the connection.
-- The server takes `ice_key` out of `DeviceHello` before it stores or passes it on. In `StartStream` it removes whatever the browser put into `sealed_ice`, and the phone gets neither `turn_server` nor the browser's `ice_key`.
+- The server takes `ice_public_key` out of `DeviceHello` before it stores or passes it on. In `StartStream` it removes whatever the browser put into `sealed_ice_servers`, and the phone gets neither `turn_selection` nor the browser's `ice_public_key`.
 - A phone that cannot open its box answers with an error and does not start. A browser that cannot open its box stops the stream.
 - `sealed-ice-test.properties` holds one box for each receiver, for the tests of all three sides.
 
@@ -80,31 +82,31 @@ The limits are those above. On plain HTTP somebody who copies the cookie or the 
 
 ## Phone login (HTTP, JSON)
 
-`POST /api/device/authenticate` with `{protocolVersion, sealed}` returns `{deviceToken, deviceId}`. Inside `sealed`: `{roomId, roomPwd, deviceId, deviceName, appVersion, androidId?, challenge}`. The version stays outside so that it can be checked first.
+`POST /api/auth/device` with `{protocolVersion, sealed}` returns `{deviceToken, deviceId}`. Inside `sealed`: `{roomId, roomPassword, deviceId, deviceName, appVersion, androidId?, challenge}`. The version stays outside so that it can be checked first.
 
 `deviceId` is a UUID the phone creates once and keeps, so a phone is the same device after every restart. A new install creates a new one. `androidId` is `Settings.Secure.ANDROID_ID`, which usually stays the same then and changes with a factory reset. It is only a hint that shows admins which entries are the same phone: it never identifies a phone or gives access, because anyone can send any. Errors: `401 {error}` wrong room or password, or the phone belongs to another room (do not retry), `426 {error}` wrong protocol version (do not retry), `429` and `5xx` (retry with backoff and a new challenge).
 
 ## Request rules
 
-- Every `Request` gets exactly one `Response` with the same `request_id`, sent only to the browser that asked. The server answers itself with `UNAUTHORIZED`, `INVALID_ARGUMENT`, `NOT_FOUND`, `BUSY`, `DEVICE_OFFLINE`, or `TIMEOUT` after 10 s.
-- `Ok` means the work is done, not only accepted. For `start_stream` it means the phone is in `WAITING_PEER`.
+- Every `Request` gets exactly one `Response` with the same `request_id`, sent only to the browser that asked. The server answers itself with `FORBIDDEN`, `INVALID_ARGUMENT`, `NOT_FOUND`, `BUSY`, `DEVICE_OFFLINE`, or `TIMEOUT` after 10 s.
+- `Ok` means the work is done, not only accepted. For `start_stream` it means the phone is in `WAITING_FOR_PEER`.
 - State is never inferred from a response. Browsers draw `DeviceState`, which the phone sends as a full snapshot on every change. The server keeps the last `DeviceHello` and `DeviceState` and gives them to each new browser in `ServerHello`.
-- Viewers may send only `get_info`. All other requests and all `Signal` messages need operator or admin.
-- Only one `get_info` at a time goes to the phone, and its answer is for everyone who asked meanwhile. Each user may have 8 commands and 8 `get_info` waiting, and a phone 64 commands; more get `BUSY`.
+- Viewers may send only `get_device_info`. All other requests and all `Signal` messages need operator or admin.
+- Only one `get_device_info` at a time goes to the phone, and its answer is for everyone who asked meanwhile. Each user may have 8 commands and 8 `get_device_info` waiting, and a phone 64 commands; more get `BUSY`.
 - A browser's message may have 64 KB, a phone's 1 MB. A larger one closes the socket.
 - `request_id` appears in the logs of all three sides.
 
 ## Streaming, both modes
 
-1. Browser sends `start_stream` with its choice of TURN server. The server adds the phone's ICE servers. Phone goes `OFF -> STARTING -> WAITING_PEER` and answers `Ok`, to which the server adds the browser's ICE servers.
+1. Browser sends `start_stream` with its choice of TURN server. The server adds the phone's ICE servers. Phone goes `OFF -> STARTING -> WAITING_FOR_PEER` and answers `Ok`, to which the server adds the browser's ICE servers.
 2. Browser sends `offer_sdp`; phone sends `answer_sdp`; both trickle ICE. Phone goes `LIVE` when connected.
 3. The browser that started it owns the stream (`owner_peer_id`). Another operator gets `BUSY` until it stops; an admin may set `take_over`; the server clears that field for anyone else.
 4. No connection within 15 s, or ICE `failed`, ends in `FAILED` with `NO_UDP_PATH`. There is **no fallback** through the server. `disconnected` gets 10 s to recover.
-5. `PeerGone` from the owner stops the stream. Recording is never affected by stream or network events.
+5. `PeerDisconnected` from the owner stops the stream. Recording is never affected by stream or network events.
 
 ### ICE servers
 
-Only admins add STUN and TURN servers, in the web UI or the config file. `ServerHello.turn_servers` gives operators and admins their ids and names, and the server repeats `ServerHello` to browsers when the list changes; that does not disturb a running stream. `start_stream` names the choice in `turn_server`:
+Only admins add STUN and TURN servers, in the web UI or the config file. `ServerHello.turn_servers` gives operators and admins their ids and names, and the server repeats `ServerHello` to browsers when the list changes; that does not disturb a running stream. `start_stream` names the choice in `turn_selection`:
 
 | Value | ICE servers of this stream |
 |---|---|
@@ -115,7 +117,7 @@ Only admins add STUN and TURN servers, in the web UI or the config file. `Server
 | `config,3,7` | Several of them, with commas between |
 
 - TURN is a way out, not a detour: with every choice a direct path is used when there is one.
-- An empty value or a missing or unusable `ice_key` is an `INVALID_ARGUMENT`. An id that does not exist, or no longer, is a `NOT_FOUND`, also when others in the list exist. The server never uses another choice instead. Ids are not used again.
+- An empty value or a missing or unusable `ice_public_key` is an `INVALID_ARGUMENT`. An id that does not exist, or no longer, is a `NOT_FOUND`, also when others in the list exist. The server never uses another choice instead. Ids are not used again.
 - Browser and phone get the same list. A stream that starts again by itself sends a new `start_stream` with the same choice and gets new credentials.
 - Credentials made from a shared secret last 12 h; the secret itself never leaves the server. A stream may run longer, but if its network changes after that, it may have to be started again. A fixed user name and password stay valid for everyone who once got them, so prefer a long random shared secret.
 
@@ -153,7 +155,7 @@ The browser creates one data channel, label `video`, `ordered:false, maxRetransm
 An admin can run commands on a phone whose user has turned on *Allow remote shell*. It is off by default. The shell has the rights of the app, not more.
 
 1. The browser calls `/api/admin/shell/open` with `{deviceId, password}`, always sealed. The password is the admin's own and is asked for each shell, because on plain HTTP a copied cookie must not be enough.
-2. The server sends `open_shell` with a new id to the phone. Only the server sends it; from a browser it gets `UNAUTHORIZED`.
+2. The server sends `open_shell` with a new id to the phone. Only the server sends it; from a browser it gets `FORBIDDEN`.
 3. The phone checks its setting, starts the shell, opens `/ws/device/shell`, and only then answers `Ok`. Otherwise it answers with the reason. The call returns `{shellId}`.
 4. The browser opens `/ws/admin/shell`. Both sockets must be there within 20 s of the request.
 
@@ -172,13 +174,13 @@ An admin can look at these on a phone and download files and folders. Nothing ca
 
 **Opening**
 
-1. The browser calls `/api/admin/browse/open` with `{deviceId, password}`, always sealed, for the reason given under "Remote shell". The password is asked once and holds until the page is closed. An id is also good for `/api/admin/browse/saved` as long as the login lasts.
-2. The server sends `open_browse` with a new id to the phone. Only the server sends it; from a browser it gets `UNAUTHORIZED`, and so does `open_download`.
-3. The phone refuses with `PERMISSION` if all four switches are off. Otherwise it opens `/ws/device/browse` and only then answers `Ok`. The call returns `{browseId, problem}`. If the phone is offline or refused, `problem` says why, and the id is good only for what is saved.
+1. The browser calls `/api/admin/browse/open` with `{deviceId, password}`, always sealed, for the reason given under "Remote shell". The password is asked once and holds until the page is closed. An id is also good for `/api/admin/browse/saved-data` as long as the login lasts.
+2. The server sends `open_browse_session` with a new id to the phone. Only the server sends it; from a browser it gets `FORBIDDEN`, and so does `open_download`.
+3. The phone refuses with `ANDROID_PERMISSION` if all four switches are off. Otherwise it opens `/ws/device/browse` and only then answers `Ok`. The call returns `{browseSessionId, unavailableReason}`. If the phone is offline or refused, `unavailableReason` says why, and the id is good only for what is saved.
 4. The browser opens `/ws/admin/browse`. Both sockets must be there within 20 s of the request.
 
-- The phone's first message is `access`, which it sends again whenever a switch or an Android permission changes. A request for something not `READY` gets an error `PERMISSION`.
-- The phone answers requests one after the other. Long lists come in several replies, each with at most 200 entries, the last one marked `last`. A new `list_folder` ends an older one that is still running, whose last reply then has no entries. At most 16 requests may wait; more get `BUSY`.
+- The phone's first message is `access`, which it sends again whenever a switch or an Android permission changes. A request for something not `READY` gets an error `ANDROID_PERMISSION`.
+- The phone answers requests one after the other. Long lists come in several responses, each with at most 200 entries, the last one marked `is_last`. A new `list_folder` ends an older one that is still running, whose last response then has no entries. At most 16 requests may wait; more get `BUSY`.
 - An id works once, for one phone and one login. One at a time per phone: a new one ends the old with `4409`.
 - It ends when either socket closes, the login ends, or the phone loses its control connection.
 - The server logs who opened it, the first time each of the four is looked at, and every download with its path.
@@ -194,15 +196,15 @@ An admin can look at these on a phone and download files and folders. Nothing ca
 
 The server reads the answers of the phone on their way to the browser and saves them: folder lists, contacts and conversations as they were last, and every message and notification, also those later deleted on the phone. The phone sends nothing by itself while nobody looks. The browser shows what is saved first and then asks the phone for the rest:
 
-- Folders, contacts, conversations: the request carries `known`, the fingerprint of the saved list. If it still fits, the phone answers `unchanged` without the list. Only a finished list has a fingerprint, and only such a list is saved.
-- Messages: `sync_messages` gives up to 500 after the last saved one, oldest first; while `more` is set the browser asks again. If that message is no longer on the phone, later ones are found by date, because some phones use an id again. The server therefore keeps messages apart by id and time.
-- Notifications: `list_notifications` gives those after the last saved id. `showing_ids` names all that are still on the phone; the server marks the others as dismissed.
+- Folders, contacts, conversations: the request carries `known_fingerprint`, the fingerprint of the saved list. If it still fits, the phone answers `unchanged` without the list. Only a finished list has a fingerprint, and only such a list is saved.
+- Messages: `sync_messages` gives up to 500 after the last saved one, oldest first; while `has_more` is set the browser asks again. If that message is no longer on the phone, later ones are found by date, because some phones use an id again. The server therefore keeps messages apart by id and time.
+- Notifications: `list_notifications` gives those after the last saved id. `active_ids` names all that are still on the phone; the server marks the others as dismissed.
 
 **Downloads**
 
-1. The browser calls `/api/admin/browse/download` with `{browseId, path}`. The server sends `open_download` to the phone.
-2. The phone opens `/ws/device/download`, sends `DownloadHead`, and answers `Ok`, or an error. The call returns `{downloadId}`.
-3. The browser opens `GET /api/admin/browse/file?downloadId=` as an ordinary download, with the same login, within 20 s. The id works once.
+1. The browser calls `/api/admin/browse/start-download` with `{browseSessionId, path}`. The server sends `open_download` to the phone.
+2. The phone opens `/ws/device/download`, sends `DownloadHeader`, and answers `Ok`, or an error. The call returns `{downloadId}`.
+3. The browser opens `GET /api/admin/browse/download-file?downloadId=` as an ordinary download, with the same login, within 20 s. The id works once.
 4. After the head every frame is raw bytes, at most 64 KB. **An empty frame means complete.** If the socket closes before it, the download has failed: the server then breaks off the HTTP answer, so that the browser does not take half a file for a whole one.
 
 - Downloads are not stored on the server. While the browser is slow, the server does not read from the phone, and the phone does not read the file.

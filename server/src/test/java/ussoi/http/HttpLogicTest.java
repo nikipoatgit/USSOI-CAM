@@ -34,11 +34,11 @@ class HttpLogicTest {
                 "X-Forwarded-For", "6.6.6.6, 7.7.7.7");
         InetSocketAddress local = new InetSocketAddress("127.0.0.1", 1);
         InetSocketAddress remote = new InetSocketAddress("8.8.8.8", 1);
-        assertEquals(new Client("9.9.9.9", true), Client.of(local, false, r, Proxy.CLOUDFLARE));
-        assertEquals(new Client("127.0.0.1", false), Client.of(local, false, r, Proxy.NONE));
-        assertEquals(new Client("7.7.7.7", true), Client.of(local, false, r, Proxy.FORWARDED));
-        assertEquals("127.0.0.1", Client.of(local, false, request(), Proxy.FORWARDED).address());
-        assertEquals(new Client("8.8.8.8", false), Client.of(remote, false, r, Proxy.CLOUDFLARE));
+        assertEquals(new ClientInfo("9.9.9.9", true), ClientInfo.of(local, false, r, Proxy.CLOUDFLARE));
+        assertEquals(new ClientInfo("127.0.0.1", false), ClientInfo.of(local, false, r, Proxy.NONE));
+        assertEquals(new ClientInfo("7.7.7.7", true), ClientInfo.of(local, false, r, Proxy.FORWARDED));
+        assertEquals("127.0.0.1", ClientInfo.of(local, false, request(), Proxy.FORWARDED).address());
+        assertEquals(new ClientInfo("8.8.8.8", false), ClientInfo.of(remote, false, r, Proxy.CLOUDFLARE));
     }
 
     @Test
@@ -52,14 +52,14 @@ class HttpLogicTest {
 
     @Test
     void originMustMatchHost() {
-        assertTrue(Client.sameOrigin(request("Host", "gs.example.com")));
-        assertTrue(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "https://gs.example.com")));
-        assertTrue(Client.sameOrigin(request("Host", "gs.example.com:443", "Origin", "https://GS.example.com")));
-        assertTrue(Client.sameOrigin(request("Host", "10.0.0.5:8080", "Origin", "http://10.0.0.5:8080")));
-        assertFalse(Client.sameOrigin(request("Host", "10.0.0.5:8080", "Origin", "http://10.0.0.5:3000")));
-        assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "https://evil.example")));
-        assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "null")));
-        assertFalse(Client.sameOrigin(request("Host", "gs.example.com", "Origin", "//gs.example.com")));
+        assertTrue(ClientInfo.sameOrigin(request("Host", "gs.example.com")));
+        assertTrue(ClientInfo.sameOrigin(request("Host", "gs.example.com", "Origin", "https://gs.example.com")));
+        assertTrue(ClientInfo.sameOrigin(request("Host", "gs.example.com:443", "Origin", "https://GS.example.com")));
+        assertTrue(ClientInfo.sameOrigin(request("Host", "10.0.0.5:8080", "Origin", "http://10.0.0.5:8080")));
+        assertFalse(ClientInfo.sameOrigin(request("Host", "10.0.0.5:8080", "Origin", "http://10.0.0.5:3000")));
+        assertFalse(ClientInfo.sameOrigin(request("Host", "gs.example.com", "Origin", "https://evil.example")));
+        assertFalse(ClientInfo.sameOrigin(request("Host", "gs.example.com", "Origin", "null")));
+        assertFalse(ClientInfo.sameOrigin(request("Host", "gs.example.com", "Origin", "//gs.example.com")));
     }
 
     @Test

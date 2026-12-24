@@ -1,7 +1,7 @@
 package ussoi.http;
 
 /**
- * Ends a call with a status and a message for the user. {@link Routes} turns it into a JSON error. It has no stack
+ * Ends a request with a status and a message for the user. {@link Routes} turns it into a JSON error. It has no stack
  * trace, because it is an expected answer and not a fault.
  */
 public final class ApiException extends RuntimeException {

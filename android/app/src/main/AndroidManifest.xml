@@ -99,7 +99,7 @@
             tools:targetApi="27" />
 
         <receiver
-            android:name=".service.StayConnected"
+            android:name=".service.ServiceRestartReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

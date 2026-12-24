@@ -13,7 +13,7 @@ const DAYS = [7, 14, 30, 90, 365]
 
 /** The Settings tab of the ground station. The settings count for all phones, at once. */
 export default function Settings() {
-  const { data, error, reload } = useApi('/api/admin/settings')
+  const { data, error, reload } = useApi('/api/admin/settings/get')
   return (
     <>
       <ErrorText>{error}</ErrorText>
@@ -27,14 +27,14 @@ export default function Settings() {
  * Whether telemetry is logged, and for how long. A change is saved at once. Keeping logs for a shorter time deletes the
  * older ones, so it asks first.
  */
-function LogSettings({ settings: { logTelemetry, keepDays }, reload }) {
+function LogSettings({ settings: { telemetryEnabled, retentionDays }, reload }) {
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const save = async (change) => {
-    if (change.keepDays < keepDays && !window.confirm(`Delete all logs older than ${change.keepDays} days?`)) return
+    if (change.retentionDays < retentionDays && !window.confirm(`Delete all logs older than ${change.retentionDays} days?`)) return
     setBusy(true)
     try {
-      await api('/api/admin/settings/logs', { logTelemetry, keepDays, ...change })
+      await api('/api/admin/settings/update-logging', { telemetryEnabled, retentionDays, ...change })
       setError(null)
       await reload()
     } catch (failure) {
@@ -45,10 +45,10 @@ function LogSettings({ settings: { logTelemetry, keepDays }, reload }) {
   return (
     <section className={ui.form}>
       <h2>Logs</h2>
-      <Check label="Log telemetry of all phones" checked={logTelemetry} disabled={busy} onChange={(on) => save({ logTelemetry: on })} />
+      <Check label="Log telemetry of all phones" checked={telemetryEnabled} disabled={busy} onChange={(on) => save({ telemetryEnabled: on })} />
       <Field label="Keep logs for">
-        <select value={keepDays} disabled={busy} onChange={(event) => save({ keepDays: Number(event.target.value) })}>
-          {[...new Set([...DAYS, keepDays])]
+        <select value={retentionDays} disabled={busy} onChange={(event) => save({ retentionDays: Number(event.target.value) })}>
+          {[...new Set([...DAYS, retentionDays])]
             .sort((a, b) => a - b)
             .map((days) => (
               <option key={days} value={days}>
@@ -74,7 +74,7 @@ const loginOf = ({ id, urls, sharedSecret }) => {
 
 /** The list of STUN and TURN servers, with the two ways to add one. Passwords are never shown. */
 function TurnServers({ servers, reload }) {
-  const { remove, removeError } = useRemove('/api/admin/settings/turn/remove', reload)
+  const { remove, removeError } = useRemove('/api/admin/turn-servers/delete', reload)
   const [Adding, setAdding] = useState(null) // the open form
   return (
     <section className={ui.section}>
@@ -111,7 +111,7 @@ function TurnServers({ servers, reload }) {
   )
 }
 
-const ADD = '/api/admin/settings/turn/add'
+const ADD = '/api/admin/turn-servers/create'
 
 /**
  * The form that takes the JSON of a provider. It adds one server for each login in it, with a number after the name.

@@ -4,8 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ussoi.auth.Role;
 import ussoi.db.DeviceStore.Enrollment;
-import ussoi.db.SettingsStore.Adding;
-import ussoi.db.SettingsStore.Turn;
+import ussoi.db.SettingsStore.AddResult;
+import ussoi.db.SettingsStore.TurnServerConfig;
 import ussoi.db.UserStore.User;
 import ussoi.v1.Notification;
 import ussoi.v1.NotificationList;
@@ -81,7 +81,7 @@ class DatabaseTest {
             SettingsStore settings = settings(db);
             EventLog events = new EventLog(db, settings);
             events.add(EventLog.Level.INFO, "test", "new", null, null, null);
-            long old = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(SettingsStore.DEFAULT_LOGS.keepDays()) - TimeUnit.MINUTES.toMillis(1);
+            long old = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(SettingsStore.DEFAULT_LOG_SETTINGS.retentionDays()) - TimeUnit.MINUTES.toMillis(1);
             db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message) VALUES(?,'INFO','test','old')", old)).join();
             events.prune();
             assertEquals(List.of("new"),
@@ -112,7 +112,7 @@ class DatabaseTest {
             db.call(c -> null).join();
             db.call(c -> null).join();
             assertEquals(3, log.read("d", 0, now, 100).join().size());
-            settings.setLogs(new SettingsStore.Logs(false, 7)).join();
+            settings.setLogSettings(new SettingsStore.LogSettings(false, 7)).join();
             log.add("d", now, Telemetry.getDefaultInstance());
             log.prune();
             db.call(c -> null).join();
@@ -120,7 +120,7 @@ class DatabaseTest {
             assertEquals(2, log.read("d", 0, now + 1, 100).join().size());
             SettingsStore reopened = settings(db);
             reopened.load();
-            assertEquals(new SettingsStore.Logs(false, 7), reopened.logs());
+            assertEquals(new SettingsStore.LogSettings(false, 7), reopened.logSettings());
 
             store.removeDevice("d").join();
             assertTrue(log.read("d", 0, now, 100).join().isEmpty());
@@ -137,11 +137,11 @@ class DatabaseTest {
             store.enroll("z-first", room, "Phone", "t1", "a").join();
             store.enroll("other", room, "Phone", "t2", null).join();
             store.enroll("old app", room, "Phone", "t3", null).join();
-            assertEquals(Map.of(), store.reinstalled().join(), "unknown ids are not the same phone");
+            assertEquals(Map.of(), store.replacedDevices().join(), "unknown ids are not the same phone");
             store.enroll("b-second", room, "Phone", "t4", "a").join();
             store.enroll("a-third", room, "Phone", "t5", "a").join();
             store.enroll("z-first", room, "Phone", "t6", null).join();
-            assertEquals(Map.of("z-first", "a-third", "b-second", "a-third"), store.reinstalled().join());
+            assertEquals(Map.of("z-first", "a-third", "b-second", "a-third"), store.replacedDevices().join());
         }
     }
 
@@ -158,12 +158,12 @@ class DatabaseTest {
             log.add("d", 42_001, Telemetry.getDefaultInstance());
             log.add("d", 44_001, located(44_001, 10.001));
             log.add("d", 46_001, located(44_001, 10.001));
-            TelemetryLog.Path all = log.path("d", 0, 100_000, 100).join();
-            assertEquals(List.of(1L, 30_001L, 40_001L, 44_001L), all.places().stream().map(TelemetryLog.Place::at).toList());
-            assertEquals(46_002, all.next());
-            assertFalse(all.more());
-            assertTrue(log.path("d", 0, 100_000, 3).join().more());
-            assertEquals(new TelemetryLog.Path(List.of(), 90_000, false), log.path("d", 90_000, 100_000, 3).join());
+            TelemetryLog.LocationHistory all = log.locations("d", 0, 100_000, 100).join();
+            assertEquals(List.of(1L, 30_001L, 40_001L, 44_001L), all.locations().stream().map(TelemetryLog.LocationPoint::timestamp).toList());
+            assertEquals(46_002, all.nextFrom());
+            assertFalse(all.hasMore());
+            assertTrue(log.locations("d", 0, 100_000, 3).join().hasMore());
+            assertEquals(new TelemetryLog.LocationHistory(List.of(), 90_000, false), log.locations("d", 90_000, 100_000, 3).join());
         }
     }
 
@@ -185,11 +185,11 @@ class DatabaseTest {
             db.open(dir);
             SettingsStore settings = settings(db);
             settings.load();
-            assertEquals(new SettingsStore.Logs(false, 30), settings.logs());
-            assertEquals(List.of(new Turn(2, "TURN 2", List.of("turn:a"), "joe", "p"), new Turn(7, "TURN 7", List.of("turn:b"), "", "s")),
+            assertEquals(new SettingsStore.LogSettings(false, 30), settings.logSettings());
+            assertEquals(List.of(new TurnServerConfig(2, "TURN 2", List.of("turn:a"), "joe", "p"), new TurnServerConfig(7, "TURN 7", List.of("turn:b"), "", "s")),
                     settings.turnServers().join());
             assertEquals("TURN 7", settings.removeTurnServer(7).join().orElseThrow());
-            assertEquals(Adding.DONE, settings.addTurnServers(List.of(new Turn(0, "new", List.of("turn:c"), "", "s")), 5).join());
+            assertEquals(AddResult.DONE, settings.addTurnServers(List.of(new TurnServerConfig(0, "new", List.of("turn:c"), "", "s")), 5).join());
             assertEquals(8, settings.turnServers().join().getLast().id(), "a removed id is not used again");
         }
     }
@@ -203,18 +203,18 @@ class DatabaseTest {
             SettingsStore other = new SettingsStore(db, 2);
             assertEquals(1, db.currentWorkspace().join());
 
-            assertEquals(Adding.DONE, mine.addTurnServers(List.of(new Turn(0, "Home", List.of("turn:a"), "", "s")), 1).join());
-            assertEquals(Adding.NAME_TAKEN, mine.addTurnServers(List.of(new Turn(0, "hOME", List.of("turn:b"), "", "s")), 5).join());
-            assertEquals(Adding.TOO_MANY, mine.addTurnServers(List.of(new Turn(0, "Two", List.of("turn:b"), "", "s")), 1).join());
+            assertEquals(AddResult.DONE, mine.addTurnServers(List.of(new TurnServerConfig(0, "Home", List.of("turn:a"), "", "s")), 1).join());
+            assertEquals(AddResult.NAME_TAKEN, mine.addTurnServers(List.of(new TurnServerConfig(0, "hOME", List.of("turn:b"), "", "s")), 5).join());
+            assertEquals(AddResult.TOO_MANY, mine.addTurnServers(List.of(new TurnServerConfig(0, "Two", List.of("turn:b"), "", "s")), 1).join());
             assertTrue(other.turnServers().join().isEmpty());
-            assertEquals(Adding.DONE, other.addTurnServers(List.of(new Turn(0, "Home", List.of("turn:c"), "", "s")), 1).join());
+            assertEquals(AddResult.DONE, other.addTurnServers(List.of(new TurnServerConfig(0, "Home", List.of("turn:c"), "", "s")), 1).join());
             assertTrue(other.removeTurnServer(mine.turnServers().join().getFirst().id()).join().isEmpty());
             assertEquals(1, mine.turnServers().join().size());
 
-            other.setLogs(new SettingsStore.Logs(false, 3)).join();
-            mine.setLogs(new SettingsStore.Logs(true, 5)).join();
+            other.setLogSettings(new SettingsStore.LogSettings(false, 3)).join();
+            mine.setLogSettings(new SettingsStore.LogSettings(true, 5)).join();
             other.load();
-            assertEquals(new SettingsStore.Logs(false, 3), other.logs());
+            assertEquals(new SettingsStore.LogSettings(false, 3), other.logSettings());
         }
     }
 
@@ -227,7 +227,7 @@ class DatabaseTest {
         try (Database db = new Database()) {
             db.open(dir);
             SettingsStore settings = settings(db);
-            settings.addTurnServers(List.of(new Turn(0, "a", List.of("turn:a"), "joe", "relay-password-1")), 5).join();
+            settings.addTurnServers(List.of(new TurnServerConfig(0, "a", List.of("turn:a"), "joe", "relay-password-1")), 5).join();
             assertTrue(anyFileContains(dir, "relay-password-1"));
             settings.removeTurnServer(settings.turnServers().join().getFirst().id()).join();
             assertFalse(anyFileContains(dir, "relay-password-1"));
@@ -295,14 +295,14 @@ class DatabaseTest {
             assertEquals(0, count(db, "SELECT freelist_count FROM pragma_freelist_count"), "the freed space is given back");
 
             DeviceStore store = new DeviceStore(db);
-            PhoneData saved = new PhoneData(db);
+            SavedDataStore saved = new SavedDataStore(db);
             TelemetryLog log = new TelemetryLog(db, settings(db));
             assertEquals(50, log.read("d1", 0, 9, 9).join().getFirst().telemetry().getBatteryPercent());
             long number = count(db, "SELECT nr FROM device_numbers WHERE device_id='d1'");
             assertEquals(Enrollment.DONE, store.enroll("d1", "k", "One", "t3", null).join());
             assertEquals(number, count(db, "SELECT nr FROM device_numbers WHERE device_id='d1'"), "a new login changes nothing");
             assertEquals(2, log.read("d1", 0, 9, 9).join().size());
-            assertTrue(saved.list("d1", PhoneData.FOLDER, "/a").join().isPresent());
+            assertTrue(saved.list("d1", SavedDataStore.FOLDER, "/a").join().isPresent());
 
             long newest = count(db, "SELECT max(nr) FROM device_numbers");
             for (String phone : List.of("d1", "d2", "empty")) assertTrue(store.removeDevice(phone).join());
@@ -327,22 +327,22 @@ class DatabaseTest {
             DeviceStore store = new DeviceStore(db);
             store.addRoom("r", "Room", "h").join();
             store.enroll("d", key(store, "r"), "Phone", "t", null).join();
-            PhoneData saved = new PhoneData(db);
-            Notification first = Notification.newBuilder().setId(1).setAtMs(5).setShowing(true).build();
-            Notification second = Notification.newBuilder().setId(2).setAtMs(6).setShowing(true).build();
+            SavedDataStore saved = new SavedDataStore(db);
+            Notification first = Notification.newBuilder().setId(1).setTimestampMs(5).setIsActive(true).build();
+            Notification second = Notification.newBuilder().setId(2).setTimestampMs(6).setIsActive(true).build();
             NotificationList both = NotificationList.newBuilder().addNotifications(first).addNotifications(second)
-                    .addShowingIds(1).addShowingIds(2).build();
+                    .addActiveIds(1).addActiveIds(2).build();
             saved.saveNotifications("d", both, true);
             long changes = count(db, "SELECT total_changes()");
             saved.saveNotifications("d", both, true);
             assertEquals(changes, count(db, "SELECT total_changes()"));
 
-            saved.saveNotifications("d", NotificationList.newBuilder().addShowingIds(2).build(), true);
+            saved.saveNotifications("d", NotificationList.newBuilder().addActiveIds(2).build(), true);
             saved.saveNotification("d", second.toBuilder().setTitle("new").build());
-            List<Notification> now = saved.notifications("d", PhoneData.Place.NEWEST, 9).join();
+            List<Notification> now = saved.notifications("d", SavedDataStore.Cursor.NEWEST, 9).join();
             assertEquals(List.of("new", ""), now.stream().map(Notification::getTitle).toList());
-            assertEquals(List.of(true, false), now.stream().map(Notification::getShowing).toList());
-            assertEquals(new PhoneData.Place(6, 2), saved.lastNotification("d").join().orElseThrow());
+            assertEquals(List.of(true, false), now.stream().map(Notification::getIsActive).toList());
+            assertEquals(new SavedDataStore.Cursor(6, 2), saved.lastNotification("d").join().orElseThrow());
         }
     }
 

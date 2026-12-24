@@ -2,8 +2,8 @@ package com.github.nikipo.ussoi.browse;
 
 import java.io.IOException;
 
-import ussoi.v1.BrowseReply;
 import ussoi.v1.BrowseRequest;
+import ussoi.v1.BrowseResponse;
 
 /**
  * Reads what an admin asks for. Called on the thread of the browse session.
@@ -19,11 +19,11 @@ interface BrowseSource {
         /**
          * Sends one part of the answer. Waits while the network is busy.
          *
-         * @param part without its id and its last mark, which are filled in here
-         * @param last true for the final part; nothing may follow it
+         * @param part   without its id and its last mark, which are filled in here
+         * @param isLast true for the final part; nothing may follow it
          * @throws IOException if the connection is lost
          */
-        void send(BrowseReply.Builder part, boolean last) throws IOException, InterruptedException;
+        void send(BrowseResponse.Builder part, boolean isLast) throws IOException, InterruptedException;
     }
 
     /**

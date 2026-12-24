@@ -42,10 +42,10 @@ public final class DeviceDetails {
                 .setManufacturer(Build.MANUFACTURER)
                 .setModel(Build.MODEL)
                 .setAndroidVersion(Build.VERSION.RELEASE)
-                .setSdk(Build.VERSION.SDK_INT)
+                .setSdkVersion(Build.VERSION.SDK_INT)
                 .setProcessor(processor)
                 .addAllAbis(Arrays.asList(Build.SUPPORTED_ABIS))
-                .setCores(Runtime.getRuntime().availableProcessors());
+                .setCpuCoreCount(Runtime.getRuntime().availableProcessors());
         if (telephony != null) {
             if (telephony.getSimOperatorName() != null) out.setSimOperator(telephony.getSimOperatorName());
             out.setSimState(simState(telephony.getSimState()));
@@ -54,7 +54,7 @@ public final class DeviceDetails {
     }
 
     /**
-     * Memory, storage and cells at this moment, as the answer to a {@code get_info} request.
+     * Memory, storage and cells at this moment, as the answer to a {@code get_device_info} request.
      * Reads disks and the radio, so call it on a background thread.
      */
     public static Response info(Context context) {
@@ -67,7 +67,7 @@ public final class DeviceDetails {
         // The first entry is on the internal storage; a volume that is not ready is null.
         for (int i = 1; i < volumes.length; i++) if (volumes[i] != null) addVolume(out, "SD card", volumes[i]);
         addCells(out, context);
-        return Response.newBuilder().setInfo(out).build();
+        return Response.newBuilder().setDeviceInfo(out).build();
     }
 
     /** Adds the size of one storage, or nothing if it cannot be read. */

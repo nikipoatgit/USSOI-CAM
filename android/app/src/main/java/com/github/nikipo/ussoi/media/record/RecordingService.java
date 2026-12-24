@@ -9,7 +9,7 @@ import androidx.documentfile.provider.DocumentFile;
 import com.github.nikipo.ussoi.media.Bitrates;
 import com.github.nikipo.ussoi.media.Completion;
 import com.github.nikipo.ussoi.media.MediaException;
-import com.github.nikipo.ussoi.media.Permissions;
+import com.github.nikipo.ussoi.media.MediaPermissions;
 import com.github.nikipo.ussoi.media.camera.CameraCatalog;
 import com.github.nikipo.ussoi.media.camera.CameraEngine;
 import com.github.nikipo.ussoi.media.camera.CameraPlan;
@@ -102,7 +102,7 @@ public final class RecordingService {
         }
         video = resolved;
         audio = command.getAudio();
-        mode = RecordingName.mode(command.getMode(), plan.highSpeed);
+        mode = RecordingFileName.mode(command.getMode(), plan.highSpeed);
         startedAtMs = 0;
         fsm.start(requestId, reply);
     }
@@ -151,7 +151,7 @@ public final class RecordingService {
 
     private CameraPlan validate(StartRecording command, VideoConfig resolved) throws MediaException {
         Bitrates.requireValid(resolved.getBitrateBps());
-        Permissions.require(context, command.getAudio());
+        MediaPermissions.require(context, command.getAudio());
         return CameraPlan.resolve(streamVideo.get(), resolved, catalog);
     }
 

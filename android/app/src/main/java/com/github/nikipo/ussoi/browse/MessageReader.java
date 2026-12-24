@@ -15,12 +15,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import ussoi.v1.BrowseReply;
+import ussoi.v1.BrowseResponse;
 import ussoi.v1.Conversation;
 import ussoi.v1.ConversationList;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.MessageList;
-import ussoi.v1.Person;
+import ussoi.v1.Participant;
 import ussoi.v1.SyncMessages;
 import ussoi.v1.TextMessage;
 
@@ -32,7 +32,7 @@ final class MessageReader {
 
     /** Messages in one answer to a sync request. */
     private static final int PAGE = 500;
-    /** Longer texts are cut, so that one message always fits into a reply. */
+    /** Longer texts are cut, so that one message always fits into a response. */
     private static final int MAX_CHARS = 20_000;
     /** Not in Android's public list, but on every phone. "simple" gives one row for each conversation. */
     private static final Uri THREADS = Uri.parse("content://mms-sms/conversations?simple=true");
@@ -50,11 +50,12 @@ final class MessageReader {
     /**
      * Sends all conversations that have messages, the latest first.
      *
-     * @param known fingerprint of the list the server has, empty for none
+     * @param knownFingerprint fingerprint of the list the server has, empty for none
      * @throws BrowseException if the phone does not give out its messages
      */
-    void conversations(ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
-        Parts<Conversation> parts = new Parts<>(sink, known, entries -> BrowseReply.newBuilder()
+    void conversations(ByteString knownFingerprint, BrowseSource.Sink sink) throws IOException, InterruptedException {
+        ChunkedListSender<Conversation> sender = new ChunkedListSender<>(sink, knownFingerprint,
+                entries -> BrowseResponse.newBuilder()
                 .setConversations(ConversationList.newBuilder().addAllConversations(entries)));
         Map<String, String> numbers = new HashMap<>();
         try (Cursor rows = query(ADDRESSES, null, null, null, null)) {
@@ -69,23 +70,24 @@ final class MessageReader {
             while (rows.moveToNext()) {
                 if (!sink.isWanted()) return;
                 if (rows.getInt(2) == 0) continue;
-                Conversation.Builder conversation = Conversation.newBuilder().setId(rows.getLong(0)).setAtMs(rows.getLong(1))
+                Conversation.Builder conversation = Conversation.newBuilder().setId(rows.getLong(0)).setTimestampMs(rows.getLong(1))
                         .setSnippet(cut(rows.getString(4))).setUnread(rows.getInt(5) == 0);
-                for (String person : Objects.toString(rows.getString(3), "").trim().split(" ")) {
-                    String number = Objects.toString(numbers.get(person), "");
+                for (String recipientId : Objects.toString(rows.getString(3), "").trim().split(" ")) {
+                    String number = Objects.toString(numbers.get(recipientId), "");
                     if (!number.isEmpty()) {
-                        conversation.addPeople(Person.newBuilder().setNumber(number).setName(contacts.nameOf(number)));
+                        conversation.addParticipants(Participant.newBuilder().setPhoneNumber(number)
+                                .setName(contacts.nameOf(number)));
                     }
                 }
-                parts.add(conversation.build());
+                sender.add(conversation.build());
             }
         }
-        parts.finish();
+        sender.finish();
     }
 
     /**
      * Sends one page of all conversations by id, because new messages get higher ones. Drafts are left out.
-     * The reply says if there are more.
+     * The response says if there are more.
      *
      * @param wanted the last message the server has; id 0 for none
      */
@@ -97,18 +99,20 @@ final class MessageReader {
                 "_id>? AND type<>" + Telephony.Sms.MESSAGE_TYPE_DRAFT,
                 new String[]{Long.toString(startOf(wanted))}, "_id ASC")) {
             while (page.size() < PAGE && rows.moveToNext()) {
-                boolean sent = rows.getInt(2) != Telephony.Sms.MESSAGE_TYPE_INBOX;
-                page.add(TextMessage.newBuilder().setId(rows.getLong(0)).setAtMs(rows.getLong(1)).setSent(sent)
-                        .setText(cut(rows.getString(3))).setNumber(sent ? "" : Objects.toString(rows.getString(4), ""))
+                boolean isOutgoing = rows.getInt(2) != Telephony.Sms.MESSAGE_TYPE_INBOX;
+                page.add(TextMessage.newBuilder().setId(rows.getLong(0)).setTimestampMs(rows.getLong(1))
+                        .setIsOutgoing(isOutgoing)
+                        .setText(cut(rows.getString(3)))
+                        .setSenderNumber(isOutgoing ? "" : Objects.toString(rows.getString(4), ""))
                         .setConversationId(rows.getLong(5)).build());
             }
             more = page.size() == PAGE && rows.moveToNext();
         }
-        boolean newer = more;
-        Parts<TextMessage> parts = new Parts<>(sink, entries -> BrowseReply.newBuilder()
-                .setMessages(MessageList.newBuilder().addAllMessages(entries).setMore(newer)));
-        for (TextMessage message : page) parts.add(message);
-        parts.finish();
+        boolean hasMore = more;
+        ChunkedListSender<TextMessage> sender = new ChunkedListSender<>(sink, entries -> BrowseResponse.newBuilder()
+                .setMessages(MessageList.newBuilder().addAllMessages(entries).setHasMore(hasMore)));
+        for (TextMessage message : page) sender.add(message);
+        sender.finish();
     }
 
     /**
@@ -117,13 +121,14 @@ final class MessageReader {
      */
     private long startOf(SyncMessages wanted) throws BrowseException {
         long id = wanted.getAfterId();
-        String at = Long.toString(wanted.getAfterAtMs());
+        String afterTimestamp = Long.toString(wanted.getAfterTimestampMs());
         if (id == 0) return 0;
         String[] columns = {"_id"};
-        try (Cursor row = query(Telephony.Sms.CONTENT_URI, columns, "_id=? AND date=?", new String[]{Long.toString(id), at}, null)) {
+        try (Cursor row = query(Telephony.Sms.CONTENT_URI, columns, "_id=? AND date=?", new String[]{Long.toString(id), afterTimestamp}, null)) {
             if (row.moveToFirst()) return id;
         }
-        try (Cursor row = query(Telephony.Sms.CONTENT_URI, columns, "date>?", new String[]{at}, "_id ASC")) {
+        try (Cursor row = query(Telephony.Sms.CONTENT_URI, columns, "date>?", new String[]{afterTimestamp},
+                "_id ASC")) {
             return row.moveToFirst() ? Math.min(id, row.getLong(0) - 1) : id;
         }
     }

@@ -24,7 +24,7 @@ final class Outbox {
     private final Predicate<ByteString> connection;
     private final LongSupplier queuedBytes;
     private final Deque<DeviceEvent> unsentEvents = new ArrayDeque<>();
-    private final KeptSignals keptSignals = new KeptSignals();
+    private final SignalReplayBuffer replayBuffer = new SignalReplayBuffer();
 
     /**
      * @param online      whether the control connection is open
@@ -64,25 +64,25 @@ final class Outbox {
     }
 
     /**
-     * Sends the signal now if possible, and keeps it if a new connection needs it, see {@link KeptSignals}.
+     * Sends the signal now if possible, and keeps it if a new connection needs it, see {@link SignalReplayBuffer}.
      *
      * @param peerId the browser it is for
      */
     void sendSignal(String peerId, Signal signal) {
         Envelope.Builder envelope = Envelope.newBuilder().setPeerId(peerId).setSignal(signal);
         boolean now = online.getAsBoolean();
-        keptSignals.add(envelope, now);
+        replayBuffer.add(envelope, now);
         if (now) send(envelope);
     }
 
     /** The peer connection that the kept signals belong to is gone. */
     void forgetSignals() {
-        keptSignals.clear();
+        replayBuffer.clear();
     }
 
     /** Sends what was kept, over a new connection. Call it after the greeting to the server. */
     void sendKept() {
-        keptSignals.takeForNewConnection().forEach(this::send);
+        replayBuffer.takeForNewConnection().forEach(this::send);
         while (!unsentEvents.isEmpty()) send(Envelope.newBuilder().setDeviceEvent(unsentEvents.poll()));
     }
 }

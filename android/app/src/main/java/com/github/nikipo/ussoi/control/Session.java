@@ -4,14 +4,14 @@ import android.content.Context;
 import android.os.SystemClock;
 
 import com.github.nikipo.ussoi.BuildConfig;
-import com.github.nikipo.ussoi.browse.RemoteBrowse;
+import com.github.nikipo.ussoi.browse.BrowseManager;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.media.DefaultMediaController;
 import com.github.nikipo.ussoi.media.MediaController;
 import com.github.nikipo.ussoi.network.NetworkWatcher;
 import com.github.nikipo.ussoi.network.ServerSocket;
-import com.github.nikipo.ussoi.shell.QuietSockets;
-import com.github.nikipo.ussoi.shell.RemoteShell;
+import com.github.nikipo.ussoi.shell.LowPrioritySocketFactory;
+import com.github.nikipo.ussoi.shell.ShellManager;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.storage.StorageFolder;
 import com.github.nikipo.ussoi.system.DeviceDetails;
@@ -72,7 +72,7 @@ public final class Session {
     private final SessionConfig config;
     private final Listener listener;
     private final ControlThread control = new ControlThread();
-    /** For reads that may block, such as those for {@code get_info}. */
+    /** For reads that may block, such as those for {@code get_device_info}. */
     private final ExecutorService slowReads = Executors.newSingleThreadExecutor(r -> new Thread(r, "device-info"));
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -82,13 +82,13 @@ public final class Session {
     private final LoginClient login;
     private final MediaController media;
     private final TunnelManager tunnels;
-    private final RemoteShell shell;
-    private final RemoteBrowse browse;
+    private final ShellManager shell;
+    private final BrowseManager browse;
     private final TelemetryReader telemetry;
     private final NetworkWatcher network;
     private final RequestRouter router;
     private final Outbox outbox;
-    private final LinkGuard linkGuard = new LinkGuard();
+    private final LinkCongestionController congestion = new LinkCongestionController();
 
     /** The last snapshot. Change it only through {@link #updateState}. */
     private DeviceState state = DeviceState.newBuilder()
@@ -98,7 +98,7 @@ public final class Session {
     /** The control socket of the current attempt. {@code null} while there is none. */
     private ServerSocket socket;
     /** Opens the ICE servers that come over this connection. {@code null} while there is none. */
-    private SealedBox.Key iceKey;
+    private SealedBox.Key iceKeyPair;
     private Scheduler.Task retryTimer;
     private Scheduler.Task telemetryTimer;
     private Scheduler.Task linkTimer;
@@ -132,14 +132,15 @@ public final class Session {
         tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,
                 new TunnelEvents());
         state = state.toBuilder().addAllTunnels(tunnels.states()).build();
-        OkHttpClient quietClient = client.newBuilder().socketFactory(new QuietSockets()).build();
-        shell = new RemoteShell(this.context, control, settings::remoteShell,
-                (id, events) -> new ServerSocket(quietClient, config.server.shell(id), fsm.token(), events),
+        OkHttpClient lowPriorityClient = client.newBuilder().socketFactory(new LowPrioritySocketFactory()).build();
+        shell = new ShellManager(this.context, control, settings::remoteShell,
+                (id, events) -> new ServerSocket(lowPriorityClient, config.server.shellUrl(id), fsm.token(), events),
                 this::onShellChanged);
-        OkHttpClient downloadClient = client.newBuilder().socketFactory(new QuietSockets(DOWNLOAD_SEND_BUFFER)).build();
-        browse = new RemoteBrowse(this.context, settings, control, this::isLinkSlow,
-                (id, events) -> new ServerSocket(quietClient, config.server.browse(id), fsm.token(), events),
-                (id, events) -> new ServerSocket(downloadClient, config.server.download(id), fsm.token(), events),
+        OkHttpClient downloadClient = client.newBuilder()
+                .socketFactory(new LowPrioritySocketFactory(DOWNLOAD_SEND_BUFFER)).build();
+        browse = new BrowseManager(this.context, settings, control, this::isLinkSlow,
+                (id, events) -> new ServerSocket(lowPriorityClient, config.server.browseUrl(id), fsm.token(), events),
+                (id, events) -> new ServerSocket(downloadClient, config.server.downloadUrl(id), fsm.token(), events),
                 this::onBrowseChanged);
         router = new RequestRouter(media, tunnels, shell, browse, this::readInfo, this::openIceServers, outbox::send);
         this.reopenTunnels = reopenTunnels;
@@ -180,7 +181,7 @@ public final class Session {
     }
 
     private void onBrowseChanged() {
-        updateState(state.toBuilder().setBrowseOpen(browse.isOpen()).build());
+        updateState(state.toBuilder().setBrowseSessionOpen(browse.isOpen()).build());
     }
 
     /**
@@ -188,7 +189,7 @@ public final class Session {
      * stand in the way of the next one.
      */
     private boolean isLinkSlow() {
-        return !isOnline() || linkGuard.isSlow(SystemClock.elapsedRealtime());
+        return !isOnline() || congestion.isSlow(SystemClock.elapsedRealtime());
     }
 
     /** Reads the details of the phone on {@link #slowReads} and replies on the control thread. */
@@ -231,11 +232,11 @@ public final class Session {
             case SIGNAL:
                 media.onSignal(envelope.getPeerId(), envelope.getSignal());
                 break;
-            case PEER_GONE:
-                media.onPeerGone(envelope.getPeerId());
+            case PEER_DISCONNECTED:
+                media.onPeerDisconnected(envelope.getPeerId());
                 break;
             case LINK_PROBE:
-                linkGuard.answered(envelope.getLinkProbe().getId(), SystemClock.elapsedRealtime());
+                congestion.answered(envelope.getLinkProbe().getId(), SystemClock.elapsedRealtime());
                 break;
             default:
                 AppLog.w("session", "Unexpected message " + envelope.getBodyCase() + " dropped");
@@ -249,9 +250,9 @@ public final class Session {
      */
     private List<IceServer> openIceServers(String requestId, com.google.protobuf.ByteString sealed)
             throws GeneralSecurityException {
-        if (iceKey == null) throw new GeneralSecurityException("Not connected");
+        if (iceKeyPair == null) throw new GeneralSecurityException("Not connected");
         try {
-            return IceServers.parseFrom(iceKey.open("ice for phone " + requestId, sealed.toByteArray()))
+            return IceServers.parseFrom(iceKeyPair.open("ice for phone " + requestId, sealed.toByteArray()))
                     .getServersList();
         } catch (InvalidProtocolBufferException e) {
             throw new GeneralSecurityException("The ICE servers cannot be read");
@@ -264,18 +265,18 @@ public final class Session {
      * starts the regular work. The greeting comes first.
      */
     private void greetServer() {
-        iceKey = new SealedBox.Key();
+        iceKeyPair = new SealedBox.Key();
         outbox.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder()
                 .setAppVersion(BuildConfig.VERSION_NAME)
                 .setIdentity(DeviceDetails.identity(context))
                 .addAllCameras(media.cameras())
-                .setIceKey(com.google.protobuf.ByteString.copyFrom(iceKey.publicKey()))));
+                .setIcePublicKey(com.google.protobuf.ByteString.copyFrom(iceKeyPair.publicKey()))));
         outbox.send(Envelope.newBuilder().setDeviceState(state));
         outbox.sendKept();
         // The first reading always goes out, although the greeting may still be in the queue.
         outbox.send(Envelope.newBuilder().setTelemetry(telemetry.read()));
         telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
-        linkGuard.connected();
+        congestion.connected();
         watchLink();
         tunnels.serverReachable();
         if (reopenTunnels) {
@@ -288,17 +289,17 @@ public final class Session {
     /** Judges the link, adjusts video and the shell to it, sends the next probe and calls itself again. */
     private void watchLink() {
         long now = SystemClock.elapsedRealtime();
-        int share = linkGuard.update(now, state.getStream().getPhase() == StreamState.Phase.PHASE_LIVE);
+        int share = congestion.update(now, state.getStream().getPhase() == StreamState.Phase.PHASE_LIVE);
         if (share != videoShare) {
-            AppLog.i("session", "Link delay " + linkGuard.delayMs(now) + " ms, video share " + share + " %");
+            AppLog.i("session", "Link delay " + congestion.delayMs(now) + " ms, video share " + share + " %");
             videoShare = share;
             media.setVideoShare(share);
         }
-        shell.check(linkGuard.isSlow(now));
-        if (linkGuard.wantsProbe()) {
-            outbox.send(Envelope.newBuilder().setLinkProbe(LinkProbe.newBuilder().setId(linkGuard.nextProbe(now))));
+        shell.check(congestion.isSlow(now));
+        if (congestion.wantsProbe()) {
+            outbox.send(Envelope.newBuilder().setLinkProbe(LinkProbe.newBuilder().setId(congestion.nextProbe(now))));
         }
-        linkTimer = control.after(LinkGuard.TICK_MS, this::watchLink);
+        linkTimer = control.after(LinkCongestionController.TICK_MS, this::watchLink);
     }
 
     private void sendTelemetry() {
@@ -328,7 +329,7 @@ public final class Session {
         tunnels.shutdown(() -> { });
         browse.close();
         // Nobody can control the stream any more, as if its owner had left.
-        media.onPeerGone(state.getStream().getOwnerPeerId());
+        media.onPeerDisconnected(state.getStream().getOwnerPeerId());
     }
 
     /** Returns whether the session stops. */
@@ -399,7 +400,7 @@ public final class Session {
 
         @Override
         public void onStreamState(StreamState stream) {
-            boolean hasPeer = stream.getPhase() == StreamState.Phase.PHASE_WAITING_PEER
+            boolean hasPeer = stream.getPhase() == StreamState.Phase.PHASE_WAITING_FOR_PEER
                     || stream.getPhase() == StreamState.Phase.PHASE_LIVE;
             if (!hasPeer) outbox.forgetSignals();
             updateState(state.toBuilder().setStream(stream).build());
@@ -460,7 +461,7 @@ public final class Session {
 
         @Override
         public void openSocket(int generation, String token) {
-            socket = new ServerSocket(client, config.server.control(), token, new ServerSocket.Listener() {
+            socket = new ServerSocket(client, config.server.controlUrl(), token, new ServerSocket.Listener() {
                 @Override
                 public void onOpen() {
                     control.post(() -> fsm.socketOpened(generation));
@@ -488,7 +489,7 @@ public final class Session {
             // Nobody could see or stop it any more.
             shell.close();
             browse.closeSession();
-            iceKey = null;
+            iceKeyPair = null;
         }
 
         @Override

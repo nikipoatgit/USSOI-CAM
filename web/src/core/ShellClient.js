@@ -1,5 +1,5 @@
 import { ShellMessageSchema } from '../gen/ussoi/v1/ussoi_pb.js'
-import { SideSocket } from './SideSocket.js'
+import { MessageSocket } from './MessageSocket.js'
 
 /** Bytes in one message. Longer input is split. */
 const MAX_CHUNK = 4096
@@ -26,15 +26,15 @@ export class ShellClient {
    * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
    */
   constructor({ url, onOpen, onData, onEnd, createSocket }) {
-    this.#socket = new SideSocket({
+    this.#socket = new MessageSocket({
       url,
       schema: ShellMessageSchema,
       onOpen,
       onEnd,
       createSocket,
-      onMessage: (kind) => {
-        if (kind.case === 'data') onData(kind.value)
-        else if (kind.case === 'exit') this.#socket.end('The shell has ended.')
+      onMessage: (payload) => {
+        if (payload.case === 'data') onData(payload.value)
+        else if (payload.case === 'exit') this.#socket.end('The shell has ended.')
       },
     })
   }

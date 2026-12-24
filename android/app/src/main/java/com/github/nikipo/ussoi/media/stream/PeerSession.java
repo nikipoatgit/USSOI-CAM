@@ -60,8 +60,8 @@ final class PeerSession {
     private final String requestId;
     private final Listener listener;
     private final PeerConnection connection;
-    private final PendingIce<IceCandidate> remoteIce;
-    private final PendingIce<Signal> localIce;
+    private final PendingIceCandidates<IceCandidate> remoteIce;
+    private final PendingIceCandidates<Signal> localIce;
     private boolean closed;
 
     /**
@@ -80,26 +80,26 @@ final class PeerSession {
             throw new MediaException(ErrorCode.ERROR_CODE_INTERNAL,
                     "The video connection could not be created. Check the server's ICE settings.");
         }
-        remoteIce = new PendingIce<>(connection::addIceCandidate);
+        remoteIce = new PendingIceCandidates<>(connection::addIceCandidate);
         // Candidates may be ready before the answer is; the browser gets them in the useful order.
-        localIce = new PendingIce<>(listener::onLocalSignal);
+        localIce = new PendingIceCandidates<>(listener::onLocalSignal);
     }
 
     /** Takes an offer or an ICE candidate from the browser. Other signals are logged and ignored. */
     void onSignal(Signal signal) {
-        switch (signal.getKindCase()) {
+        switch (signal.getPayloadCase()) {
             case OFFER_SDP:
                 applyOffer(signal.getOfferSdp());
                 break;
-            case ICE:
-                ussoi.v1.IceCandidate ice = signal.getIce();
+            case ICE_CANDIDATE:
+                ussoi.v1.IceCandidate ice = signal.getIceCandidate();
                 // Browsers mark the end of gathering with an empty candidate.
                 if (!ice.getCandidate().isEmpty()) {
                     remoteIce.add(new IceCandidate(ice.getSdpMid(), ice.getSdpMlineIndex(), ice.getCandidate()));
                 }
                 break;
             default:
-                MediaLog.w(COMPONENT, requestId, "ignored signal " + signal.getKindCase(), null);
+                MediaLog.w(COMPONENT, requestId, "ignored signal " + signal.getPayloadCase(), null);
         }
     }
 
@@ -220,7 +220,7 @@ final class PeerSession {
 
         @Override
         public void onIceCandidate(IceCandidate candidate) {
-            Signal signal = Signal.newBuilder().setIce(ussoi.v1.IceCandidate.newBuilder()
+            Signal signal = Signal.newBuilder().setIceCandidate(ussoi.v1.IceCandidate.newBuilder()
                     .setCandidate(candidate.sdp)
                     .setSdpMid(candidate.sdpMid == null ? "" : candidate.sdpMid)
                     .setSdpMlineIndex(candidate.sdpMLineIndex)).build();

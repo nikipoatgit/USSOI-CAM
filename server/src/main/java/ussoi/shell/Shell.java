@@ -16,7 +16,7 @@ import java.util.List;
 
 /**
  * One remote shell of a phone. It passes keys and the window size to the phone, and output and the exit to the browser.
- * The lines typed go to the command log, the output does not. {@link ussoi.relay.Relays} creates it for
+ * The lines typed go to the command log, the output does not. {@link ussoi.relay.RelayRegistry} creates it for
  * {@link ussoi.api.ShellApi}.
  */
 public final class Shell extends Relay {
@@ -26,7 +26,7 @@ public final class Shell extends Relay {
     private static final WriteBufferWaterMark BUFFER = new WriteBufferWaterMark(16 * 1024, 64 * 1024);
 
     private final EventLog events;
-    private final TypedLines typed = new TypedLines();
+    private final ShellLineParser typed = new ShellLineParser();
 
     /**
      * Creates the relay for one shell.
@@ -48,7 +48,7 @@ public final class Shell extends Relay {
     protected void fromBrowser(ByteBuf bytes) {
         ShellMessage message = parse(bytes);
         if (message == null) return;
-        switch (message.getKindCase()) {
+        switch (message.getPayloadCase()) {
             case DATA -> {
                 record(message.getData());
                 toPhone(bytes(message));

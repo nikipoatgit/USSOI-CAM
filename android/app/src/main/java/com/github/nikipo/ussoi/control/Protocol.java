@@ -48,7 +48,7 @@ public final class Protocol {
      */
     public static DeviceEvent warning(String component, String requestId, String message) {
         return DeviceEvent.newBuilder()
-                .setAtMs(System.currentTimeMillis())
+                .setTimestampMs(System.currentTimeMillis())
                 .setLevel(DeviceEvent.Level.LEVEL_WARN)
                 .setComponent(component)
                 .setRequestId(requestId)

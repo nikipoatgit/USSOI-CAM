@@ -13,12 +13,12 @@ import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-import ussoi.v1.DownloadHead;
+import ussoi.v1.DownloadHeader;
 import ussoi.v1.ErrorCode;
 
 /**
  * What a download sends: one file as it is, or a folder as a ZIP file that is made on the way.
- * Used once by {@link DownloadRun}, on the thread of the download.
+ * Used once by {@link DownloadSession}, on the thread of the download.
  */
 abstract class DownloadBody implements AutoCloseable {
 
@@ -26,7 +26,7 @@ abstract class DownloadBody implements AutoCloseable {
     private static final int BUFFER = 64 * 1024;
 
     /** Name and size for the browser. The size is missing for a folder, because it is not known before the end. */
-    abstract DownloadHead head();
+    abstract DownloadHeader header();
 
     /**
      * Writes the whole content. Does not close {@code out}.
@@ -49,7 +49,7 @@ abstract class DownloadBody implements AutoCloseable {
         return file.isDirectory() ? new OfFolder(files, file) : new OfFile(files.nameOf(file), file);
     }
 
-    /** One file. Sends as many bytes as it had when it was opened, because the head has already named that size. */
+    /** One file. Sends as many bytes as it had when it was opened, because the header has already named that size. */
     private static final class OfFile extends DownloadBody {
         private final String name;
         private final long size;
@@ -62,13 +62,14 @@ abstract class DownloadBody implements AutoCloseable {
             try {
                 in = new FileInputStream(file);
             } catch (IOException e) {
-                throw new BrowseException(ErrorCode.ERROR_CODE_PERMISSION, "Android does not let apps read this file.");
+                throw new BrowseException(ErrorCode.ERROR_CODE_ANDROID_PERMISSION,
+                        "Android does not let apps read this file.");
             }
         }
 
         @Override
-        DownloadHead head() {
-            return DownloadHead.newBuilder().setName(name).setSizeBytes(size).build();
+        DownloadHeader header() {
+            return DownloadHeader.newBuilder().setFileName(name).setSizeBytes(size).build();
         }
 
         @Override
@@ -129,7 +130,7 @@ abstract class DownloadBody implements AutoCloseable {
 
         OfFolder(SharedFiles files, File top) throws BrowseException {
             if (top.list() == null) {
-                throw new BrowseException(ErrorCode.ERROR_CODE_PERMISSION, "Android does not let apps read this folder.");
+                throw new BrowseException(ErrorCode.ERROR_CODE_ANDROID_PERMISSION, "Android does not let apps read this folder.");
             }
             this.files = files;
             basePaths = files.basePaths();
@@ -138,8 +139,8 @@ abstract class DownloadBody implements AutoCloseable {
         }
 
         @Override
-        DownloadHead head() {
-            return DownloadHead.newBuilder().setName(name + ".zip").build();
+        DownloadHeader header() {
+            return DownloadHeader.newBuilder().setFileName(name + ".zip").build();
         }
 
         @Override

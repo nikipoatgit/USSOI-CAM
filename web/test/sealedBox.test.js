@@ -4,7 +4,7 @@ import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { ml_kem768_x25519 as xWing } from '@noble/post-quantum/hybrid.js'
 import { describe, expect, it } from 'vitest'
-import { newKeyPair, open as openBox, seal } from '../src/core/sealedBox.js'
+import { newKeyPair, openBox, seal } from '../src/core/sealedBox.js'
 
 // The message that server and Android test too.
 const properties = (name) => Object.fromEntries(readFileSync(new URL(`../../proto/${name}`, import.meta.url), 'utf8')

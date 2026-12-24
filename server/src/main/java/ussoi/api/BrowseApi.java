@@ -2,19 +2,19 @@ package ussoi.api;
 
 import ussoi.auth.Role;
 import ussoi.auth.Tokens;
-import ussoi.browse.Browse;
-import ussoi.browse.Downloads;
-import ussoi.browse.Visits;
+import ussoi.browse.BrowseGrantRegistry;
+import ussoi.browse.BrowseSession;
+import ussoi.browse.DownloadRegistry;
 import ussoi.db.EventLog;
-import ussoi.db.PhoneData;
+import ussoi.db.SavedDataStore;
+import ussoi.device.DeviceRegistry;
 import ussoi.device.DeviceSession;
-import ussoi.device.Devices;
 import ussoi.http.ApiException;
-import ussoi.http.Call;
-import ussoi.http.Reply;
+import ussoi.http.ApiRequest;
+import ussoi.http.ApiResponse;
 import ussoi.http.Routes;
-import ussoi.relay.Relays;
-import ussoi.v1.OpenBrowse;
+import ussoi.relay.RelayRegistry;
+import ussoi.v1.OpenBrowseSession;
 import ussoi.v1.OpenDownload;
 import ussoi.v1.Request;
 
@@ -31,28 +31,29 @@ public final class BrowseApi {
     static final int MAX_PATH = 4096;
 
     private final PasswordCheck check;
-    private final Devices devices;
-    private final Visits visits;
-    private final Relays<Browse> browses;
-    private final Downloads downloads;
+    private final DeviceRegistry devices;
+    private final BrowseGrantRegistry grants;
+    private final RelayRegistry<BrowseSession> browseSessions;
+    private final DownloadRegistry downloads;
     private final SealedRequests sealed;
     private final SavedDataApi savedData;
 
-    public BrowseApi(PasswordCheck check, Devices devices, Visits visits, PhoneData saved, Relays<Browse> browses,
-                     Downloads downloads, EventLog events, SealedRequests sealed) {
+    public BrowseApi(PasswordCheck check, DeviceRegistry devices, BrowseGrantRegistry grants, SavedDataStore saved,
+                     RelayRegistry<BrowseSession> browseSessions, DownloadRegistry downloads, EventLog events,
+                     SealedRequests sealed) {
         this.check = check;
         this.devices = devices;
-        this.visits = visits;
-        this.browses = browses;
+        this.grants = grants;
+        this.browseSessions = browseSessions;
         this.downloads = downloads;
         this.sealed = sealed;
-        savedData = new SavedDataApi(visits, saved, browses, events);
+        savedData = new SavedDataApi(grants, saved, browseSessions, events);
     }
 
     /** Adds the paths of this class and of {@link SavedDataApi} to the table. Called once at the start. */
     public void register(Routes routes) {
         routes.secured(OPEN, Role.ADMIN, sealed.opened(OPEN, this::open));
-        routes.secured("/api/admin/browse/download", Role.ADMIN, this::download);
+        routes.secured("/api/admin/browse/start-download", Role.ADMIN, this::startDownload);
         savedData.register(routes);
     }
 
@@ -60,15 +61,17 @@ public final class BrowseApi {
      * Checks the password and asks the phone to open the browsing. Without the phone the answer has a problem beside
      * the id, which then is good for what is saved.
      */
-    private CompletableFuture<Reply> open(Call call) {
-        return check.phone(call, "the data of a phone").thenCompose(device -> {
+    private CompletableFuture<ApiResponse> open(ApiRequest request) {
+        return check.verifyAndFindPhone(request, "the data of a phone").thenCompose(device -> {
             String id = Tokens.random(24);
-            visits.open(id, device.deviceId(), call.session());
-            Request request = Request.newBuilder().setOpenBrowse(OpenBrowse.newBuilder().setBrowseId(id)).build();
-            return devices.session(device).ask(request, call.session().userId(),
-                    () -> browses.open(id, device.deviceId(), call.session())).thenApply(problem -> {
-                if (problem.isPresent()) browses.cancel(id);
-                return Reply.of(Reply.object().put("browseId", id).put("problem", problem.orElse(null)));
+            grants.open(id, device.deviceId(), request.session());
+            Request command = Request.newBuilder()
+                    .setOpenBrowseSession(OpenBrowseSession.newBuilder().setBrowseSessionId(id)).build();
+            return devices.session(device).sendRequest(command, request.session().userId(),
+                    () -> browseSessions.open(id, device.deviceId(), request.session())).thenApply(problem -> {
+                if (problem.isPresent()) browseSessions.cancel(id);
+                return ApiResponse.of(ApiResponse.object().put("browseSessionId", id)
+                        .put("unavailableReason", problem.orElse(null)));
             });
         });
     }
@@ -77,23 +80,25 @@ public final class BrowseApi {
      * Asks the phone to send a file or folder and answers with the id to fetch it with. The password was given when the
      * browsing was opened, and only the login that did so gets this far.
      */
-    private CompletableFuture<Reply> download(Call call) {
-        String browseId = call.text("browseId", Call.MAX_NAME);
-        String path = call.raw("path", MAX_PATH);
-        String deviceId = browses.ofLogin(browseId, call.session().tokenHash()).map(Browse::deviceId)
+    private CompletableFuture<ApiResponse> startDownload(ApiRequest request) {
+        String browseSessionId = request.text("browseSessionId", ApiRequest.MAX_NAME);
+        String path = request.raw("path", MAX_PATH);
+        String deviceId = browseSessions.ofLogin(browseSessionId, request.session().tokenHash())
+                .map(BrowseSession::deviceId)
                 .orElseThrow(() -> new ApiException(404, "The connection to the phone has ended. Open it again."));
         DeviceSession phone = devices.find(deviceId).orElseThrow(() -> new ApiException(404, "There is no such phone."));
         if (downloads.full()) throw new ApiException(503, "Too many downloads are running. Wait until one has ended.");
         String id = Tokens.random(24);
-        Request request = Request.newBuilder()
+        Request command = Request.newBuilder()
                 .setOpenDownload(OpenDownload.newBuilder().setDownloadId(id).setPath(path)).build();
-        return phone.ask(request, call.session().userId(), () -> downloads.open(id, deviceId, call.session())).thenApply(problem -> {
+        return phone.sendRequest(command, request.session().userId(),
+                () -> downloads.open(id, deviceId, request.session())).thenApply(problem -> {
             if (problem.isPresent()) {
                 downloads.cancel(id);
                 throw new ApiException(409, problem.get());
             }
             downloads.ready(id);
-            return Reply.of(Reply.object().put("downloadId", id));
+            return ApiResponse.of(ApiResponse.object().put("downloadId", id));
         });
     }
 }

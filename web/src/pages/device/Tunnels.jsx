@@ -29,7 +29,7 @@ export default function Tunnels({ model, view, reasons, deviceId }) {
  * 5 seconds, and at once when the phase of a tunnel changes.
  */
 function TunnelsWithTools({ tunnels, model, general, deviceId }) {
-  const { data: routes, error, reload } = useApi('/api/device/tunnels', { body: { deviceId }, everyMs: 5000 })
+  const { data: routes, error, reload } = useApi('/api/tunnels/list', { body: { deviceId }, everyMs: 5000 })
   const phases = tunnels.map((tunnel) => `${tunnel.tunnelId}:${tunnel.phase}`).join()
   const asked = useRef(phases) // useApi asks for the first ones
   useEffect(() => {
@@ -107,7 +107,7 @@ function Tools({ route }) {
 function Address({ label, token, mode }) {
   const input = useRef(null)
   const [copied, setCopied] = useState(false)
-  const url = socketUrl('/ws/data', { token, mode })
+  const url = socketUrl('/ws/tunnel', { token, mode })
   const copy = () => {
     // navigator.clipboard is missing on plain-HTTP pages, so use the older way everywhere.
     input.current.select()

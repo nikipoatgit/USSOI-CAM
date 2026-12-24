@@ -145,7 +145,7 @@ function AccountMenu() {
   const [error, setError] = useState(null)
   const signOut = async () => {
     try {
-      await api('/api/user/logout')
+      await api('/api/auth/logout')
       navigate('/login', { replace: true })
     } catch (failure) {
       if (failure.status === 401) navigate('/login', { replace: true })

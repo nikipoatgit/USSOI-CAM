@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { StreamMode, StreamState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
 import { bytes, megabits } from '../../core/format.js'
-import { readings } from '../../core/telemetry.js'
+import { telemetryRows } from '../../core/telemetry.js'
 import { Button } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
@@ -14,10 +14,10 @@ const MODES = { [StreamMode.WEBRTC]: 'WebRTC', [StreamMode.H264_UDP]: 'H.264 ove
  */
 export default function Details({ model, view, reasons, stats }) {
   const [info, setInfo] = useState(null)
-  const { device, telemetry } = view
-  const id = device?.identity
+  const { deviceHello, telemetry } = view
+  const id = deviceHello?.identity
   const load = useCallback(async () => {
-    const answer = await model.command('Reading the device details', 'getInfo')
+    const answer = await model.command('Reading the device details', 'getDeviceInfo')
     if (answer) setInfo(answer)
   }, [model])
 
@@ -31,7 +31,7 @@ export default function Details({ model, view, reasons, stats }) {
   return (
     <>
       <Rows title="Video" rows={videoRows(view.state?.stream, stats)} />
-      <Rows title="Telemetry" rows={(telemetry ? readings(telemetry) : []).map(({ label, value, alert }) => [label, value, alert])} />
+      <Rows title="Telemetry" rows={(telemetry ? telemetryRows(telemetry) : []).map(({ label, value, alert }) => [label, value, alert])} />
       <Rows
         title="Phone"
         extra={
@@ -41,8 +41,8 @@ export default function Details({ model, view, reasons, stats }) {
         }
         rows={[
           ['Model', id && `${id.manufacturer} ${id.model}`],
-          ['Android', id && `${id.androidVersion} (SDK ${id.sdk})`],
-          ['Processor', id && [id.processor, `${id.cores} cores`, id.abis.join(', ')].filter(Boolean).join(', ')],
+          ['Android', id && `${id.androidVersion} (SDK ${id.sdkVersion})`],
+          ['Processor', id && [id.processor, `${id.cpuCoreCount} cores`, id.abis.join(', ')].filter(Boolean).join(', ')],
           ['SIM', id && [id.simOperator, id.simState].filter(Boolean).join(', ')],
           ['Memory', info && `${bytes(info.ramFreeBytes)} free of ${bytes(info.ramTotalBytes)}`],
           ...(info?.storage ?? []).map((s) => [`${s.label || 'Phone'} storage`, `${bytes(s.freeBytes)} free of ${bytes(s.totalBytes)}`]),
@@ -50,7 +50,7 @@ export default function Details({ model, view, reasons, stats }) {
             `${cell.technology} cell${cell.serving ? ', in use' : ''}`,
             Object.entries(cell.metrics).map(([key, value]) => `${key} ${value}`).join(', '),
           ]),
-          ['App version', device?.appVersion],
+          ['App version', deviceHello?.appVersion],
           ['Server version', view.serverVersion],
         ]}
       />
@@ -62,7 +62,7 @@ export default function Details({ model, view, reasons, stats }) {
  * Rows about the live stream, or none when nothing is live.
  *
  * @param {object} [stream] stream part of the phone's state
- * @param {?object} stats from `useStats`, null when this browser does not play the stream
+ * @param {?object} stats from `useStreamStats`, null when this browser does not play the stream
  * @returns {Array<[string, ?string]>}
  */
 function videoRows(stream, stats) {

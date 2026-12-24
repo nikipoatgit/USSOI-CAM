@@ -6,8 +6,8 @@ import io.netty.channel.ChannelHandlerContext;
 import ussoi.ws.SocketHandler;
 
 /**
- * One WebSocket on a tunnel, of a phone or of a serial tool. {@link ussoi.http.SocketGate} creates it after its checks.
- * The work is done by the {@link Tunnel}.
+ * One WebSocket on a tunnel, of a phone or of a serial tool. {@link ussoi.http.WebSocketUpgradeHandler} creates it
+ * after its checks. The work is done by the {@link Tunnel}.
  */
 public final class TunnelSocket extends SocketHandler {
     /** Who is at the other end: the phone, a serial tool that may write, or one that only reads. */

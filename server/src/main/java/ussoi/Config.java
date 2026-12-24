@@ -147,7 +147,7 @@ public record Config(
     /** The default for lan.name: the host name without its domain, or USSOI if there is no useful one. */
     private static String computerName() {
         try {
-            String name = Text.clean(InetAddress.getLocalHost().getHostName().split("\\.")[0], MAX_LAN_NAME);
+            String name = TextUtils.clean(InetAddress.getLocalHost().getHostName().split("\\.")[0], MAX_LAN_NAME);
             return name.isEmpty() || name.equals("localhost") ? "USSOI" : name;
         } catch (UnknownHostException e) {
             return "USSOI";

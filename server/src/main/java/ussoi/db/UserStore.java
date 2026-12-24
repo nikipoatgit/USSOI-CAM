@@ -14,7 +14,7 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Users and their login sessions. Of session tokens only the hashes are stored.
- * It does not end open connections: the caller does that with {@code OpenLogins} and {@code Tunnels}.
+ * It does not end open connections: the caller does that with {@code LoginSocketRegistry} and {@code TunnelRegistry}.
  */
 public final class UserStore {
     /** A user. createdAt is in ms since 1970. */

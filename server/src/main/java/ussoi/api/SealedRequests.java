@@ -9,8 +9,8 @@ import ussoi.auth.Passwords;
 import ussoi.auth.RateLimiter;
 import ussoi.auth.SealedBox;
 import ussoi.http.ApiException;
-import ussoi.http.Call;
-import ussoi.http.Reply;
+import ussoi.http.ApiRequest;
+import ussoi.http.ApiResponse;
 import ussoi.http.Routes;
 
 import java.io.IOException;
@@ -19,8 +19,8 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Requests that carry a password. They are accepted only encrypted and only once, see proto/README.md.
- * The client first gets the public key and a challenge from {@code /api/key}, then sends its fields as {@code sealed}.
- * The key is made at the start of the server and stored nowhere.
+ * The client first gets the public key and a challenge from {@code /api/auth/public-key}, then sends its fields as
+ * {@code sealed}. The key is made at the start of the server and stored nowhere.
  */
 public final class SealedRequests {
     /** Room for every field at its longest. */
@@ -38,31 +38,31 @@ public final class SealedRequests {
         this.crypto = crypto;
     }
 
-    /** Adds {@code /api/key} to the table. Called once at the start. */
+    /** Adds {@code /api/auth/public-key} to the table. Called once at the start. */
     public void register(Routes routes) {
-        routes.open("/api/key", this::key);
+        routes.open("/api/auth/public-key", this::key);
     }
 
     /** Answers with the public key and a new challenge. At most 60 a minute for each address. */
-    private CompletableFuture<Reply> key(Call call) {
-        if (!keyLimit.tryAcquire(call.client().address())) {
-            log.warn("too many requests for the key from {}", call.client().address());
+    private CompletableFuture<ApiResponse> key(ApiRequest request) {
+        if (!keyLimit.tryAcquire(request.client().address())) {
+            log.warn("too many requests for the key from {}", request.client().address());
             throw new ApiException(429, "Too many attempts. Wait a minute and try again.");
         }
-        return CompletableFuture.completedFuture(Reply.of(Reply.object()
+        return CompletableFuture.completedFuture(ApiResponse.of(ApiResponse.object()
                 .put("publicKey", box.publicKey()).put("challenge", challenges.issue())));
     }
 
     /**
-     * Wraps a handler so that it gets the decrypted fields as the body of its call.
+     * Wraps a handler so that it gets the decrypted fields as the body of its request.
      *
      * @param path the path of the route, which the client has encrypted for: a request does not work on another path
      */
     Routes.Handler opened(String path, Routes.Handler handler) {
-        return call -> {
-            String sealed = call.raw("sealed", MAX_SEALED);
-            return crypto.run(() -> open(path, sealed, call))
-                    .thenCompose(body -> handler.handle(new Call(body, call.session(), call.client())));
+        return request -> {
+            String sealed = request.raw("sealed", MAX_SEALED);
+            return crypto.run(() -> open(path, sealed, request))
+                    .thenCompose(body -> handler.handle(new ApiRequest(body, request.session(), request.client())));
         };
     }
 
@@ -70,7 +70,7 @@ public final class SealedRequests {
      * Decrypts the fields and uses up their challenge. Failures are a 5xx, because a phone does not retry a 4xx, and a
      * restart or a slow login must not stop it.
      */
-    private JsonNode open(String path, String sealed, Call call) {
+    private JsonNode open(String path, String sealed, ApiRequest request) {
         JsonNode body;
         try {
             body = JSON.readTree(box.open(path, sealed));
@@ -78,7 +78,7 @@ public final class SealedRequests {
             throw new ApiException(503, "The server could not decrypt this. It may have just restarted. Try again.");
         }
         if (!challenges.redeem(body.path("challenge").asText())) {
-            log.warn("{} with a used or expired challenge from {}", path, call.client().address());
+            log.warn("{} with a used or expired challenge from {}", path, request.client().address());
             throw new ApiException(503, "This took too long. Try again.");
         }
         return body;

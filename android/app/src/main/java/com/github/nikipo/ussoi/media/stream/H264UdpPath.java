@@ -154,7 +154,7 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     @Override
     public void onEncoderError(String message) {
         media.post(() -> {
-            if (!released) onError.accept(MediaException.error(ErrorCode.ERROR_CODE_ENCODER, message));
+            if (!released) onError.accept(MediaException.error(ErrorCode.ERROR_CODE_ENCODER_ERROR, message));
         });
     }
 

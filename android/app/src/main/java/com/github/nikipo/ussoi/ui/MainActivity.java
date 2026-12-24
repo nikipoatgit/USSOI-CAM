@@ -19,9 +19,9 @@ import com.github.nikipo.ussoi.R;
 import com.github.nikipo.ussoi.control.ConnectionFsm.State;
 import com.github.nikipo.ussoi.control.SessionConfig;
 import com.github.nikipo.ussoi.databinding.ActivityMainBinding;
-import com.github.nikipo.ussoi.network.ServerFinder;
+import com.github.nikipo.ussoi.network.ServerDiscovery;
+import com.github.nikipo.ussoi.service.ServiceRestartReceiver;
 import com.github.nikipo.ussoi.service.SessionStatus;
-import com.github.nikipo.ussoi.service.StayConnected;
 import com.github.nikipo.ussoi.service.UssoiService;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.system.Permissions;
@@ -43,7 +43,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private ActivityMainBinding view;
     private Settings settings;
-    private ServerFinder finder;
+    private ServerDiscovery discovery;
     private ServerPicker picker;
     private StatusView statusView;
     /** Between {@code onStart} and {@code onStop}. The search for servers runs only then. */
@@ -62,7 +62,7 @@ public final class MainActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
         view = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(view.getRoot());
-        Screens.keepClearOfSystemBars(view.getRoot());
+        ScreenUtils.keepClearOfSystemBars(view.getRoot());
         settings = Settings.getOrReset(this);
         startAfterPermissions = state != null && state.getBoolean(START_AFTER_PERMISSIONS);
 
@@ -75,9 +75,9 @@ public final class MainActivity extends AppCompatActivity {
         view.attention.setOnClickListener(v -> openSettings());
         view.startStop.setOnClickListener(v -> onStartStop());
 
-        finder = new ViewModelProvider(this).get(FinderModel.class).finder;
-        finder.servers().observe(this, picker::showFound);
-        finder.onWifi().observe(this, on -> view.searching.setText(on ? R.string.searching : R.string.no_wifi));
+        discovery = new ViewModelProvider(this).get(ServerDiscoveryViewModel.class).discovery;
+        discovery.servers().observe(this, picker::showFound);
+        discovery.onWifi().observe(this, on -> view.searching.setText(on ? R.string.searching : R.string.no_wifi));
         SessionStatus.current().observe(this, this::showStatus);
     }
 
@@ -85,7 +85,7 @@ public final class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         visible = true;
-        if (!UssoiService.isRunning() && StayConnected.isWanted(this)) UssoiService.resume(this);
+        if (!UssoiService.isRunning() && ServiceRestartReceiver.isWanted(this)) UssoiService.resume(this);
         searchIfUseful();
     }
 
@@ -93,13 +93,13 @@ public final class MainActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         visible = false;
-        if (!isChangingConfigurations()) finder.stop();
+        if (!isChangingConfigurations()) discovery.stop();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        Screens.keepScreenOn(this, settings.keepScreenOn());
+        ScreenUtils.keepScreenOn(this, settings.keepScreenOn());
         showAttention();
         // Only a visible app may add the camera, microphone and location to a running service.
         if (running) UssoiService.refresh(this);
@@ -118,7 +118,7 @@ public final class MainActivity extends AppCompatActivity {
         view.setup.setVisibility(running ? View.GONE : View.VISIBLE);
         view.status.setVisibility(running ? View.VISIBLE : View.GONE);
         if (running) statusView.show(status, settings);
-        else Screens.showOrHide(view.stopReason, status.problem);
+        else ScreenUtils.showOrHide(view.stopReason, status.problem);
         view.startStop.setText(running ? R.string.stop : R.string.start);
         view.startStop.setEnabled(status.state != State.STOPPING);
         searchIfUseful();
@@ -126,13 +126,13 @@ public final class MainActivity extends AppCompatActivity {
 
     /** Searches for servers only while the user can see the list. */
     private void searchIfUseful() {
-        if (visible && !running) finder.start();
-        else finder.stop();
+        if (visible && !running) discovery.start();
+        else discovery.stop();
     }
 
     /** Shows how many things need attention, as a link to the settings. */
     private void showAttention() {
-        int count = Needs.of(this).count();
+        int count = SetupIssues.of(this).count();
         view.attention.setText(getResources().getQuantityString(R.plurals.attention, count, count));
         view.attention.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
     }
@@ -179,7 +179,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private static void showMissing(SessionConfig.Missing missing, TextView error, View field) {
-        Screens.showOrHide(error, missing.message);
+        ScreenUtils.showOrHide(error, missing.message);
         field.requestFocus();
         error.post(() -> error.requestRectangleOnScreen(new Rect(0, 0, error.getWidth(),
                 error.getHeight())));
@@ -204,7 +204,7 @@ public final class MainActivity extends AppCompatActivity {
 
     /** Fills a field, saves every change and hides its error while the user types. */
     private static void bind(EditText field, String value, TextView error, Consumer<String> save) {
-        Screens.bind(field, value, text -> {
+        ScreenUtils.bind(field, value, text -> {
             error.setVisibility(View.GONE);
             save.accept(text);
         });

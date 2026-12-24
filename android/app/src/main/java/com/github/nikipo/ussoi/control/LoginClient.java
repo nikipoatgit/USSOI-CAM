@@ -42,7 +42,7 @@ final class LoginClient {
 
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     /** What the login is encrypted for. A server behind a path prefix still sees its own path. */
-    private static final String LOGIN_PATH = "/api/device/authenticate";
+    private static final String LOGIN_PATH = "/api/auth/device";
 
     private final OkHttpClient client;
     private final SessionConfig config;
@@ -90,21 +90,21 @@ final class LoginClient {
 
         /** First step: asks for the server's public key and a challenge. */
         void fetchKey() {
-            post(config.server.key(), new JSONObject(), this::sendCredentials);
+            post(config.server.publicKeyUrl(), new JSONObject(), this::sendCredentials);
         }
 
         /** Second step: sends the encrypted credentials. The challenge in {@code key} works once. */
         private void sendCredentials(JSONObject key) throws JSONException, GeneralSecurityException {
             byte[] secret = new JSONObject()
                     .put("roomId", config.room)
-                    .put("roomPwd", config.password)
+                    .put("roomPassword", config.password)
                     .put("deviceId", config.deviceId)
                     .put("deviceName", config.phoneName)
                     .put("appVersion", BuildConfig.VERSION_NAME)
                     .putOpt("androidId", config.androidId)
                     .put("challenge", key.getString("challenge"))
                     .toString().getBytes(StandardCharsets.UTF_8);
-            post(config.server.login(), new JSONObject()
+            post(config.server.loginUrl(), new JSONObject()
                             .put("protocolVersion", Protocol.VERSION)
                             .put("sealed", SealedBox.seal(key.getString("publicKey"), LOGIN_PATH, secret)),
                     answer -> listener.onToken(answer.getString("deviceToken")));

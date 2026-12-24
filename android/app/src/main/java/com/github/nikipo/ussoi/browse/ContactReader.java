@@ -21,7 +21,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-import ussoi.v1.BrowseReply;
+import ussoi.v1.BrowseResponse;
 import ussoi.v1.Contact;
 import ussoi.v1.ContactList;
 import ussoi.v1.ErrorCode;
@@ -50,12 +50,12 @@ final class ContactReader {
     /**
      * Sends all contacts that have a number or an e-mail address, sorted by name.
      *
-     * @param known fingerprint of the list the server has, empty for none
+     * @param knownFingerprint fingerprint of the list the server has, empty for none
      * @throws BrowseException if the phone does not give out its contacts
      */
-    void list(ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
-        Parts<Contact> parts = new Parts<>(sink, known,
-                entries -> BrowseReply.newBuilder().setContacts(ContactList.newBuilder().addAllContacts(entries)));
+    void list(ByteString knownFingerprint, BrowseSource.Sink sink) throws IOException, InterruptedException {
+        ChunkedListSender<Contact> sender = new ChunkedListSender<>(sink, knownFingerprint,
+                entries -> BrowseResponse.newBuilder().setContacts(ContactList.newBuilder().addAllContacts(entries)));
         String[] columns = {ContactsContract.Data.CONTACT_ID, ContactsContract.Data.DISPLAY_NAME_PRIMARY,
                 ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1};
         try (Cursor rows = resolver.query(ContactsContract.Data.CONTENT_URI, columns,
@@ -69,19 +69,19 @@ final class ContactReader {
                 if (!sink.isWanted()) return;
                 long id = rows.getLong(0);
                 if (contact == null || contact.getId() != id) {
-                    if (contact != null) parts.add(contact.build());
+                    if (contact != null) sender.add(contact.build());
                     contact = Contact.newBuilder().setId(id).setName(Objects.toString(rows.getString(1), ""));
                     seen.clear();
                 }
                 String value = Objects.toString(rows.getString(3), "");
-                boolean number = Phone.CONTENT_ITEM_TYPE.equals(rows.getString(2));
-                if (value.isEmpty() || !seen.add(number ? NOT_DIALLED.matcher(value).replaceAll("") : value)) continue;
-                if (number) contact.addNumbers(value);
+                boolean isPhone = Phone.CONTENT_ITEM_TYPE.equals(rows.getString(2));
+                if (value.isEmpty() || !seen.add(isPhone ? NOT_DIALLED.matcher(value).replaceAll("") : value)) continue;
+                if (isPhone) contact.addPhoneNumbers(value);
                 else contact.addEmails(value);
             }
-            if (contact != null) parts.add(contact.build());
+            if (contact != null) sender.add(contact.build());
         }
-        parts.finish();
+        sender.finish();
     }
 
     /**

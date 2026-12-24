@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState } from 'react'
 import { api } from '../../api.js'
 import { phoneName } from '../../core/format.js'
-import { commandName, commandsCsv, dayOf, isFailure, resultText, spanOf, telemetryCsv } from '../../core/logs.js'
+import { commandName, commandsCsv, dayOf, isFailure, resultText, spanOf, telemetryCsv } from '../../core/adminLogs.js'
 import { useApi } from '../../hooks.js'
 import { Button, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
@@ -69,11 +69,11 @@ export default function Logs({ device, onClose }) {
 }
 
 /** Signal of the network in use, in dBm. */
-const signal = (r) => (r.network === 'Wi-Fi' ? r.wifiDbm : r.cellDbm)
+const signal = (r) => (r.networkType === 'Wi-Fi' ? r.wifiSignalDbm : r.cellularSignalDbm)
 
 /** Graphs of the readings of the span, with a CSV file of all of them. `days` goes into the file name. */
 function Telemetry({ deviceId, span, days }) {
-  const { data, error } = useApi('/api/admin/logs/graph', { body: { deviceId, ...span } })
+  const { data, error } = useApi('/api/admin/telemetry/samples', { body: { deviceId, ...span } })
   return (
     <section className={ui.section}>
       <Head title="Telemetry" empty={!data?.length} file={`telemetry_${days}.csv`} load={() => telemetryCsv(api, { deviceId, ...span })} />
@@ -82,7 +82,7 @@ function Telemetry({ deviceId, span, days }) {
       {data?.length > 0 && (
         <>
           <Graph label="Battery" unit="%" range={[0, 100]} span={span} rows={data} value={(r) => r.batteryPercent} />
-          <Graph label="Battery temperature" unit="°C" span={span} rows={data} value={(r) => r.batteryTempC} />
+          <Graph label="Battery temperature" unit="°C" span={span} rows={data} value={(r) => r.batteryTemperatureC} />
           <Graph label="Signal" unit="dBm" span={span} rows={data} value={signal} />
         </>
       )}
@@ -92,7 +92,7 @@ function Telemetry({ deviceId, span, days }) {
 
 /** The commands that users sent to the phone, with a CSV file. `days` goes into the file name. */
 function Commands({ deviceId, span, days }) {
-  const { data, error } = useApi('/api/admin/logs/commands', { body: { deviceId, ...span } })
+  const { data, error } = useApi('/api/admin/commands/list', { body: { deviceId, ...span } })
   const [all, setAll] = useState(false)
   return (
     <section className={ui.section}>
@@ -106,7 +106,7 @@ function Commands({ deviceId, span, days }) {
               <strong>{commandName(c.command)}</strong>
               {c.detail && <small>{c.detail}</small>}
               <small>
-                {new Date(c.at).toLocaleString([], { hour12: false })}, {c.userId}
+                {new Date(c.timestamp).toLocaleString([], { hour12: false })}, {c.userId}
               </small>
             </span>
             <span className={isFailure(c.result) ? css.failed : ui.muted}>{resultText(c.result)}</span>

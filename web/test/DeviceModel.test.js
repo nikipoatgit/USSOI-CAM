@@ -16,7 +16,7 @@ describe('DeviceModel', () => {
     model.start()
     hello({ id: '1', name: 'Office' })
     expect(model.getView().turnServers).toEqual([{ id: '1', name: 'Office' }])
-    model.session.start({ mode: StreamMode.WEBRTC, turnServer: '1' })
+    model.session.start({ mode: StreamMode.WEBRTC, turnSelection: '1' })
     const { attempt } = model.session
     hello({ id: '2', name: 'Home' })
     expect(model.getView().turnServers).toEqual([{ id: '2', name: 'Home' }])
@@ -41,9 +41,9 @@ describe('DeviceModel', () => {
   })
   it('marks a failed command as retried once it is sent again', async () => {
     const model = new DeviceModel({ url: 'ws://x', createSocket: () => ({ send() {}, close() {} }) })
-    await model.command('Reading', 'getInfo')
-    await model.command('Pausing', 'getInfo')
-    await model.command('Reading', 'getInfo')
+    await model.command('Reading', 'getDeviceInfo')
+    await model.command('Pausing', 'getDeviceInfo')
+    await model.command('Reading', 'getDeviceInfo')
     expect(model.getView().events.map((event) => [event.command, Boolean(event.retried)])).toEqual([['Reading', true], ['Pausing', false], ['Reading', false]])
   })
 })

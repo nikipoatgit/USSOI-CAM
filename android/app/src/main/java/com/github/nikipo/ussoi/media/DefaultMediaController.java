@@ -92,7 +92,7 @@ public final class DefaultMediaController implements MediaController {
 
     @Override
     public void handle(String requestId, String peerId, Request request, Reply reply) {
-        run(requestId, request.getCmdCase().name(), reply,
+        run(requestId, request.getCommandCase().name(), reply,
                 completion -> dispatch(requestId, peerId, request, completion));
     }
 
@@ -129,8 +129,8 @@ public final class DefaultMediaController implements MediaController {
     }
 
     @Override
-    public void onPeerGone(String peerId) {
-        media.post(() -> stream.onPeerGone(peerId));
+    public void onPeerDisconnected(String peerId) {
+        media.post(() -> stream.onPeerDisconnected(peerId));
     }
 
     @Override
@@ -155,7 +155,7 @@ public final class DefaultMediaController implements MediaController {
 
     /** Passes a request to the stream or the recording. Media thread. */
     private void dispatch(String requestId, String peerId, Request request, Completion completion) {
-        switch (request.getCmdCase()) {
+        switch (request.getCommandCase()) {
             case STOP_STREAM:
                 stream.stop(peerId, requestId, completion);
                 break;
@@ -203,7 +203,7 @@ public final class DefaultMediaController implements MediaController {
 
     /** Sends an event for the log that operators read. The message must not hold secrets. */
     private void emit(DeviceEvent.Level level, String component, String message, String requestId) {
-        DeviceEvent event = DeviceEvent.newBuilder().setAtMs(System.currentTimeMillis()).setLevel(level)
+        DeviceEvent event = DeviceEvent.newBuilder().setTimestampMs(System.currentTimeMillis()).setLevel(level)
                 .setComponent(component).setMessage(message).setRequestId(requestId).build();
         control.post(() -> listener.onEvent(event));
     }

@@ -30,62 +30,62 @@ Java root: `src/main/java/ussoi/`
 | `http/HttpHandler` | Last handler of an HTTP connection: `/healthz`, redirect, origin check, then sockets, API or files |
 | `http/Routes` | The `/api` table: session and role check, errors to JSON |
 | `http/ConnectionLimit`, `http/RequestDeadline` | At most 2,000 connections, 100 from one address (loopback excepted), and 15 s for a request to arrive |
-| `http/SocketGate` | Who may open which WebSocket |
-| `http/Client` | Caller's address and whether it came over TLS, also behind a proxy |
+| `http/WebSocketUpgradeHandler` | Who may open which WebSocket |
+| `http/ClientInfo` | Caller's address and whether it came over TLS, also behind a proxy |
 | `http/StaticFiles` | The web UI, kept in memory until a file changes, text also as gzip for browsers that accept it. A path without a dot in its last part gets `index.html` |
-| `http/DownloadAnswer` | A download as an HTTP answer |
+| `http/DownloadResponse` | A download as an HTTP answer |
 | `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `SavedDataApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`; checks the protocol version |
-| `ws/OpenLogins` | Closes browser sockets when their login ends |
+| `ws/LoginSocketRegistry` | Closes browser sockets when their login ends |
 | `device/DeviceSession` | One phone and its browsers: requests, pushes, signalling, stream owner |
-| `device/Devices`, `CommandText` | The live sessions; what a command asked for, in words for the log |
-| `device/DeviceLink`, `PendingRequests`, `IceServers` | Online state machine, unanswered requests, the STUN and TURN servers of one stream with 12 h credentials |
+| `device/DeviceRegistry`, `CommandFormatter` | The live sessions; what a command asked for, in words for the log |
+| `device/DeviceLink`, `PendingRequests`, `IceServerProvider` | Online state machine, unanswered requests, the STUN and TURN servers of one stream with 12 h credentials |
 | `tunnel/` | Raw serial relay with its state machine and backpressure |
-| `relay/` | `Relay` joins a socket of a phone to one of an admin, with backpressure; `Relays` keeps those of one kind, one per phone, ids used once; `RelaySocket` is an end of one, or of a download |
-| `shell/` | Remote shells: `Shell` (a relay), `TypedLines` (lines for the command log) |
-| `browse/` | Files, messages, notifications and contacts (the apps now have only files, the server still knows all): `Browse` (a relay that saves what the phone answers), `Visits` (who gave the password), `Download` (from the socket of the phone to the HTTP answer), `Downloads` |
+| `relay/` | `Relay` joins a socket of a phone to one of an admin, with backpressure; `RelayRegistry` keeps those of one kind, one per phone, ids used once; `RelaySocket` is an end of one, or of a download |
+| `shell/` | Remote shells: `Shell` (a relay), `ShellLineParser` (lines for the command log) |
+| `browse/` | Files, messages, notifications and contacts (the apps now have only files, the server still knows all): `BrowseSession` (a relay that saves what the phone answers), `BrowseGrantRegistry` (who gave the password), `Download` (from the socket of the phone to the HTTP answer), `DownloadRegistry` |
 | `lan/` | Announces the server with mDNS. `LanAddresses` picks the addresses, `LanAnnouncer` follows changes of the network, `MdnsAnnouncement` is the only class that knows JmDNS |
-| `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore` (rooms, phones, tunnels), `SettingsStore`, `EventLog`, `TelemetryLog`, `PhoneData` (what admins have seen of a phone) |
+| `db/` | `Database` (thread, migrations), `UserStore`, `DeviceStore` (rooms, phones, tunnels), `SettingsStore`, `EventLog`, `TelemetryLog`, `SavedDataStore` (what admins have seen of a phone) |
 
 ## HTTP
-Every API call but `/api/admin/browse/file` is `POST` with a JSON body and answers JSON. Errors are `{error}` with text for people: 400 bad input, 401 not logged in, 403 role or foreign origin, 404, 405, 409 already exists, 426 wrong app version, 429 too many attempts, 500, 503 busy.
+Every API call but `/api/admin/browse/download-file` is `POST` with a JSON body and answers JSON. Errors are `{error}` with text for people: 400 bad input, 401 not logged in, 403 role or foreign origin, 404, 405, 409 already exists, 426 wrong app version, 429 too many attempts, 500, 503 busy.
 
 Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/README.md`.
 
 | Path | Role | Body | Answer |
 |---|---|---|---|
-| `/api/key` | open | | `{publicKey, challenge}` |
-| `/api/user/login` * | open | `userId, password` | `{ok, role, name}` and the login cookie |
-| `/api/user/logout` | viewer | | `{ok}` |
-| `/api/user/me` | viewer | | `{userId, name, role}` |
-| `/api/user/devices` | viewer | | Only rooms the user may enter: `[{roomKey, roomId, roomName, devices: [{deviceId, name, online, lastSeenMs, reinstalledAs?}]}]`. `reinstalledAs`, for admins only, is the newest entry of the same phone after the app was installed again |
-| `/api/user/rooms/add` * | admin | `roomId, roomName, password` | `{ok}`. ID and name must be new. |
-| `/api/user/rooms/remove` | admin | `roomKey` | `{ok}`, removes its devices too |
-| `/api/device/tunnels` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]`. The token is the caller's own |
-| `/api/device/authenticate` * | open | see `../proto/README.md` | |
-| `/api/admin/users` | admin | | `[{userId, name, role, createdAt, allRooms, roomKeys}]` |
-| `/api/admin/users/add` * | admin | `userId, name, password, role, allRooms, roomKeys` | `{ok}`. The rooms must be given, except for admins, who always have all |
-| `/api/admin/users/rooms` | admin | `userId, allRooms, roomKeys` | `{ok}`. Counts at once: the user's pages connect again (close code 1012) and open serial tools end |
-| `/api/admin/users/remove` | admin | `userId` | `{ok}`. The last admin cannot be removed. Also ends their tunnel tokens and open serial tools |
-| `/api/admin/users/password` * | admin | `userId, password` | `{ok}`, ends that user's other logins, tunnel tokens and open serial tools |
-| `/api/admin/devices/remove` | admin | `deviceId` | `{ok}` |
-| `/api/admin/settings` | admin | | `{logTelemetry, keepDays, turnServers: [{id, name, urls, sharedSecret}]}`. Never a TURN user name or password. The server of the config file comes first, with `id` null |
-| `/api/admin/settings/logs` | admin | `logTelemetry, keepDays` | `{ok}`. 1 to 365 days; older logs are deleted at once |
-| `/api/admin/settings/turn/add` * | admin | `servers: [{name, urls, username, password}]` | `{ok}`, all or none; at most 5 in the end, each with its own name and 1 to 10 STUN or TURN addresses, which share the login and are kept in one column, one per line. With STUN addresses only there is no login. With an empty `username`, `password` is a coturn shared secret |
-| `/api/admin/settings/turn/remove` | admin | `id` | `{ok}`. A stream that uses it goes on, the next start is refused |
-| `/api/admin/logs/graph` | admin | `deviceId, from, to` | `[{at, batteryPercent, ...}]`, at most 300 readings spread over the time |
-| `/api/admin/logs/telemetry` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `at` + 1 |
-| `/api/admin/logs/path` | admin | `deviceId, from, to` | `{places: [[at, fixAt, latitude, longitude, accuracyM, speedMps]], next, more, now}`, oldest first, from at most 20,000 readings. Repeated fixes and steps under 3 m within 30 s are left out; unknown accuracy and speed are null. Ask again from `next` while there is `more`, or later for what is new |
-| `/api/admin/logs/commands` | admin | `deviceId, from, to, beforeId?` | `[{id, at, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
+| `/api/auth/public-key` | open | | `{publicKey, challenge}` |
+| `/api/auth/login` * | open | `userId, password` | `{ok, role, name}` and the login cookie |
+| `/api/auth/logout` | viewer | | `{ok}` |
+| `/api/auth/me` | viewer | | `{userId, name, role}` |
+| `/api/rooms/list` | viewer | | Only rooms the user may enter: `[{roomKey, roomId, roomName, devices: [{deviceId, name, online, lastSeenAt, replacedByDeviceId?}]}]`. `replacedByDeviceId`, for admins only, is the newest entry of the same phone after the app was installed again |
+| `/api/rooms/create` * | admin | `roomId, roomName, password` | `{ok}`. ID and name must be new. |
+| `/api/rooms/delete` | admin | `roomKey` | `{ok}`, removes its devices too |
+| `/api/tunnels/list` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]`. The token is the caller's own |
+| `/api/auth/device` * | open | see `../proto/README.md` | |
+| `/api/admin/users/list` | admin | | `[{userId, name, role, createdAt, allRooms, roomKeys}]` |
+| `/api/admin/users/create` * | admin | `userId, name, password, role, allRooms, roomKeys` | `{ok}`. The rooms must be given, except for admins, who always have all |
+| `/api/admin/users/set-rooms` | admin | `userId, allRooms, roomKeys` | `{ok}`. Counts at once: the user's pages connect again (close code 1012) and open serial tools end |
+| `/api/admin/users/delete` | admin | `userId` | `{ok}`. The last admin cannot be removed. Also ends their tunnel tokens and open serial tools |
+| `/api/admin/users/set-password` * | admin | `userId, password` | `{ok}`, ends that user's other logins, tunnel tokens and open serial tools |
+| `/api/admin/devices/delete` | admin | `deviceId` | `{ok}` |
+| `/api/admin/settings/get` | admin | | `{telemetryEnabled, retentionDays, turnServers: [{id, name, urls, sharedSecret}]}`. Never a TURN user name or password. The server of the config file comes first, with `id` null |
+| `/api/admin/settings/update-logging` | admin | `telemetryEnabled, retentionDays` | `{ok}`. 1 to 365 days; older logs are deleted at once |
+| `/api/admin/turn-servers/create` * | admin | `servers: [{name, urls, username, password}]` | `{ok}`, all or none; at most 5 in the end, each with its own name and 1 to 10 STUN or TURN addresses, which share the login and are kept in one column, one per line. With STUN addresses only there is no login. With an empty `username`, `password` is a coturn shared secret |
+| `/api/admin/turn-servers/delete` | admin | `id` | `{ok}`. A stream that uses it goes on, the next start is refused |
+| `/api/admin/telemetry/samples` | admin | `deviceId, from, to` | `[{timestamp, batteryPercent, ...}]`, at most 300 readings spread over the time |
+| `/api/admin/telemetry/list` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `timestamp` + 1 |
+| `/api/admin/telemetry/locations` | admin | `deviceId, from, to` | `{locations: [[timestamp, fixAt, latitude, longitude, accuracyM, speedMps]], nextFrom, hasMore, serverTime}`, oldest first, from at most 20,000 readings. Repeated fixes and steps under 3 m within 30 s are left out; unknown accuracy and speed are null. Ask again from `nextFrom` while there is `hasMore`, or later for what is new |
+| `/api/admin/commands/list` | admin | `deviceId, from, to, beforeId?` | `[{id, timestamp, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
 | `/api/admin/shell/open` * | admin | `deviceId, password` | `{shellId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Remote shell" |
-| `/api/admin/browse/open` * | admin | `deviceId, password` | `{browseId, problem}`. `problem` is why the phone did not open it, else null. See `../proto/README.md`, "Files, messages, notifications and contacts" |
-| `/api/admin/browse/download` | admin | `browseId, path` | `{downloadId}` once the phone sends, else 409 with the reason. Only for the login that opened the browsing |
-| `/api/admin/browse/saved` | admin | `browseId, what, path?, conversationId?, beforeAt?, beforeId?` | What is saved, for the login that opened the browsing: `{reply, savedAt, more}`, with `lastId, lastAt` for conversations and notifications. `what` is `folder`, `contacts`, `conversations`, `messages` or `notifications`; `reply` is a `BrowseReply` in base64; messages and notifications come 100 at a time, newest first |
-| `/api/admin/browse/forget` | admin | `browseId` | `{ok}`. Deletes all that is saved of this phone and ends the browsing |
-| `GET /api/admin/browse/file?downloadId=` | admin | | The file, or a ZIP of the folder. Once, for the same login. A failure in the middle closes the connection |
-| `/api/admin/connections` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
+| `/api/admin/browse/open` * | admin | `deviceId, password` | `{browseSessionId, unavailableReason}`. `unavailableReason` is why the phone did not open it, else null. See `../proto/README.md`, "Files, messages, notifications and contacts" |
+| `/api/admin/browse/start-download` | admin | `browseSessionId, path` | `{downloadId}` once the phone sends, else 409 with the reason. Only for the login that opened the browsing |
+| `/api/admin/browse/saved-data` | admin | `browseSessionId, type, path?, conversationId?, beforeTimestamp?, beforeId?` | What is saved, for the login that opened the browsing: `{response, savedAt, hasMore}`, with `lastId, lastTimestamp` for conversations and notifications. `type` is `folder`, `contacts`, `conversations`, `messages` or `notifications`; `response` is a `BrowseResponse` in base64; messages and notifications come 100 at a time, newest first |
+| `/api/admin/browse/delete-saved-data` | admin | `browseSessionId` | `{ok}`. Deletes all that is saved of this phone and ends the browsing |
+| `GET /api/admin/browse/download-file?downloadId=` | admin | | The file, or a ZIP of the folder. Once, for the same login. A failure in the middle closes the connection |
+| `/api/admin/connections/list` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
 
 - One request at a time on a connection: the next one before the answer closes it. A body may have 20 KB. Without these limits a client that never reads or never finishes could use up the memory.
 - Login attempts are limited per IPv4 address or IPv6 /64, and five times as many per /48.
@@ -95,7 +95,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 - `trustProxy` is `false`, `cloudflare` (address from `CF-Connecting-IP`) or `forwarded` (last entry of `X-Forwarded-For`). Both read `X-Forwarded-Proto`, and only from a connection that comes from this machine. The other header is ignored, because a visitor can send it.
 
 ## Sockets
-- `SocketGate` finishes its checks **before** answering the handshake. A refused client still gets the handshake and then the close code, because browsers cannot read an HTTP status there. Only an unknown path gets a 404.
+- `WebSocketUpgradeHandler` finishes its checks **before** answering the handshake. A refused client still gets the handshake and then the close code, because browsers cannot read an HTTP status there. Only an unknown path gets a 404.
 - After opening, it asks again whether the login is still valid, since it may have ended in between.
 - A push to all browsers is encoded once (`DeviceSession.broadcast`) and its bytes are shared, so nobody may change them.
 - A control socket that cannot keep up is closed with 1013. A dropped message would leave a wrong picture, and a new connection starts with a full snapshot.
@@ -103,10 +103,10 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 - `ServerHello` gives operators and admins the ids and names of the TURN servers, never an address. It is sent to browsers again when an admin changes them. Viewers get none, because they get no video.
 - TURN credentials leave the server only for a `start_stream`, encrypted once for the browser and once for the phone. `DeviceSession` looks the choice up, seals the same list twice on its event loop (about 2 ms each), and keeps the browser's box until the phone answers `Ok`. The phone's key comes with its `DeviceHello` and is neither stored nor passed on.
 - A download is never stored: `Download` reads the phone only while the browser takes the bytes. The rule that closes an HTTP connection after 60 s of silence does not count while it waits for the phone, whose own socket is watched.
-- What the server itself asks of a phone (`open_shell`, `open_browse`, `open_download`) goes through `DeviceSession.ask`. Browsers may not send these.
+- What the server itself asks of a phone (`open_shell`, `open_browse_session`, `open_download`) goes through `DeviceSession.sendRequest`. Browsers may not send these.
 - Close through `SocketHandler.close(...)`, never `channel.close()`: it waits up to 3 s so that the peer sees the code.
 - Phones get the request id as `original~n`, because two browsers may use the same one. The logs show the original, so one id can be followed on all three sides.
-- A stream whose owner is gone (server restart, or the phone was offline when the owner left) is ended by sending the phone `PeerGone` when it reports its state.
+- A stream whose owner is gone (server restart, or the phone was offline when the owner left) is ended by sending the phone `PeerDisconnected` when it reports its state.
 
 ## Threading
 - **Never block a Netty event loop.** Anything slow returns a `CompletableFuture`.
@@ -141,23 +141,24 @@ flowchart LR
 ## Data
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
 - Schema changes: append an entry to `Database.MIGRATIONS`, never edit a released one. Entries are split at `;`.
+- `events` stores a command under the name of its request in the schema, except `open_browse_session`, which is stored as `open_browse` like in older entries (`DeviceSession.commandName`).
 - `events` keeps logins, requests with their user, settings and result, and warnings of phones. `telemetry` keeps the readings of every phone as protobuf, at most one a second, unless an admin switches this off: about 2.5 MB a day for a phone that is always online. Both are kept for the days set by an admin, 14 by default, and pruned every hour. SDP, ICE candidates, serial data and downloaded files are never stored; that a phone was looked at, and the path of a download, are.
 - `telemetry` and `saved_items` name a phone by its number in `device_numbers`, given at its first login and never used again, because the long `device_id` in each row took more space than the reading.
 - After a migration of an existing database the server gives the free space back once (`VACUUM`). An older server refuses a migrated database, so copy `data/` before an update.
-- `saved_lists` and `saved_items` (`PhoneData`) hold what admins have seen of a phone, as plain protobuf. No time limit: it goes when an admin deletes it or the phone is removed. The log settings do not touch it. A save needs no answer before the message goes on to the browser, because the database thread runs it before anything asked for later. At most 2,000 folders per phone, and no list over 8 MB.
+- `saved_lists` and `saved_items` (`SavedDataStore`) hold what admins have seen of a phone, as plain protobuf. No time limit: it goes when an admin deletes it or the phone is removed. The log settings do not touch it. A save needs no answer before the message goes on to the browser, because the database thread runs it before anything asked for later. At most 2,000 folders per phone, and no list over 8 MB.
 - A room is known by its random `room_key`. `room_id` is what people type on the phone; ID and name are unique, passwords need not be.
 - Which rooms a user may enter is in `users.all_rooms` and `user_rooms`. `DeviceStore.allowed` is the only check: anything a user does with a phone gets it from `deviceOf`.
 - `workspaces` has one row, the owner's global session: settings and TURN servers belong to it. It has nothing to do with `sessions`, which are logins. `Server` reads its id once at the start and passes it to `SettingsStore`.
-- `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServers` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them, or credentials made from them. An id is never used again, because browsers remember their choice.
+- `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServerProvider` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them, or credentials made from them. An id is never used again, because browsers remember their choice.
 - `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
-- `devices.android_id` tells people that two entries are the same phone (`DeviceStore.reinstalled`). Never identify a phone, join its data or allow anything by it. It is not logged, and not sent to browsers.
+- `devices.android_id` tells people that two entries are the same phone (`DeviceStore.replacedDevices`). Never identify a phone, join its data or allow anything by it. It is not logged, and not sent to browsers.
 - A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.
 - The last `DeviceHello` and `DeviceState` are saved when the phone connects or leaves and when the stream changes its phase, so a browser sees an offline phone's details also after a restart.
 
 ## Rules
 - Loggers need a name below `ussoi`, else `logback.xml` hides their INFO lines.
 - Never log what is saved or seen of a phone's data.
-- Never log passwords, tokens, cookies, TURN credentials or SDP, and never a whole `Envelope`, `Request`, `StartStream`, `Ok` or `IceServers`. Pass text from outside through `Text.clean` before logging or storing it.
+- Never log passwords, tokens, cookies, TURN credentials or SDP, and never a whole `Envelope`, `Request`, `StartStream`, `Ok` or `IceServers`. Pass text from outside through `TextUtils.clean` before logging or storing it.
 - Every request gets exactly one response: the phone's, or an error after 10 s or when the phone leaves.
 - Errors for people are plain sentences that say what to do.
 - After changing a route, change `../web/src` and the table above in the same commit.
@@ -170,7 +171,7 @@ JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 | `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, rooms of a user, logs, restart, tunnels, remote shell, browsing and downloads, ended logins, removed devices, foreign origins |
 | `lan/LanTest` | Which addresses are announced, and when. It sends nothing |
 | `tunnel/TunnelTest` | Replacing, listeners, backpressure |
-| `shell/TypedLinesTest` | Typed keys to lines for the log |
+| `shell/ShellLineParserTest` | Typed keys to lines for the log |
 | `device/DeviceLogicTest`, `http/HttpLogicTest`, `auth/AuthTest`, `db/DatabaseTest`, `ConfigTest` | One class at a time, without a server |
 
 There is no test in this repo that joins the real web UI with the server. After changing either side of the contract, try both together in a browser.

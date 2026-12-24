@@ -34,7 +34,7 @@ import ussoi.v1.TunnelState;
  * The tunnels of one session, by id. Control thread only. {@code Session} makes it from the serial devices that were
  * selected when the session started, and passes the operator's requests to it through {@code RequestRouter}.
  */
-public final class TunnelManager implements RequestRouter.Tunnels {
+public final class TunnelManager implements RequestRouter.TunnelHandler {
 
     /** Tells the session what to send to the server. */
     public interface Listener {
@@ -222,6 +222,6 @@ public final class TunnelManager implements RequestRouter.Tunnels {
     private ServerSocket connect(TunnelConfig config, ServerSocket.Listener listener) {
         String current = token.get();
         // Without a login the server refuses the socket, which leads to a retry like any other loss.
-        return new ServerSocket(client, server.tunnel(config.id), current == null ? "" : current, listener);
+        return new ServerSocket(client, server.tunnelUrl(config.id), current == null ? "" : current, listener);
     }
 }

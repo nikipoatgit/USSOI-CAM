@@ -18,7 +18,7 @@ import java.util.Map;
 
 /**
  * Finds the address behind a service name, in the way the Android version offers. Main thread only.
- * {@link ServerFinder} makes one for each search.
+ * {@link ServerDiscovery} makes one for each search.
  */
 interface ServiceResolver {
 

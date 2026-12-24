@@ -13,8 +13,8 @@ import ussoi.device.Peer;
 import ussoi.v1.Envelope;
 
 /**
- * Turns frames into envelopes for a phone or a browser. {@code SocketGate} makes one for each control socket and
- * connects it to the session of the phone. A peer with another protocol version is closed.
+ * Turns frames into envelopes for a phone or a browser. {@code WebSocketUpgradeHandler} makes one for each control
+ * socket and connects it to the session of the phone. A peer with another protocol version is closed.
  */
 public final class ControlSocket extends SocketHandler {
     /**

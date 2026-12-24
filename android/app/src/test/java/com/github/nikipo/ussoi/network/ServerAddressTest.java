@@ -12,14 +12,14 @@ public class ServerAddressTest {
     @Test
     public void assumesHttps() {
         ServerAddress address = ServerAddress.parse(" station.example.com ");
-        assertEquals("https://station.example.com/api/device/authenticate", address.login().toString());
+        assertEquals("https://station.example.com/api/auth/device", address.loginUrl().toString());
     }
 
     @Test
     public void keepsPortSchemeAndPath() {
         ServerAddress address = ServerAddress.parse("http://192.168.1.10:8080/gs/?x=1#y");
-        assertEquals("http://192.168.1.10:8080/gs/ws/device/control", address.control().toString());
-        assertEquals("http://192.168.1.10:8080/gs/ws/device/data?tunnelId=bt-00AA", address.tunnel("bt-00AA").toString());
+        assertEquals("http://192.168.1.10:8080/gs/ws/device/control", address.controlUrl().toString());
+        assertEquals("http://192.168.1.10:8080/gs/ws/device/tunnel?tunnelId=bt-00AA", address.tunnelUrl("bt-00AA").toString());
     }
 
     @Test

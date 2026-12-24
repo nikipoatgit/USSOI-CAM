@@ -58,7 +58,7 @@ final class UsbLink implements SerialLink {
         }
         if (!manager.hasPermission(device)) {
             permission.requestOnce(device);
-            throw new LinkException(ErrorCode.ERROR_CODE_PERMISSION,
+            throw new LinkException(ErrorCode.ERROR_CODE_ANDROID_PERMISSION,
                     "The phone asks whether the app may use the USB device. Accept it on the phone.");
         }
         UsbSerialDriver driver = UsbSerialProber.getDefaultProber().probeDevice(device);

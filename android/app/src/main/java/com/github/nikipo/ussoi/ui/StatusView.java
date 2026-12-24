@@ -44,20 +44,20 @@ final class StatusView {
      * @param settings gives the name and address of the server
      */
     void show(SessionStatus status, Settings settings) {
-        view.state.setText(StateText.of(status.state));
+        view.state.setText(ConnectionStateFormatter.of(status.state));
         dot(view.state, colorOf(status.state));
-        Screens.showOrHide(view.problem, status.problem);
+        ScreenUtils.showOrHide(view.problem, status.problem);
         String address = Objects.toString(ServerAddress.parse(settings.server()), "").replaceAll("/$", "");
         String name = settings.serverName();
         boolean named = !name.isEmpty();
         view.serverName.setText(named ? name : address);
-        Screens.showOrHide(view.serverAddress, named ? address.replace("http://", "") : "");
+        ScreenUtils.showOrHide(view.serverAddress, named ? address.replace("http://", "") : "");
         view.activities.removeAllViews();
         addRecording(status.device.getRecording());
         addVideo(status.device.getStream());
         for (TunnelState tunnel : status.device.getTunnelsList()) addTunnel(tunnel);
         if (status.device.getShellOpen()) add(context.getString(R.string.remote_shell), R.string.tunnel_open, R.color.attention, "");
-        if (status.device.getBrowseOpen()) add(context.getString(R.string.phone_data), R.string.tunnel_open, R.color.attention, "");
+        if (status.device.getBrowseSessionOpen()) add(context.getString(R.string.phone_data), R.string.tunnel_open, R.color.attention, "");
     }
 
     /** @return a colour resource, or {@link #PLAIN} */
@@ -119,12 +119,12 @@ final class StatusView {
             case PHASE_STARTING:
                 text = R.string.activity_starting;
                 break;
-            case PHASE_WAITING_PEER:
+            case PHASE_WAITING_FOR_PEER:
                 text = R.string.activity_waiting;
                 break;
             case PHASE_LIVE:
-                text = stream.getLinkPaused() ? R.string.activity_link_paused : stream.getPaused() ? R.string.activity_paused : R.string.activity_live;
-                color = stream.getLinkPaused() ? R.color.attention : stream.getPaused() ? PLAIN : R.color.live;
+                text = stream.getPausedByLink() ? R.string.activity_paused_by_link : stream.getPaused() ? R.string.activity_paused : R.string.activity_live;
+                color = stream.getPausedByLink() ? R.color.attention : stream.getPaused() ? PLAIN : R.color.live;
                 break;
             case PHASE_STOPPING:
                 text = R.string.activity_stopping;
@@ -175,7 +175,7 @@ final class StatusView {
         row.value.setText(value);
         row.value.setTextColor(context.getColor(color == PLAIN ? R.color.text_secondary : R.color.text));
         dot(row.value, color);
-        Screens.showOrHide(row.error, error);
+        ScreenUtils.showOrHide(row.error, error);
         return row;
     }
 

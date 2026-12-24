@@ -48,7 +48,7 @@ final class BluetoothLink implements SerialLink {
             if (closed) close();
             socket.connect();
         } catch (SecurityException e) {
-            throw new LinkException(ErrorCode.ERROR_CODE_PERMISSION,
+            throw new LinkException(ErrorCode.ERROR_CODE_ANDROID_PERMISSION,
                     "The app may not use Bluetooth. Allow \"Nearby devices\" on the phone.");
         } catch (LinkException e) {
             throw e;

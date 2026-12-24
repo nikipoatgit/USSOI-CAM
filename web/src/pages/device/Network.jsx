@@ -6,18 +6,18 @@ import ui from '../../ui/ui.module.css'
  * The Network tab: which TURN servers the video may use. A chosen server that was removed stays ticked, and Start then
  * says so. The choice cannot change while this browser's stream runs.
  *
- * `choices.turnServer` is `auto` for all servers, `none` for a direct path only, or the ids of the ticked servers with
- * commas between them.
+ * `choices.turnSelection` is `auto` for all servers, `none` for a direct path only, or the ids of the ticked servers
+ * with commas between them.
  */
 export default function Network({ reasons, choices }) {
-  const { turnServer: value, turnServers: servers, mine, set } = choices
+  const { turnSelection: value, turnServers: servers, mine, set } = choices
   if (reasons.viewer) return <p className={ui.muted}>{reasons.general}</p>
   if (!servers.length && value === 'auto') return <p className={ui.muted}>There are no TURN servers. An admin can add them.</p>
   const selecting = value !== 'auto' && value !== 'none'
   const ticked = selecting ? turnIds(value) : []
   const removed = ticked.filter((id) => !servers.some((server) => server.id === id)).map((id) => ({ id, name: 'Removed server' }))
   const all = servers.map((server) => server.id).join()
-  const choose = (turnServer) => set({ turnServer })
+  const choose = (turnSelection) => set({ turnSelection })
   return (
     <>
       {mine && <p className={ui.muted}>{reasons.editStream}</p>}

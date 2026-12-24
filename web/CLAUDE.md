@@ -22,24 +22,24 @@ Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run
 | `src/core/H264Player.js` | WebCodecs decoder and canvas; asks for keyframes |
 | `src/core/DeviceModel.js` | Joins the above into one immutable snapshot for `useSyncExternalStore` |
 | `src/core/sealedBox.js` | Encrypts calls that carry a password (`sealedApi` in `src/api.js`) and opens the ICE servers of a stream, in JavaScript because plain HTTP has no `crypto.subtle` |
-| `src/core/gating.js` | Why each control is disabled, as operator text |
+| `src/core/controlReasons.js` | Why each control is disabled, as operator text |
 | `src/core/notice.js` | Which event shows by itself above the controls |
 | `src/core/streamStats.js` | Bitrate, frame rate and path of the running stream, from two readings |
 | `src/core/telemetry.js` | Telemetry as rows; marks the few that are always in view |
 | `src/core/turnAddress.js`, `iceJson.js` | STUN and TURN addresses as typed; the pasted JSON of a provider, checked and sorted by login |
-| `src/core/logs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |
-| `src/core/track.js` | The way of a phone from saved locations: rests, gaps, speeds and their colours, lines for the map, playing |
-| `src/core/SideSocket.js` | A socket beside the control socket, used once: open, send, one reason for its end |
+| `src/core/adminLogs.js` | Logs of the admin pages: days, CSV files (fetched in batches), lines of a graph |
+| `src/core/locationTrack.js` | The way of a phone from saved locations: rests, gaps, speeds and their colours, lines for the map, playing |
+| `src/core/MessageSocket.js` | A socket beside the control socket, used once: open, send, one reason for its end |
 | `src/core/ShellClient.js` | The browser end of a remote shell |
 | `src/core/BrowseClient.js` | Files, messages, notifications and contacts of a phone: requests matched by id, access, live notifications. It keeps no data |
-| `src/core/browse.js` | Pure parts of that page: reading what the server saved, joining it with what is new, sorting, the way to a folder, menu keys, search, why something is off |
+| `src/core/browseUtils.js` | Pure parts of that page: reading what the server saved, joining it with what is new, sorting, the way to a folder, menu keys, search, why something is off |
 | `src/core/roomAccess.js` | Which rooms a user may enter: the admin's choice as request fields, and in words |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
-| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
+| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useLocationTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
 | `src/core/features.js` | `PERSONAL_DATA`: messages, notifications and contacts, off. Keep their code |
-| `src/pages/admin/data/` | "Files" of a phone, or "Data" with `PERSONAL_DATA`, which also adds the other tabs. `Data.jsx` asks for the password, then loads `Browser.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu. Each tab shows what the server saved first (`saved.js`, `useList.js`), then what the phone has new; without the phone, or with its switch off, only what is saved |
+| `src/pages/admin/data/` | "Files" of a phone, or "Data" with `PERSONAL_DATA`, which also adds the other tabs. `DeviceData.jsx` asks for the password, then loads `BrowseSession.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu. Each tab shows what the server saved first (`savedData.js`, `useBrowseList.js`), then what the phone has new; without the phone, or with its switch off, only what is saved |
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Network (TURN servers of the stream), Details, Tunnels, Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
 | `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
@@ -49,7 +49,7 @@ Run from `web/`: `npm ci` (again whenever `package-lock.json` changed), `npm run
 ## State machines
 Both use `StateMachine.js`: a transition table, illegal events ignored and logged, each change logged as `component: OLD -> NEW (reason) rid=...`.
 
-- **Link** `STOPPED, CONNECTING, READY, WAITING_RETRY, ENDED`. READY means `ServerHello` arrived; a later one brings a changed list of TURN servers to choose from (ids and names) and leaves a stream alone. A request without an answer for 12 s means the link is dead (the server always answers within 10 s), so it reconnects. After 15 s without any message it sends `get_info` as a test, because the browser reports no error for a path that died silently. `ENDED` follows 4401, 4404, 4409 and 4426: no automatic reconnect.
+- **Link** `STOPPED, CONNECTING, READY, WAITING_RETRY, ENDED`. READY means `ServerHello` arrived; a later one brings a changed list of TURN servers to choose from (ids and names) and leaves a stream alone. A request without an answer for 12 s means the link is dead (the server always answers within 10 s), so it reconnects. After 15 s without any message it sends `get_device_info` as a test, because the browser reports no error for a path that died silently. `ENDED` follows 4401, 4404, 4409 and 4426: no automatic reconnect.
 - **Session** `IDLE, REQUESTING, NEGOTIATING, LIVE, RECOVERING, STOPPING, FAILED`.
   - All resources of one try live in an `attempt`, closed by `#release()`. Its `MediaConnection` calls nobody after `close()`; code that awaited something must check `#current(attempt)`.
   - Each try makes a new key pair, sends the public key and the operator's TURN choice with `start_stream`, and opens the ICE servers in the `Ok`. An automatic restart keeps the choice and gets new credentials. A removed server is never replaced by another choice; the server's error says so.
@@ -62,7 +62,7 @@ Both use `StateMachine.js`: a transition table, illegal events ignored and logge
 ## Look
 The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here:
 - **Device page:** the video is the page. Top line with the connection, then video, notices, controls and key values; all of it stays in view without scrolling. Everything else is in the side panel, closed by default, below the controls when narrow.
-- `global.css` has all colours. Only `State`, `.good`, `.warn`, `.bad` and `ErrorText` use green, amber and red, always with a word. The one exception is the speed on the map history (`SPEEDS` in `track.js`), with its legend and the speed in numbers. The one main button of a page is `kind="primary"`; rarely used actions are `kind="plain"`.
+- `global.css` has all colours. Only `State`, `.good`, `.warn`, `.bad` and `ErrorText` use green, amber and red, always with a word. The one exception is the speed on the map history (`SPEEDS` in `locationTrack.js`), with its legend and the speed in numbers. The one main button of a page is `kind="primary"`; rarely used actions are `kind="plain"`.
 - No boxes: `.list` rows and `.group` parts are separated by a thin line. Add forms open on demand.
 - Text says why the main action is not possible (on the video, next to Start). Other disabled controls have a `reason` on hover, and controls that do not apply are left out.
 - Errors and warnings show above the controls until dismissed or tried again. State errors stay as long as the state.

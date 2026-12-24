@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
 import { api } from '../../../api.js'
-import { enter, sortEntries } from '../../../core/browse.js'
+import { enterFolder, sortEntries } from '../../../core/browseUtils.js'
 import { bytes, dateTime } from '../../../core/format.js'
 import { Button, ErrorText } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
 import css from './data.module.css'
 import LongList, { SavedAt } from './LongList.jsx'
 import RowMenu from './RowMenu.jsx'
-import { useList } from './useList.js'
+import { useBrowseList } from './useBrowseList.js'
 
 /** The first step of every way: the list of the phone's storages, which has no path of its own. */
 const STORAGES = { name: 'Storages', path: '' }
@@ -16,11 +16,11 @@ const STORAGES = { name: 'Storages', path: '' }
  * Starts a download. The browser saves it like any download, so nothing is held in this page. An error does not leave
  * the page.
  *
- * @param {string} downloadId from `/api/admin/browse/download`
+ * @param {string} downloadId from `/api/admin/browse/start-download`
  */
 function save(downloadId) {
   const link = document.createElement('a')
-  link.href = `/api/admin/browse/file?downloadId=${encodeURIComponent(downloadId)}`
+  link.href = `/api/admin/browse/download-file?downloadId=${encodeURIComponent(downloadId)}`
   link.download = ''
   document.body.append(link)
   link.click()
@@ -32,13 +32,14 @@ function save(downloadId) {
  * list of storages offers no download.
  *
  * @param {object} props
- * @param {{browseId: string, live: ?object}} props.data the visit, and the connection to the phone if there is one
+ * @param {{browseSessionId: string, live: ?object}} props.data the visit, and the connection to the phone if there is
+ *   one
  */
 export default function Files({ data }) {
   const [trail, setTrail] = useState([STORAGES])
   const { path } = trail.at(-1)
-  const { browseId, live } = data
-  const { entries, error, savedAt, reload } = useList(data, 'folder', 'listFolder', path)
+  const { browseSessionId, live } = data
+  const { entries, error, savedAt, reload } = useBrowseList(data, 'folder', 'listFolder', path)
   const sorted = useMemo(() => entries && sortEntries(entries), [entries])
   const [menu, setMenu] = useState(null)
   const [asking, setAsking] = useState(null)
@@ -48,13 +49,13 @@ export default function Files({ data }) {
   const go = (step) => {
     setMenu(null)
     setFailed(null)
-    setTrail(enter(trail, step))
+    setTrail(enterFolder(trail, step))
   }
   const download = async (entry) => {
     setFailed(null)
     setAsking(entry.name)
     try {
-      save((await api('/api/admin/browse/download', { browseId, path: entry.path })).downloadId)
+      save((await api('/api/admin/browse/start-download', { browseSessionId, path: entry.path })).downloadId)
     } catch (failure) {
       setFailed(`"${entry.name}" was not downloaded. ${failure.message}`)
     } finally {

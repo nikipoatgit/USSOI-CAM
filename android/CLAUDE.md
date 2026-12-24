@@ -31,17 +31,17 @@ doxygen                        # website of the code comments, in build/docs/htm
 | Path | Contents |
 |---|---|
 | `UssoiApp` | starts logging |
-| `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `Needs` (what needs attention), `FinderModel` (keeps the search while the phone is rotated), `WakeActivity` (see "Android specifics") |
-| `service/` | `UssoiService` (foreground service, one `Session`), `StayConnected` (starts it again after a reboot, an update or a kill), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
-| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `SealedBox` (encrypts the login, opens the ICE servers of a stream), `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `KeptSignals` (ICE candidates to send again), `LinkGuard` (makes video give way on a weak link), `Backoff`, `ControlThread` |
-| `network/` | `ServerFinder` (servers on the Wi-Fi, over mDNS), `ServerRow` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
+| `ui/` | `MainActivity` (setup while stopped, `StatusView` while running), `ServerPicker`, `SettingsActivity` with the two dialogs that add tunnels, `SetupIssues` (what needs attention), `ServerDiscoveryViewModel` (keeps the search while the phone is rotated), `WakeActivity` (see "Android specifics") |
+| `service/` | `UssoiService` (foreground service, one `Session`), `ServiceRestartReceiver` (starts it again after a reboot, an update or a kill), `ForegroundTypes`, notification, `SessionStatus` (what the UI shows) |
+| `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `SealedBox` (encrypts the login, opens the ICE servers of a stream), `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `SignalReplayBuffer` (ICE candidates to send again), `LinkCongestionController` (makes video give way on a weak link), `Backoff`, `ControlThread` |
+| `network/` | `ServerDiscovery` (servers on the Wi-Fi, over mDNS), `ServerListItem` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
 | `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |
 | `media/stream/` | `StreamFsm`, `StreamService`, `PeerSession`, one `VideoPath` per mode (`WebRtcPath`, `H264UdpPath`), encoder and packets |
 | `media/record/` | `RecordingFsm`, `RecordingService`, `Recorder` (MediaRecorder, MP4 parts) |
 | `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink` |
-| `shell/` | Remote shell: `RemoteShell` (one at a time, only if allowed), `ShellRun` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `QuietSockets` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
-| `browse/` | Files, messages, notifications and contacts for an admin: `RemoteBrowse` (the session and the downloads), `BrowseRun` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadRun`, `DownloadBody` (a file, or a folder as ZIP), `Pace`, `NotificationListener` and `NotificationHistory` |
+| `shell/` | Remote shell: `ShellManager` (one at a time, only if allowed), `ShellSession` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `LowPrioritySocketFactory` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
+| `browse/` | Files, messages, notifications and contacts for an admin: `BrowseManager` (the session and the downloads), `BrowseSession` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadSession`, `DownloadBody` (a file, or a folder as ZIP), `DownloadThrottle`, `NotificationListener` and `NotificationHistory` |
 | `system/` | telemetry readers, device details, runtime permissions |
 | `storage/` | `Settings` (encrypted preferences), `Switch` (a yes or no of them kept in memory, because decrypting is slow; its key must be written nowhere else), `StorageFolder` (folder the user chose) |
 | `logging/` | `AppLog` to logcat and rotating files |
@@ -51,11 +51,11 @@ doxygen                        # website of the code comments, in build/docs/htm
 1. `MainActivity` starts `UssoiService`, which creates one `Session` from a `SessionConfig`. Settings changed later apply to the next session, so the UI locks them while running.
 2. `ConnectionFsm` logs in over HTTP, then opens the control socket.
 3. On `ONLINE` the session makes a new key pair, which lives in memory until the connection ends, and sends `DeviceHello` with the public key, the full `DeviceState`, events kept while offline (at most 20) and telemetry every 2 s. A reading is left out while older messages still wait in the queue.
-4. `RequestRouter` passes each request to media or tunnels and sends exactly one answer. For `start_stream` it first opens `sealed_ice` with that key and the request id. If this fails, it answers with an error and nothing opens.
+4. `RequestRouter` passes each request to media or tunnels and sends exactly one answer. For `start_stream` it first opens `sealed_ice_servers` with that key and the request id. If this fails, it answers with an error and nothing opens.
 5. Every change of stream, recording or tunnels sends a complete new `DeviceState`.
 6. Stop: `STOPPING`, release media and tunnels (limit 8 s, or 30 s while a recording is being finished), `STOPPED`, then the service ends. A start during a stop runs afterwards.
 
-A lost connection does not stop recording, tunnels or a running stream. Streams end through ICE or `PeerGone`. ICE candidates of the running stream are sent again after a reconnect (`KeptSignals`), because a network change makes new ones just when the control socket breaks.
+A lost connection does not stop recording, tunnels or a running stream. Streams end through ICE or `PeerDisconnected`. ICE candidates of the running stream are sent again after a reconnect (`SignalReplayBuffer`), because a network change makes new ones just when the control socket breaks.
 
 ## State machines
 
@@ -81,11 +81,11 @@ any -> STOPPING -> STOPPED
 **Stream** (`media/stream/StreamFsm`)
 
 ```
-OFF -> STARTING -> WAITING_PEER -> LIVE
-STARTING, WAITING_PEER, LIVE -> STOPPING -> OFF or FAILED
+OFF -> STARTING -> WAITING_FOR_PEER -> LIVE
+STARTING, WAITING_FOR_PEER, LIVE -> STOPPING -> OFF or FAILED
 ```
 
-- `start_stream` is answered on reaching `WAITING_PEER`. No connection within 15 s, or 10 s of `disconnected`, ends in `FAILED` with `NO_UDP_PATH`.
+- `start_stream` is answered on reaching `WAITING_FOR_PEER`. No connection within 15 s, or 10 s of `disconnected`, ends in `FAILED` with `NO_UDP_PATH`.
 - One owner (peer id). Others get `BUSY`; `take_over` tears down first and then starts the new owner's stream.
 - `OFF` and `FAILED` mean that nothing is left open.
 
@@ -116,7 +116,7 @@ any -> CLOSED                                        stop
 
 **Remote shell** (`shell/`)
 - `Settings.remoteShell` is off by default, asked at every open and every 500 ms while a shell is open.
-- Output is read from the terminal only while the socket has little queued, and slowly while `LinkGuard` sees a queue on the link. So it waits in the shell and not in front of commands.
+- Output is read from the terminal only while the socket has little queued, and slowly while `LinkCongestionController` sees a queue on the link. So it waits in the shell and not in front of commands.
 - Everything a shell starts has a mark in its environment. At the end all of it gets SIGHUP, then SIGKILL, also what left the session with `setsid`.
 - It ends with the control connection, because then nobody could see or stop it.
 - The native library is built for 4 KB memory pages. On a phone with 16 KB pages the shell may refuse to start, with an error; everything else works.
@@ -126,9 +126,9 @@ any -> CLOSED                                        stop
 - Read only. `Settings.Shared` has one switch for each, off by default, asked every 500 ms while a session or download is open. The Android permission is asked for only when the switch is on.
 - A session ends with the control connection; downloads go on and end with the switch, the service or their own socket. An empty frame is sent only when nothing is missing: a failed download just loses its socket.
 - `SharedFiles.resolve` is the only way from a path of the browser to a file. It checks the real path, after links, and leaves out this app's own folder.
-- `Pace` starts a download gently and quarters its speed on every tick with a slow link, so that it gives way before `LinkGuard` lowers the video.
+- `DownloadThrottle` starts a download gently and quarters its speed on every tick with a slow link, so that it gives way before `LinkCongestionController` lowers the video.
 - `NotificationHistory` keeps the last 2,000 in a plain file of the app, written at most every 30 s and deleted when the switch is turned off. A changed text is a new entry. Ids follow the clock and never come again, because the server has saved the old ones.
-- `Parts` with a `known` fingerprint reads the whole list first and does not send it if nothing changed.
+- `ChunkedListSender` with a `known_fingerprint` reads the whole list first and does not send it if nothing changed.
 - `NotificationListener` is started by Android, also while the service is stopped.
 - Messages come from providers that Android does not document (`content://mms-sms/`); a phone that refuses them gets a plain error.
 
@@ -148,7 +148,7 @@ any -> CLOSED                                        stop
 | `shell`, `shell-write`, `shell-wait` | one remote shell: output and lifetime, input, waiting for its end |
 | `browse`, `download` | one session: reading and sending. One download |
 | `notifications` | `NotificationHistory` and its file |
-| `device-info`, `log-writer` | slow reads for `get_info`, cells before Android 10; log files |
+| `device-info`, `log-writer` | slow reads for `get_device_info`, cells before Android 10; log files |
 | OkHttp, libwebrtc | their callbacks, which only post to `control` or `ussoi-media` |
 
 Rules:
@@ -175,7 +175,7 @@ Rules:
 ## Android specifics
 
 - The service starts only with the foreground types whose permission is granted. If Android refuses camera, microphone and location (a restart from the background), it runs with `connectedDevice` alone; the operator gets an event about it, and opening the app adds the rest through `UssoiService.refresh`.
-- `Settings.wasRunning` is true from Start until Stop or a refusal by the server. With *Stay connected* on, the sticky restart, `StayConnected` (boot, app update, an alarm every 10 minutes) and opening the app all go on from there.
+- `Settings.wasRunning` is true from Start until Stop or a refusal by the server. With *Stay connected* on, the sticky restart, `ServiceRestartReceiver` (boot, app update, an alarm every 10 minutes) and opening the app all go on from there.
 - From Android 11 a service restarted in the background gets no camera, sound or location. `WakeActivity`, an empty screen, opens for a moment to regain them. That needs *Display over other apps*; Android 7 to 10 need neither.
 - After Android ends the process, the restart opens the tunnels that were open. Stream and recording are not resumed.
 - An encoder never gets both camera and drawn frames: MediaTek ones keep the first pixel format and then show lines. `H264UdpPath` makes a new encoder when a recording joins.
@@ -183,7 +183,7 @@ Rules:
 - Android keeps the `Runnable` of a finished thread as long as the `Thread` object. Do not let it hold an earlier attempt.
 - Backup is off, so that a second phone cannot get the same `deviceId`. A new install gets a new one; the login also carries `ANDROID_ID`, only so that admins see that it is the same phone. From Android 8 it also changes with the key that signs the APK.
 - Clear text traffic is allowed for `http://` servers on a LAN; the UI warns when the address is not a private one.
-- `ServerFinder` runs only while the setup screen is visible. Android before 14 resolves one service at a time, so `ResolveQueue` asks in turn, and up to Android 13 a multicast lock is needed. Each run needs a new listener.
+- `ServerDiscovery` runs only while the setup screen is visible. Android before 14 resolves one service at a time, so `ResolveQueue` asks in turn, and up to Android 13 a multicast lock is needed. Each run needs a new listener.
 - A found server is only a hint, because anyone on the network can announce one. Choosing a row never connects.
 - USB reads have no timeout on purpose: a timed read loses bytes on many devices. Closing the port ends the read.
 
@@ -193,8 +193,8 @@ Rules:
 
 - State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, link guard, outbox, request router, network errors, resolve queue, server list, camera plan, frame sender, packet layout, recording names, log rotation, byte queue, lost settings, switches, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
-- `RemoteShellTest`: a real WebSocket against `mockwebserver3` with a fake `Terminal`.
-- `RemoteBrowseTest`: sessions and downloads over real WebSockets with real files; the Android providers are a fake. `NotificationHistoryTest`, `PaceTest`.
+- `ShellManagerTest`: a real WebSocket against `mockwebserver3` with a fake `Terminal`.
+- `BrowseManagerTest`: sessions and downloads over real WebSockets with real files; the Android providers are a fake. `NotificationHistoryTest`, `DownloadThrottleTest`.
 
 **Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi. *Stay connected* (2026-12-24): kill, update and Stop on the same phone and the emulator, reboot on the emulator only. Files, downloads, messages and contacts (2026-12-24): on the same phone and an emulator with Android 17, with control over `adb reverse`; SMS pages and live notifications on the emulator only.
 

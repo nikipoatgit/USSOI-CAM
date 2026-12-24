@@ -1,18 +1,19 @@
 import { useDeferredValue, useMemo, useState } from 'react'
-import { findContacts } from '../../../core/browse.js'
+import { findContacts } from '../../../core/browseUtils.js'
 import { Field } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
 import LongList, { SavedAt } from './LongList.jsx'
-import { useList } from './useList.js'
+import { useBrowseList } from './useBrowseList.js'
 
 /**
  * The contacts of the phone, with a search by name, e-mail address or number.
  *
  * @param {object} props
- * @param {{browseId: string, live: ?object}} props.data the visit, and the connection to the phone if there is one
+ * @param {{browseSessionId: string, live: ?object}} props.data the visit, and the connection to the phone if there is
+ *   one
  */
 export default function Contacts({ data }) {
-  const { entries, error, savedAt } = useList(data, 'contacts', 'listContacts')
+  const { entries, error, savedAt } = useBrowseList(data, 'contacts', 'listContacts')
   const [typed, setTyped] = useState('')
   const text = useDeferredValue(typed)
   const found = useMemo(() => entries && findContacts(entries, text), [entries, text])
@@ -23,11 +24,11 @@ export default function Contacts({ data }) {
       </Field>
       {!data.live && <SavedAt at={savedAt} />}
       <LongList key={text} entries={found} error={error} empty={text ? 'Nothing found.' : data.live ? 'No contacts.' : 'Nothing saved yet.'}>
-        {({ id, name, numbers, emails }) => (
+        {({ id, name, phoneNumbers, emails }) => (
           <li key={id} className={ui.row}>
             <span className={ui.rowMain}>
               <strong>{name || 'No name'}</strong>
-              {[...numbers, ...emails].map((way, i) => (
+              {[...phoneNumbers, ...emails].map((way, i) => (
                 <small key={i}>{way}</small>
               ))}
             </span>

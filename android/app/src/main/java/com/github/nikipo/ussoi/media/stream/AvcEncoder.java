@@ -81,7 +81,8 @@ final class AvcEncoder {
             }
         } catch (IOException | RuntimeException e) {
             release();
-            throw new MediaException(ErrorCode.ERROR_CODE_ENCODER, "The phone's video encoder could not start.", e);
+            throw new MediaException(ErrorCode.ERROR_CODE_ENCODER_ERROR,
+                    "The phone's video encoder could not start.", e);
         }
     }
 

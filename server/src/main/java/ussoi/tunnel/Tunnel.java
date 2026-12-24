@@ -18,8 +18,8 @@ import java.util.Set;
  * Raw serial bytes between one phone and one controller, copied to listeners. A controller is a serial tool that may
  * write, a listener one that only reads.
  *
- * <p>{@link Tunnels} creates it. State belongs to one event loop, and all methods may be called from any thread. When
- * one side cannot keep up the other side is not read, so TCP slows it down and no byte is lost. A slow listener is
+ * <p>{@link TunnelRegistry} creates it. State belongs to one event loop, and all methods may be called from any thread.
+ * When one side cannot keep up the other side is not read, so TCP slows it down and no byte is lost. A slow listener is
  * disconnected instead.
  */
 public final class Tunnel {

@@ -8,7 +8,7 @@ import ui from '../../ui/ui.module.css'
  * seconds.
  */
 export default function Connections() {
-  const { data: devices, error } = useApi('/api/admin/connections', { everyMs: 5000 })
+  const { data: devices, error } = useApi('/api/admin/connections/list', { everyMs: 5000 })
   return (
     <>
       <ErrorText>{error}</ErrorText>

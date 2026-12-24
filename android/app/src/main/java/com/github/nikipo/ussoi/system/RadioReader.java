@@ -43,7 +43,7 @@ final class RadioReader {
     /** True while a background reading runs, so that they do not pile up. */
     private final AtomicBoolean readingCells = new AtomicBoolean();
     /** The strongest cell of the last background reading, in dBm; null if there was none. */
-    private volatile Integer cellsDbm;
+    private volatile Integer lastCellularSignalDbm;
     private volatile long cellsReadAtMs;
 
     /** @param slowReads for calls that may wait for the modem */
@@ -63,22 +63,22 @@ final class RadioReader {
         NetworkCapabilities active = network == null ? null : connectivity.getNetworkCapabilities(network);
         if (active != null) {
             if (active.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                out.setNetworkLabel("Wi-Fi");
-                Integer dbm = wifiDbm(active);
-                if (dbm != null) out.setWifiDbm(dbm);
+                out.setNetworkType("Wi-Fi");
+                Integer dbm = wifiSignalDbm(active);
+                if (dbm != null) out.setWifiSignalDbm(dbm);
             } else if (active.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
-                out.setNetworkLabel("Ethernet");
+                out.setNetworkType("Ethernet");
             } else if (active.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                out.setNetworkLabel(cellularLabel());
+                out.setNetworkType(cellularNetworkType());
             }
         }
-        Integer cell = telephony == null ? null : cellDbm();
-        if (cell != null) out.setCellDbm(cell);
+        Integer cell = telephony == null ? null : cellularSignalDbm();
+        if (cell != null) out.setCellularSignalDbm(cell);
     }
 
     /** @return in dBm, or null if unknown */
     @SuppressWarnings("deprecation")
-    private Integer wifiDbm(NetworkCapabilities active) {
+    private Integer wifiSignalDbm(NetworkCapabilities active) {
         WifiInfo info = null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             TransportInfo transport = active.getTransportInfo();
@@ -91,8 +91,8 @@ final class RadioReader {
     }
 
     /** @return the strongest signal in dBm, or null if unknown */
-    private Integer cellDbm() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return cellDbmBeforeAndroid10();
+    private Integer cellularSignalDbm() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return cellularSignalDbmBeforeAndroid10();
         int best = Integer.MIN_VALUE;
         SignalStrength signal = telephony.getSignalStrength();
         if (signal != null) {
@@ -102,7 +102,7 @@ final class RadioReader {
     }
 
     /** Here Android may ask the modem and wait seconds for it, so this returns what the last reading found. */
-    private Integer cellDbmBeforeAndroid10() {
+    private Integer cellularSignalDbmBeforeAndroid10() {
         if (!Permissions.has(context, Manifest.permission.ACCESS_FINE_LOCATION)) return null;
         if (readingCells.compareAndSet(false, true)) {
             try {
@@ -111,7 +111,7 @@ final class RadioReader {
                 readingCells.set(false); // the session is ending
             }
         }
-        return SystemClock.elapsedRealtime() - cellsReadAtMs < CELLS_OLD_MS ? cellsDbm : null;
+        return SystemClock.elapsedRealtime() - cellsReadAtMs < CELLS_OLD_MS ? lastCellularSignalDbm : null;
     }
 
     /** Reads the cells the phone is connected to, on the thread for slow reads. */
@@ -126,7 +126,7 @@ final class RadioReader {
         } catch (RuntimeException e) {
             AppLog.w("telemetry", "cells cannot be read: " + e);
         } finally {
-            cellsDbm = best == Integer.MIN_VALUE ? null : best;
+            lastCellularSignalDbm = best == Integer.MIN_VALUE ? null : best;
             cellsReadAtMs = SystemClock.elapsedRealtime();
             readingCells.set(false);
         }
@@ -139,7 +139,7 @@ final class RadioReader {
 
     /** "NR", "LTE", "WCDMA" or "GSM"; "Cellular" if Android does not say which. */
     @SuppressLint("MissingPermission")
-    private String cellularLabel() {
+    private String cellularNetworkType() {
         boolean allowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 || Permissions.has(context, Manifest.permission.READ_PHONE_STATE);
         if (telephony == null || !allowed) return "Cellular";

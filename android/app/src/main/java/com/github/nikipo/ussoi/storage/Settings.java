@@ -71,13 +71,13 @@ public final class Settings {
     private static Settings instance;
 
     private final SharedPreferences prefs;
-    private final Switch remoteShell;
-    private final Map<Shared, Switch> shared = new EnumMap<>(Shared.class);
+    private final CachedBooleanPreference remoteShell;
+    private final Map<Shared, CachedBooleanPreference> shared = new EnumMap<>(Shared.class);
 
     private Settings(SharedPreferences prefs) {
         this.prefs = prefs;
-        remoteShell = new Switch(prefs, REMOTE_SHELL);
-        for (Shared what : Shared.values()) shared.put(what, new Switch(prefs, what.key));
+        remoteShell = new CachedBooleanPreference(prefs, REMOTE_SHELL);
+        for (Shared what : Shared.values()) shared.put(what, new CachedBooleanPreference(prefs, what.key));
     }
 
     /** Android's key store did not answer. The settings are still there, so a later call may work. */
@@ -175,7 +175,7 @@ public final class Settings {
     }
 
     /** Takes a server from the list of found ones. The typed address is kept for later. */
-    public void chooseFoundServer(String name, String url) {
+    public void chooseDiscoveredServer(String name, String url) {
         prefs.edit().putString(TYPED_SERVER, typedServer()).putString(SERVER_NAME, name).putString(SERVER, url).apply();
     }
 

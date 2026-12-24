@@ -1,7 +1,7 @@
 import { BrowseMessageSchema } from '../gen/ussoi/v1/ussoi_pb.js'
-import { entriesOf } from './browse.js'
+import { entriesOf } from './browseUtils.js'
 import { fromProtoError } from './errors.js'
-import { SideSocket } from './SideSocket.js'
+import { MessageSocket } from './MessageSocket.js'
 
 /** The phone answers one request after the other, so this counts from its last sign of life. */
 const SILENCE_LIMIT_MS = 30_000
@@ -18,23 +18,23 @@ export class BrowseClient {
   #pending = new Map()
   #timer = 0
   #listeners = new Set()
-  #noteListeners = new Set()
+  #notificationListeners = new Set()
   #access = null
 
   /**
    * Opens the socket at once.
    * @param {object} options
-   * @param {string} options.url address of the browse socket, with its `browseId`
+   * @param {string} options.url address of the browse socket, with its `browseSessionId`
    * @param {(text: string) => void} options.onEnd called once with why the connection ended, unless close() was called
    * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
    */
   constructor({ url, onEnd, createSocket }) {
     this.#onEnd = onEnd
-    this.#socket = new SideSocket({
+    this.#socket = new MessageSocket({
       url,
       schema: BrowseMessageSchema,
       createSocket,
-      onMessage: (kind) => this.#receive(kind),
+      onMessage: (payload) => this.#receive(payload),
       onEnd: (text) => {
         this.#finish(text)
         this.#onEnd(text)
@@ -61,25 +61,25 @@ export class BrowseClient {
    * @returns {() => void} removes the listener
    */
   onNotification(listener) {
-    this.#noteListeners.add(listener)
-    return () => this.#noteListeners.delete(listener)
+    this.#notificationListeners.add(listener)
+    return () => this.#notificationListeners.delete(listener)
   }
 
   /**
-   * Sends one request, for example `request('listFolder', { path })`, and collects all parts of its reply.
-   * @param {string} what the case name of the request in the proto
+   * Sends one request, for example `request('listFolder', { path })`, and collects all parts of its response.
+   * @param {string} query the case name of the request in the proto
    * @param {object} [value] the fields of that case
-   * @param {Uint8Array} [known] the fingerprint of the saved list. If it still fits, the answer is `unchanged` and has
-   *   no entries
-   * @returns {Promise<{entries: object[], more: boolean, unchanged: boolean, showingIds: Array}>} settles with the last
-   *   part of the reply. Rejects with an Error whose text is for the operator
+   * @param {Uint8Array} [knownFingerprint] the fingerprint of the saved list. If it still fits, the answer is
+   *   `unchanged` and has no entries
+   * @returns {Promise<{entries: object[], hasMore: boolean, unchanged: boolean, activeIds: Array}>} settles with
+   *   the last part of the response. Rejects with an Error whose text is for the operator
    */
-  request(what, value = {}, known = undefined) {
+  request(query, value = {}, knownFingerprint = undefined) {
     if (this.#ended) return Promise.reject(new Error(this.#ended))
     const id = this.#nextId++
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { entries: [], resolve, reject })
-      this.#socket.send('request', { id, known, what: { case: what, value } })
+      this.#socket.send('request', { id, knownFingerprint, query: { case: query, value } })
       this.#watchSilence()
     })
   }
@@ -90,28 +90,29 @@ export class BrowseClient {
     this.#socket.close()
   }
 
-  #receive(kind) {
+  #receive(payload) {
     this.#watchSilence()
-    if (kind.case === 'reply') this.#onReply(kind.value)
-    else if (kind.case === 'notification') this.#noteListeners.forEach((listener) => listener(kind.value))
-    else if (kind.case === 'access') {
-      this.#access = kind.value
+    if (payload.case === 'response') this.#onResponse(payload.value)
+    else if (payload.case === 'notification') this.#notificationListeners.forEach((listener) => listener(payload.value))
+    else if (payload.case === 'access') {
+      this.#access = payload.value
       this.#listeners.forEach((listener) => listener())
     }
   }
 
-  #onReply({ id, last, what, unchanged }) {
+  #onResponse({ id, isLast, result, unchanged }) {
     const waiting = this.#pending.get(id)
     if (!waiting) return
-    if (what.case === 'error') {
+    if (result.case === 'error') {
       this.#pending.delete(id)
-      waiting.reject(fromProtoError(what.value))
+      waiting.reject(fromProtoError(result.value))
       return
     }
-    for (const entry of entriesOf(what)) waiting.entries.push(entry)
-    if (!last) return
+    for (const entry of entriesOf(result)) waiting.entries.push(entry)
+    if (!isLast) return
     this.#pending.delete(id)
-    waiting.resolve({ entries: waiting.entries, more: what.value?.more ?? false, unchanged, showingIds: what.value?.showingIds ?? [] })
+    const { hasMore = false, activeIds = [] } = result.value ?? {}
+    waiting.resolve({ entries: waiting.entries, hasMore, unchanged, activeIds })
   }
 
   /** Starts the time limit again. Every request sent and every message received counts as a sign of life. */

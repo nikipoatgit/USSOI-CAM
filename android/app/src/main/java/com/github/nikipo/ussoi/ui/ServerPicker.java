@@ -12,9 +12,9 @@ import androidx.annotation.NonNull;
 import com.github.nikipo.ussoi.R;
 import com.github.nikipo.ussoi.databinding.ActivityMainBinding;
 import com.github.nikipo.ussoi.databinding.RowServerBinding;
-import com.github.nikipo.ussoi.network.FoundServer;
+import com.github.nikipo.ussoi.network.DiscoveredServer;
 import com.github.nikipo.ussoi.network.ServerAddress;
-import com.github.nikipo.ussoi.network.ServerRow;
+import com.github.nikipo.ussoi.network.ServerListItem;
 import com.github.nikipo.ussoi.storage.Settings;
 
 import java.util.Collections;
@@ -29,7 +29,7 @@ final class ServerPicker {
     private final ActivityMainBinding view;
     private final Settings settings;
     private final Context context;
-    private List<FoundServer> found = Collections.emptyList();
+    private List<DiscoveredServer> found = Collections.emptyList();
     /** Whether the address field is open. */
     private boolean typing;
 
@@ -43,7 +43,7 @@ final class ServerPicker {
         view.enterAddress.address.setVisibility(View.GONE);
         view.enterAddress.getRoot().setOnClickListener(v -> openAddress());
         view.server.setContentDescription(context.getString(R.string.enter_address));
-        Screens.bind(view.server, settings.typedServer(), typed -> {
+        ScreenUtils.bind(view.server, settings.typedServer(), typed -> {
             settings.chooseTypedServer(typed);
             show();
         });
@@ -60,7 +60,7 @@ final class ServerPicker {
      *
      * @param servers all servers seen at this moment, not only the new ones
      */
-    void showFound(List<FoundServer> servers) {
+    void showFound(List<DiscoveredServer> servers) {
         found = servers;
         show();
     }
@@ -76,9 +76,9 @@ final class ServerPicker {
                 InputMethodManager.class).showSoftInput(view.server, 0));
     }
 
-    private void choose(ServerRow row) {
+    private void choose(ServerListItem row) {
         typing = false;
-        settings.chooseFoundServer(row.name, row.url);
+        settings.chooseDiscoveredServer(row.name, row.url);
         show();
     }
 
@@ -87,16 +87,16 @@ final class ServerPicker {
         view.serverError.setVisibility(View.GONE);
         boolean listed = false;
         view.servers.removeAllViews();
-        for (ServerRow row : ServerRow.of(found, settings.serverName(), settings.server())) {
+        for (ServerListItem row : ServerListItem.of(found, settings.serverName(), settings.server())) {
             listed |= row.chosen;
             addRow(row);
         }
         view.addressBox.setVisibility(typing ? View.VISIBLE : View.GONE);
         mark(view.enterAddress, typing && !listed);
-        Screens.showOrHide(view.addressNote, note(settings.typedServer()));
+        ScreenUtils.showOrHide(view.addressNote, note(settings.typedServer()));
     }
 
-    private void addRow(ServerRow row) {
+    private void addRow(ServerListItem row) {
         RowServerBinding line = RowServerBinding.inflate(LayoutInflater.from(context), view.servers, true);
         line.name.setText(row.name);
         line.address.setText(!row.compatible ? context.getString(R.string.not_compatible, row.address)

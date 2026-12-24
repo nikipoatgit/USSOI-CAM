@@ -34,7 +34,7 @@ const respond = (requestId, result) => sockets.at(-1).receive({ requestId, body:
 
 describe('ControlClient', () => {
   it('is ready only after ServerHello', async () => {
-    await expect(client.request('getInfo')).rejects.toThrow(/Not connected/)
+    await expect(client.request('getDeviceInfo')).rejects.toThrow(/Not connected/)
     expect(client.signal('offerSdp', 'x')).toBe(false)
     sockets[0].hello()
     expect(states).toEqual([Link.CONNECTING, Link.READY])
@@ -43,14 +43,14 @@ describe('ControlClient', () => {
 
   it('matches responses to requests by id', async () => {
     sockets[0].hello()
-    const info = client.request('getInfo')
+    const info = client.request('getDeviceInfo')
     const stop = client.request('stopStream')
     const [a, b] = sockets[0].sent
     expect(a.protocolVersion).toBe(3)
     expect(a.requestId).not.toBe(b.requestId)
     respond('unknown', { case: 'ok', value: {} })
     respond(b.requestId, { case: 'error', value: { code: ErrorCode.INVALID_STATE, message: 'nothing to stop' } })
-    respond(a.requestId, { case: 'info', value: { ramFreeBytes: 5n } })
+    respond(a.requestId, { case: 'deviceInfo', value: { ramFreeBytes: 5n } })
     await expect(info).resolves.toMatchObject({ ramFreeBytes: 5n })
     await expect(stop).rejects.toMatchObject({ code: ErrorCode.INVALID_STATE, message: 'nothing to stop', requestId: b.requestId })
   })
@@ -58,13 +58,13 @@ describe('ControlClient', () => {
   it('gives the message of an Ok', async () => {
     sockets[0].hello()
     const start = client.request('startStream')
-    respond(sockets[0].sent[0].requestId, { case: 'ok', value: { sealedIce: Uint8Array.of(1, 2) } })
-    await expect(start).resolves.toMatchObject({ sealedIce: Uint8Array.of(1, 2) })
+    respond(sockets[0].sent[0].requestId, { case: 'ok', value: { sealedIceServers: Uint8Array.of(1, 2) } })
+    await expect(start).resolves.toMatchObject({ sealedIceServers: Uint8Array.of(1, 2) })
   })
 
   it('times out after 12 s and treats the link as dead', async () => {
     sockets[0].hello()
-    const request = client.request('getInfo')
+    const request = client.request('getDeviceInfo')
     const failed = expect(request).rejects.toMatchObject({ code: ErrorCode.TIMEOUT })
     vi.advanceTimersByTime(11_999)
     expect(client.state).toBe(Link.READY)
@@ -81,7 +81,7 @@ describe('ControlClient', () => {
     vi.advanceTimersByTime(14_999)
     expect(sockets[0].sent).toEqual([])
     vi.advanceTimersByTime(1)
-    expect(sockets[0].sent[0].body.value.cmd.case).toBe('getInfo')
+    expect(sockets[0].sent[0].body.value.command.case).toBe('getDeviceInfo')
     respond(sockets[0].sent[0].requestId, { case: 'error', value: { code: ErrorCode.DEVICE_OFFLINE, message: 'offline' } })
     vi.advanceTimersByTime(15_000)
     expect(client.state).toBe(Link.READY)
@@ -95,7 +95,7 @@ describe('ControlClient', () => {
   it('rejects open requests on a drop and reconnects with growing, capped delays', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(1)
     sockets[0].hello()
-    const request = client.request('getInfo')
+    const request = client.request('getDeviceInfo')
     sockets[0].onclose({ code: 1006 })
     await expect(request).rejects.toThrow(/lost/)
     for (const delay of [500, 1000, 2000, 4000, 8000, 10_000, 10_000]) {

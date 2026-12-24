@@ -14,7 +14,7 @@ export default function EventLog({ view }) {
       {view.events.toReversed().map((event) => (
         <li key={event.id}>
           <span className={LEVEL_CLASS[event.level]}>{event.message}</span>
-          <small>{[clock(event.atMs), event.component, LEVEL_WORD[event.level], event.requestId].filter(Boolean).join(' · ')}</small>
+          <small>{[clock(event.timestampMs), event.component, LEVEL_WORD[event.level], event.requestId].filter(Boolean).join(' · ')}</small>
         </li>
       ))}
     </ul>

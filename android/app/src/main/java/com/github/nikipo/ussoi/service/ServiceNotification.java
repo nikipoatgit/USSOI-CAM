@@ -12,12 +12,12 @@ import androidx.core.app.NotificationCompat;
 
 import com.github.nikipo.ussoi.R;
 import com.github.nikipo.ussoi.control.ConnectionFsm.State;
+import com.github.nikipo.ussoi.ui.ConnectionStateFormatter;
 import com.github.nikipo.ussoi.ui.MainActivity;
-import com.github.nikipo.ussoi.ui.StateText;
 
 /**
  * The notifications of the service: one with a Stop button while it runs, and one that says why it ended by itself.
- * {@link UssoiService} owns one; {@link StayConnected} makes its own to report a refused start.
+ * {@link UssoiService} owns one; {@link ServiceRestartReceiver} makes its own to report a refused start.
  */
 final class ServiceNotification {
 
@@ -51,7 +51,7 @@ final class ServiceNotification {
      * @param problem the last problem in plain words, or empty
      */
     Notification running(State state, String problem) {
-        return base(context.getString(StateText.of(state)), problem)
+        return base(context.getString(ConnectionStateFormatter.of(state)), problem)
                 .setOngoing(true)
                 .addAction(0, context.getString(R.string.stop), stop)
                 .build();

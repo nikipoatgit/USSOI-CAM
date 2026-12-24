@@ -51,9 +51,9 @@ public class NotificationHistoryTest {
         history.removed("a");
         List<Notification> all = all();
         assertEquals("two", all.get(0).getText());
-        assertTrue(all.get(0).getShowing());
+        assertTrue(all.get(0).getIsActive());
         assertEquals("one", all.get(1).getText());
-        assertFalse(all.get(1).getShowing());
+        assertFalse(all.get(1).getIsActive());
     }
 
     @Test
@@ -66,7 +66,7 @@ public class NotificationHistoryTest {
         Notification first = later.poll(5, TimeUnit.SECONDS);
         Notification hidden = later.poll(5, TimeUnit.SECONDS);
         assertEquals(first.getId(), hidden.getId());
-        assertFalse(hidden.getShowing());
+        assertFalse(hidden.getIsActive());
         assertEquals("two", later.poll(5, TimeUnit.SECONDS).getText());
         assertTrue(later.isEmpty());
     }
@@ -87,22 +87,22 @@ public class NotificationHistoryTest {
         history.removed("a");
         history.posted(posted("a", "one", 1));
         assertEquals("one", all().get(0).getText());
-        assertTrue(later.take().getShowing());
+        assertTrue(later.take().getIsActive());
         assertTrue(later.isEmpty());
     }
 
     @Test
-    public void hidesOnlyWhatIsShowingOldestFirst() throws Exception {
+    public void hidesOnlyWhatIsActiveOldestFirst() throws Exception {
         history.posted(posted("a", "one", 1));
         history.posted(posted("b", "two", 2));
         history.posted(posted("a", "three", 3));
         history.listen(later::add);
-        history.showing(Arrays.asList());
+        history.setActive(Arrays.asList());
         all();
         assertEquals("two", later.take().getText());
         assertEquals("three", later.take().getText());
         assertTrue(later.isEmpty());
-        assertTrue(all().stream().noneMatch(Notification::getShowing));
+        assertTrue(all().stream().noneMatch(Notification::getIsActive));
     }
 
     @Test
@@ -114,11 +114,11 @@ public class NotificationHistoryTest {
         history = new NotificationHistory(file, 10);
         assertEquals(before, all());
         // "a" was dismissed meanwhile, "c" is new.
-        history.showing(Arrays.asList(posted("c", "three", 3), posted("b", "two", 2)));
+        history.setActive(Arrays.asList(posted("c", "three", 3), posted("b", "two", 2)));
         List<Notification> after = all();
         assertEquals(3, after.size());
         assertEquals(before.get(0), after.get(1));
-        assertFalse(after.get(2).getShowing());
+        assertFalse(after.get(2).getIsActive());
         assertTrue(after.get(0).getId() > before.get(0).getId());
     }
 

@@ -16,7 +16,7 @@ export default function LoginPage() {
     setBusy(true)
     setError(null)
     try {
-      await sealedApi('/api/user/login', { userId: form.get('userId'), password: form.get('password') })
+      await sealedApi('/api/auth/login', { userId: form.get('userId'), password: form.get('password') })
       navigate('/home', { replace: true })
     } catch (failure) {
       setError(failure.message)

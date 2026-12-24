@@ -9,13 +9,13 @@ import ussoi.db.DeviceStore.Device;
 import ussoi.db.EventLog;
 import ussoi.db.UserStore;
 import ussoi.http.ApiException;
-import ussoi.http.Call;
+import ussoi.http.ApiRequest;
 
 import java.util.concurrent.CompletableFuture;
 
 /**
  * Asks an admin for the password again before a shell or the data of a phone is opened: on plain HTTP a copied login
- * cookie would otherwise be enough. All calls share one limit of attempts.
+ * cookie would otherwise be enough. All requests share one limit of attempts.
  */
 public final class PasswordCheck {
     private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
@@ -34,17 +34,17 @@ public final class PasswordCheck {
     }
 
     /**
-     * Checks the password and gives the phone of the call, which has the fields deviceId and password.
+     * Checks the password and gives the phone of the request, which has the fields deviceId and password.
      *
      * @param what the password is for, in words for the log
      * @return the phone, or a failure: 403 for a wrong password, 404 for a phone that the user may not see
      * @throws ApiException 429 after 10 wrong attempts in 5 minutes from one address
      */
-    CompletableFuture<Device> phone(Call call, String what) {
-        String deviceId = call.text("deviceId", Call.MAX_NAME);
-        String password = call.raw("password", UserApi.MAX_PASSWORD);
-        String userId = call.session().userId();
-        String address = call.client().address();
+    CompletableFuture<Device> verifyAndFindPhone(ApiRequest request, String what) {
+        String deviceId = request.text("deviceId", ApiRequest.MAX_NAME);
+        String password = request.raw("password", UserApi.MAX_PASSWORD);
+        String userId = request.session().userId();
+        String address = request.client().address();
         if (!limit.tryAcquire(address)) throw new ApiException(429, "Too many attempts. Wait 5 minutes and try again.");
         return users.find(userId)
                 .thenCompose(user -> passwords.verify(password, user.map(UserStore.User::passwordHash).orElse(null)))

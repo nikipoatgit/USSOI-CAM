@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { graphLines, timeOfDay } from '../../core/logs.js'
+import { graphLines, timeOfDay } from '../../core/adminLogs.js'
 import css from './Logs.module.css'
 
 /**
@@ -11,12 +11,12 @@ import css from './Logs.module.css'
  * @param {string} props.unit
  * @param {[number, number]} [props.range] lowest and highest value of the scale; made from the values when left out
  * @param {{from: number, to: number}} props.span time shown, in milliseconds since 1970
- * @param {{at: number}[]} props.rows readings, oldest first
+ * @param {{timestamp: number}[]} props.rows readings, oldest first
  * @param {function(object): (number|undefined)} props.value takes the value out of a row, undefined when unknown
  */
 export default function Graph({ label, unit, range, span, rows, value }) {
   const [chosen, setChosen] = useState(null)
-  const points = rows.map((row) => ({ at: row.at, value: value(row) })).filter((point) => point.value !== undefined)
+  const points = rows.map((row) => ({ at: row.timestamp, value: value(row) })).filter((point) => point.value !== undefined)
   if (!points.length) return null
   const values = points.map((point) => point.value)
   const [low, high] = range ?? [Math.floor(Math.min(...values) - 1), Math.ceil(Math.max(...values) + 1)]

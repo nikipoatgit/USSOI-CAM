@@ -9,7 +9,7 @@ import org.slf4j.LoggerFactory;
 import ussoi.db.UserStore.Session;
 import ussoi.device.Peer;
 import ussoi.relay.RelaySocket;
-import ussoi.v1.DownloadHead;
+import ussoi.v1.DownloadHeader;
 import ussoi.ws.CloseCode;
 import ussoi.ws.SocketHandler;
 
@@ -21,10 +21,10 @@ import java.util.concurrent.TimeUnit;
  * One file or folder on its way from a phone to a browser, used once. The phone sends over a WebSocket, the browser
  * reads an HTTP answer. Nothing is stored.
  *
- * <p>{@link Downloads} creates it. State belongs to one event loop. The phone is read only while the browser takes the
- * bytes. As a {@link Peer} it ends with the login that asked for it.
+ * <p>{@link DownloadRegistry} creates it. State belongs to one event loop. The phone is read only while the browser
+ * takes the bytes. As a {@link Peer} it ends with the login that asked for it.
  *
- * <p>The phone sends a {@link DownloadHead}, then raw bytes, and an empty message when it is complete.
+ * <p>The phone sends a {@link DownloadHeader}, then raw bytes, and an empty message when it is complete.
  */
 public final class Download implements RelaySocket.Target, Peer {
     /**
@@ -32,8 +32,8 @@ public final class Download implements RelaySocket.Target, Peer {
      * and at the end either {@link #complete} or {@link #fail}.
      */
     public interface Receiver {
-        /** Begins the answer. The head has the file name, and the size if the phone knows it. */
-        void start(DownloadHead head);
+        /** Begins the answer. The header has the file name, and the size if the phone knows it. */
+        void start(DownloadHeader header);
 
         /** Takes over one reference to the bytes. */
         void write(ByteBuf bytes);
@@ -65,8 +65,8 @@ public final class Download implements RelaySocket.Target, Peer {
     private Channel phone;
     private Receiver browser;
     /** First message of the phone, or {@code null} until it was passed on. */
-    private DownloadHead head;
-    /** File bytes given to the browser so far. Compared with the size in the head. */
+    private DownloadHeader header;
+    /** File bytes given to the browser so far. Compared with the size in the header. */
     private long passed;
     private boolean over;
 
@@ -172,15 +172,18 @@ public final class Download implements RelaySocket.Target, Peer {
     private void passOn() {
         while (!over && browser != null && !waiting.isEmpty()) {
             ByteBuf bytes = waiting.remove();
-            if (head == null) {
+            if (header == null) {
                 start(bytes);
             } else if (!bytes.isReadable()) {
                 bytes.release();
-                if (head.hasSizeBytes() && passed != head.getSizeBytes()) finish("The file changed while it was read.");
-                else finish(null);
+                if (header.hasSizeBytes() && passed != header.getSizeBytes()) {
+                    finish("The file changed while it was read.");
+                } else {
+                    finish(null);
+                }
             } else {
                 passed += bytes.readableBytes();
-                if (head.hasSizeBytes() && passed > head.getSizeBytes()) {
+                if (header.hasSizeBytes() && passed > header.getSizeBytes()) {
                     bytes.release();
                     finish("The file changed while it was read.");
                 } else {
@@ -191,16 +194,16 @@ public final class Download implements RelaySocket.Target, Peer {
         applyBackpressure();
     }
 
-    /** Reads the head and begins the answer to the browser. Releases the bytes. */
+    /** Reads the header and begins the answer to the browser. Releases the bytes. */
     private void start(ByteBuf bytes) {
         try {
-            DownloadHead sent = DownloadHead.parseFrom(bytes.nioBuffer());
+            DownloadHeader sent = DownloadHeader.parseFrom(bytes.nioBuffer());
             if (sent.getSizeBytes() < 0) {
                 finish("The phone sent a size that is not valid.");
                 return;
             }
-            head = sent;
-            browser.start(head);
+            header = sent;
+            browser.start(header);
         } catch (InvalidProtocolBufferException e) {
             finish("A message of the phone could not be read.");
         } finally {

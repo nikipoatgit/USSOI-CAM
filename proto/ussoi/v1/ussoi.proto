@@ -20,8 +20,8 @@ message Envelope {
     Telemetry telemetry = 15;         // phone -> all browsers, periodic
     Signal signal = 16;               // browser <-> phone, routed by peer_id
     DeviceEvent device_event = 17;    // phone -> all browsers, for the operator's log
-    DeviceOnline device_online = 18;  // server -> browsers
-    PeerGone peer_gone = 19;          // server -> phone, that browser disconnected
+    DevicePresence device_presence = 18;  // server -> browsers
+    PeerDisconnected peer_disconnected = 19;          // server -> phone, that browser disconnected
     LinkProbe link_probe = 20;        // phone -> server, which sends it straight back
   }
 }
@@ -32,7 +32,7 @@ message DeviceHello {
   string app_version = 1;
   DeviceIdentity identity = 2;
   repeated Camera cameras = 3;
-  bytes ice_key = 4;  // X-Wing public key for StartStream.sealed_ice, new for each connection. The server keeps it to itself
+  bytes ice_public_key = 4;  // X-Wing public key for StartStream.sealed_ice_servers, new for each connection. The server keeps it to itself
 }
 
 message ServerHello {
@@ -42,18 +42,18 @@ message ServerHello {
   string peer_id = 3;
   Role role = 4;
   bool device_online = 5;
-  DeviceHello device = 6;        // last known, absent if never connected
+  DeviceHello device_hello = 6;        // last known, absent if never connected
   DeviceState device_state = 7;  // last known, absent if never connected
   repeated TurnServer turn_servers = 8;  // to choose from, empty for viewers
 }
 
 // What an operator may know of a TURN server. Never its address or credentials.
 message TurnServer {
-  string id = 1;  // for StartStream.turn_server
+  string id = 1;  // for StartStream.turn_selection
   string name = 2;
 }
 
-// Travels only encrypted, as sealed_ice, see proto/README.md. Never log it.
+// Travels only encrypted, as sealed_ice_servers, see proto/README.md. Never log it.
 message IceServers { repeated IceServer servers = 1; }
 
 message IceServer {
@@ -62,8 +62,8 @@ message IceServer {
   string credential = 3;
 }
 
-message DeviceOnline { bool online = 1; }
-message PeerGone {}
+message DevicePresence { bool online = 1; }
+message PeerDisconnected {}
 message LinkProbe { uint32 id = 1; }
 
 enum Role {
@@ -76,7 +76,7 @@ enum Role {
 // ---- Requests ----
 
 message Request {
-  oneof cmd {
+  oneof command {
     StartStream start_stream = 1;
     StopStream stop_stream = 2;
     UpdateStream update_stream = 3;
@@ -84,9 +84,9 @@ message Request {
     StopRecording stop_recording = 5;
     StartTunnel start_tunnel = 6;
     StopTunnel stop_tunnel = 7;
-    GetInfo get_info = 8;
+    GetDeviceInfo get_device_info = 8;
     OpenShell open_shell = 9;  // only from the server itself, never from a browser
-    OpenBrowse open_browse = 10;      // the same
+    OpenBrowseSession open_browse_session = 10;      // the same
     OpenDownload open_download = 11;  // the same
   }
 }
@@ -110,9 +110,9 @@ message StartStream {
   VideoConfig video = 2;
   bool audio = 3;  // WEBRTC only
   bool take_over = 4;  // stop another owner's stream first. The server clears it unless the sender is admin
-  string turn_server = 5;  // "auto", "none" or one or more TurnServer.id with commas between. Required
-  bytes ice_key = 6;       // the browser's X-Wing public key for Ok.sealed_ice, new for each start_stream
-  bytes sealed_ice = 7;    // server -> phone: IceServers for this stream. The server clears 5 and 6 and always sets 7 itself
+  string turn_selection = 5;  // "auto", "none" or one or more TurnServer.id with commas between. Required
+  bytes ice_public_key = 6;       // the browser's X-Wing public key for Ok.sealed_ice_servers, new for each start_stream
+  bytes sealed_ice_servers = 7;    // server -> phone: IceServers for this stream. The server clears 5 and 6 and always sets 7 itself
 }
 message StopStream {}
 
@@ -134,15 +134,15 @@ message StopRecording {}
 
 message StartTunnel { string tunnel_id = 1; }
 message StopTunnel { string tunnel_id = 1; }
-message GetInfo {}
+message GetDeviceInfo {}
 
 // The phone opens /ws/device/shell with this id, starts a shell, and answers Ok when both are ready.
 message OpenShell { string shell_id = 1; }
 
 // The phone opens /ws/device/browse with this id and answers Ok when the socket is open.
-message OpenBrowse { string browse_id = 1; }
+message OpenBrowseSession { string browse_session_id = 1; }
 
-// The phone opens /ws/device/download with this id, sends DownloadHead, and answers Ok.
+// The phone opens /ws/device/download with this id, sends DownloadHeader, and answers Ok.
 message OpenDownload {
   string download_id = 1;
   string path = 2;  // a file or a folder, as in FolderEntry
@@ -154,11 +154,11 @@ message Response {
   oneof result {
     Ok ok = 1;
     Error error = 2;
-    DeviceInfo info = 3;
+    DeviceInfo device_info = 3;
   }
 }
 message Ok {
-  bytes sealed_ice = 1;  // server -> browser, only for start_stream: IceServers for this stream
+  bytes sealed_ice_servers = 1;  // server -> browser, only for start_stream: IceServers for this stream
 }
 
 message Error {
@@ -169,17 +169,17 @@ message Error {
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   ERROR_CODE_INVALID_ARGUMENT = 1;
-  ERROR_CODE_UNAUTHORIZED = 2;
+  ERROR_CODE_FORBIDDEN = 2;       // the role of the user does not allow it
   ERROR_CODE_DEVICE_OFFLINE = 3;
   ERROR_CODE_TIMEOUT = 4;
   ERROR_CODE_BUSY = 5;           // another browser holds the stream, or a transition is running
   ERROR_CODE_INVALID_STATE = 6;
   ERROR_CODE_UNSUPPORTED = 7;
   ERROR_CODE_NOT_FOUND = 8;
-  ERROR_CODE_PERMISSION = 9;     // missing Android permission
-  ERROR_CODE_CAMERA = 10;
-  ERROR_CODE_ENCODER = 11;
-  ERROR_CODE_STORAGE = 12;
+  ERROR_CODE_ANDROID_PERMISSION = 9;     // missing Android permission
+  ERROR_CODE_CAMERA_ERROR = 10;
+  ERROR_CODE_ENCODER_ERROR = 11;
+  ERROR_CODE_STORAGE_ERROR = 12;
   ERROR_CODE_NO_UDP_PATH = 13;   // ICE failed: no direct or relayed UDP path
   ERROR_CODE_INTERNAL = 14;
 }
@@ -191,7 +191,7 @@ message DeviceState {
   RecordingState recording = 2;
   repeated TunnelState tunnels = 3;
   bool shell_open = 4;  // an admin has a remote shell open
-  bool browse_open = 5;  // an admin looks at files, messages, notifications or contacts, or downloads
+  bool browse_session_open = 5;  // an admin looks at files, messages, notifications or contacts, or downloads
 }
 
 message StreamState {
@@ -199,7 +199,7 @@ message StreamState {
     PHASE_UNSPECIFIED = 0;
     PHASE_OFF = 1;
     PHASE_STARTING = 2;      // opening camera and encoder
-    PHASE_WAITING_PEER = 3;  // ready for the browser's offer
+    PHASE_WAITING_FOR_PEER = 3;  // ready for the browser's offer
     PHASE_LIVE = 4;
     PHASE_STOPPING = 5;
     PHASE_FAILED = 6;        // error is set; start_stream is allowed again
@@ -213,8 +213,8 @@ message StreamState {
   uint32 rotation_degrees = 7;
   Error error = 8;
   // Set by the phone on a weak link, so that video gives way to control, telemetry and tunnels:
-  uint32 link_limit_bps = 9;  // video is held to this, 0 = not limited
-  bool link_paused = 10;      // no video is sent until the link is better
+  uint32 link_bitrate_limit_bps = 9;  // video is held to this, 0 = not limited
+  bool paused_by_link = 10;      // no video is sent until the link is better
 }
 
 message RecordingState {
@@ -260,7 +260,7 @@ message DeviceEvent {
     LEVEL_WARN = 2;
     LEVEL_ERROR = 3;
   }
-  int64 at_ms = 1;
+  int64 timestamp_ms = 1;
   Level level = 2;
   string component = 3;
   string message = 4;
@@ -270,7 +270,7 @@ message DeviceEvent {
 // ---- Remote shell, on sockets of its own ----
 
 message ShellMessage {
-  oneof kind {
+  oneof payload {
     bytes data = 1;      // both ways: what was typed, and what the shell printed
     ShellSize size = 2;  // browser -> phone
     ShellExit exit = 3;  // phone -> browser, the last message
@@ -285,9 +285,9 @@ message ShellExit { sint32 code = 1; }  // negative = ended by this signal
 // ---- Files, messages, notifications and contacts, on sockets of their own. Read only. ----
 
 message BrowseMessage {
-  oneof kind {
+  oneof payload {
     BrowseRequest request = 1;      // browser -> phone
-    BrowseReply reply = 2;          // phone -> browser
+    BrowseResponse response = 2;          // phone -> browser
     BrowseAccess access = 3;        // phone -> browser, first message, and again on every change
     Notification notification = 4;  // phone -> browser after list_notifications: a new or changed one, matched by id
   }
@@ -308,7 +308,7 @@ message BrowseAccess {
 
 message BrowseRequest {
   uint32 id = 1;  // chosen by the browser, new for each request
-  oneof what {
+  oneof query {
     ListFolder list_folder = 2;
     ListConversations list_conversations = 3;
     SyncMessages sync_messages = 4;
@@ -316,36 +316,36 @@ message BrowseRequest {
     ListContacts list_contacts = 6;
   }
   // For folder, conversations and contacts: the fingerprint of the list that is saved, so that it is not sent again.
-  bytes known = 7;
+  bytes known_fingerprint = 7;
 }
 message ListFolder { string path = 1; }  // empty = the storages of the phone
 message ListConversations {}
 // Those of all conversations that came after this one, oldest first. 0 = from the beginning.
 message SyncMessages {
   int64 after_id = 1;
-  int64 after_at_ms = 2;  // finds the place again when that message is no longer on the phone
+  int64 after_timestamp_ms = 2;  // finds the place again when that message is no longer on the phone
 }
 message ListNotifications { int64 after_id = 1; }
 message ListContacts {}
 
 // One or more for each request. An error is always the last one.
-message BrowseReply {
+message BrowseResponse {
   uint32 id = 1;
-  bool last = 2;
-  oneof what {
+  bool is_last = 2;
+  oneof result {
     Error error = 3;
-    Folder folder = 4;
+    FolderListing folder = 4;
     ConversationList conversations = 5;
     MessageList messages = 6;
     NotificationList notifications = 7;
     ContactList contacts = 8;
   }
-  // Only in the last reply for folder, conversations and contacts:
+  // Only in the last response for folder, conversations and contacts:
   bytes fingerprint = 9;  // of the whole list
   bool unchanged = 10;    // it is the known one, so nothing else is sent
 }
 
-message Folder { repeated FolderEntry entries = 1; }  // in no order
+message FolderListing { repeated FolderEntry entries = 1; }  // in no order
 message FolderEntry {
   string name = 1;  // for people
   string path = 2;  // for list_folder and downloads. Never build one from names
@@ -357,53 +357,53 @@ message FolderEntry {
 message ConversationList { repeated Conversation conversations = 1; }  // newest first
 message Conversation {
   int64 id = 1;
-  repeated Person people = 2;
+  repeated Participant participants = 2;
   string snippet = 3;
-  int64 at_ms = 4;
+  int64 timestamp_ms = 4;
   bool unread = 5;
 }
-message Person {
-  string number = 1;
+message Participant {
+  string phone_number = 1;
   string name = 2;  // empty if unknown, or if contacts are not allowed
 }
 
 message MessageList {
   repeated TextMessage messages = 1;
-  bool more = 2;  // ask again after the last one
+  bool has_more = 2;  // ask again after the last one
 }
 message TextMessage {
   int64 id = 1;
-  int64 at_ms = 2;
-  bool sent = 3;  // by this phone, else received
+  int64 timestamp_ms = 2;
+  bool is_outgoing = 3;  // by this phone, else received
   string text = 4;
-  string number = 5;  // of the sender, for received ones
+  string sender_number = 5;  // of the sender, for received ones
   int64 conversation_id = 6;
 }
 
 message NotificationList {
   repeated Notification notifications = 1;  // newest first
-  repeated int64 showing_ids = 2;           // all that are still on the phone, also older ones
+  repeated int64 active_ids = 2;           // all that are still on the phone, also older ones
 }
 message Notification {
   int64 id = 1;  // grows, and is never used again
-  string app = 2;  // its name
+  string app_name = 2;  // its name
   string title = 3;
   string text = 4;
-  int64 at_ms = 5;
-  bool showing = 6;  // still on the phone, else dismissed
+  int64 timestamp_ms = 5;
+  bool is_active = 6;  // still on the phone, else dismissed
 }
 
 message ContactList { repeated Contact contacts = 1; }  // by name
 message Contact {
   int64 id = 1;
   string name = 2;
-  repeated string numbers = 3;
+  repeated string phone_numbers = 3;
   repeated string emails = 4;
 }
 
 // First frame on /ws/device/download. The frames after it are raw bytes.
-message DownloadHead {
-  string name = 1;                  // of the file to save, "Camera.zip" for a folder
+message DownloadHeader {
+  string file_name = 1;                  // of the file to save, "Camera.zip" for a folder
   optional uint64 size_bytes = 2;   // exact. Absent for a folder, whose size is not known before
 }
 
@@ -413,11 +413,11 @@ message Telemetry {
   int64 sent_at_ms = 1;
   optional sint32 battery_current_ma = 2;  // negative = discharging
   optional uint32 battery_percent = 3;
-  optional float battery_temp_c = 4;
+  optional float battery_temperature_c = 4;
   optional uint32 thermal_status = 5;      // Android 0-6
-  optional sint32 cell_dbm = 6;
-  optional sint32 wifi_dbm = 7;
-  string network_label = 8;                // "Wi-Fi", "LTE", "NR", "" if unknown
+  optional sint32 cellular_signal_dbm = 6;
+  optional sint32 wifi_signal_dbm = 7;
+  string network_type = 8;                // "Wi-Fi", "LTE", "NR", "" if unknown
   uint32 upload_bytes_per_s = 9;           // this app only
   uint32 download_bytes_per_s = 10;
   uint64 session_bytes = 11;
@@ -436,10 +436,10 @@ message Location {
 // ---- WebRTC signalling, used by both stream modes ----
 
 message Signal {
-  oneof kind {
+  oneof payload {
     string offer_sdp = 1;   // browser -> phone
     string answer_sdp = 2;  // phone -> browser
-    IceCandidate ice = 3;   // both ways
+    IceCandidate ice_candidate = 3;   // both ways
   }
 }
 message IceCandidate {
@@ -466,10 +466,10 @@ message DeviceIdentity {
   string manufacturer = 1;
   string model = 2;
   string android_version = 3;
-  uint32 sdk = 4;
+  uint32 sdk_version = 4;
   string processor = 5;
   repeated string abis = 6;
-  uint32 cores = 7;
+  uint32 cpu_core_count = 7;
   string sim_operator = 8;
   string sim_state = 9;
 }

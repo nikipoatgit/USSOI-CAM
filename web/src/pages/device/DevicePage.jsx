@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { socketUrl } from '../../api.js'
 import { CloseCode, Link } from '../../core/ControlClient.js'
 import { DeviceModel } from '../../core/DeviceModel.js'
-import { controlReasons } from '../../core/gating.js'
+import { controlReasons } from '../../core/controlReasons.js'
 import { Session } from '../../core/StreamSession.js'
 import { useApi, useUser } from '../../hooks.js'
 import { State, TopBar } from '../../ui/ui.jsx'
@@ -12,7 +12,7 @@ import css from './DevicePage.module.css'
 import KeyValues from './KeyValues.jsx'
 import Notices from './Notices.jsx'
 import { Panel, PanelTabs } from './Panel.jsx'
-import useStats from './useStats.js'
+import useStreamStats from './useStreamStats.js'
 import useVideoChoices from './useVideoChoices.js'
 import VideoStage from './VideoStage.jsx'
 
@@ -41,9 +41,9 @@ export default function DevicePage() {
  */
 function Device({ deviceId }) {
   const { recheck } = useUser()
-  const [model] = useState(() => new DeviceModel({ url: socketUrl('/ws/user', { deviceId }) }))
+  const [model] = useState(() => new DeviceModel({ url: socketUrl('/ws/browser/control', { deviceId }) }))
   const view = useSyncExternalStore(model.subscribe, model.getView)
-  const { data: rooms } = useApi('/api/user/devices')
+  const { data: rooms } = useApi('/api/rooms/list')
   const [tab, setTab] = useState(null)
   const [listening, setListening] = useState(false)
 
@@ -64,10 +64,10 @@ function Device({ deviceId }) {
     [link, online, role, peerId, state, session],
   )
   const choices = useVideoChoices({ deviceId, model, view, reasons })
-  const stats = useStats(model, session === Session.LIVE || session === Session.RECOVERING)
+  const stats = useStreamStats(model, session === Session.LIVE || session === Session.RECOVERING)
 
   const listed = rooms?.flatMap((room) => room.devices).find((device) => device.deviceId === deviceId)
-  const identity = view.device?.identity
+  const identity = view.deviceHello?.identity
   const name = listed?.name || (identity ? `${identity.manufacturer} ${identity.model}` : 'Phone')
   const [tone, text] = LINK_TEXT[link] ?? (online ? ['good', 'Online'] : ['bad', 'Phone offline'])
   const parts = { deviceId, model, view, reasons, choices, stats }

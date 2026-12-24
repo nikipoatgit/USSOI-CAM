@@ -19,9 +19,9 @@ import java.util.function.Consumer;
 import ussoi.v1.Camera;
 import ussoi.v1.Envelope;
 import ussoi.v1.ErrorCode;
-import ussoi.v1.GetInfo;
+import ussoi.v1.GetDeviceInfo;
 import ussoi.v1.IceServer;
-import ussoi.v1.OpenBrowse;
+import ussoi.v1.OpenBrowseSession;
 import ussoi.v1.OpenDownload;
 import ussoi.v1.OpenShell;
 import ussoi.v1.Request;
@@ -42,7 +42,7 @@ public class RequestRouterTest {
     private StartStream startedStream;
     private List<IceServer> startedIce;
 
-    private final RequestRouter router = new RequestRouter(new FakeMedia(), new RequestRouter.Tunnels() {
+    private final RequestRouter router = new RequestRouter(new FakeMedia(), new RequestRouter.TunnelHandler() {
         @Override
         public void start(String requestId, String tunnelId, Consumer<Response> reply) {
             startedTunnel = tunnelId;
@@ -82,7 +82,7 @@ public class RequestRouterTest {
     @Test
     public void startGetsItsIceServersWithoutTheBox() {
         ask(Request.newBuilder().setStartStream(StartStream.newBuilder().setAudio(true)
-                .setSealedIce(ByteString.copyFromUtf8("box for r1"))));
+                .setSealedIceServers(ByteString.copyFromUtf8("box for r1"))));
         assertEquals(StartStream.newBuilder().setAudio(true).build(), startedStream);
         assertEquals("stun:test.invalid", startedIce.get(0).getUrls(0));
         assertTrue(sent.isEmpty());
@@ -93,7 +93,7 @@ public class RequestRouterTest {
     @Test
     public void anUnreadableBoxIsAnsweredOnceAndStartsNothing() {
         ask(Request.newBuilder().setStartStream(StartStream.newBuilder()
-                .setSealedIce(ByteString.copyFromUtf8("box for r2"))));
+                .setSealedIceServers(ByteString.copyFromUtf8("box for r2"))));
         assertEquals(1, sent.size());
         assertEquals(ErrorCode.ERROR_CODE_INTERNAL, sent.get(0).getResponse().getError().getCode());
         assertEquals("The phone could not read the video servers. Try again.",
@@ -105,7 +105,7 @@ public class RequestRouterTest {
     @Test
     public void routesTunnelsShellAndInfo() {
         ask(Request.newBuilder().setStartTunnel(StartTunnel.newBuilder().setTunnelId("usb-0")));
-        ask(Request.newBuilder().setGetInfo(GetInfo.getDefaultInstance()));
+        ask(Request.newBuilder().setGetDeviceInfo(GetDeviceInfo.getDefaultInstance()));
         ask(Request.newBuilder().setOpenShell(OpenShell.newBuilder().setShellId("s1")));
         assertEquals("usb-0", startedTunnel);
         assertEquals("s1", openedShell);
@@ -114,7 +114,7 @@ public class RequestRouterTest {
 
     @Test
     public void routesBrowsingAndDownloads() {
-        ask(Request.newBuilder().setOpenBrowse(OpenBrowse.newBuilder().setBrowseId("b1")));
+        ask(Request.newBuilder().setOpenBrowseSession(OpenBrowseSession.newBuilder().setBrowseSessionId("b1")));
         ask(Request.newBuilder().setOpenDownload(OpenDownload.newBuilder().setDownloadId("d1").setPath("/x")));
         assertEquals("b1 d1/x", opened);
         assertEquals(2, sent.size());
@@ -134,10 +134,10 @@ public class RequestRouterTest {
         assertEquals(ErrorCode.ERROR_CODE_INTERNAL, sent.get(0).getResponse().getError().getCode());
     }
 
-    private final class FakeBrowse implements RequestRouter.Browse {
+    private final class FakeBrowse implements RequestRouter.BrowseHandler {
         @Override
-        public void open(String browseId, Consumer<Response> reply) {
-            opened += browseId;
+        public void open(String browseSessionId, Consumer<Response> reply) {
+            opened += browseSessionId;
             reply.accept(Protocol.ok());
         }
 
@@ -173,7 +173,7 @@ public class RequestRouterTest {
         }
 
         @Override
-        public void onPeerGone(String peerId) {
+        public void onPeerDisconnected(String peerId) {
         }
 
         @Override

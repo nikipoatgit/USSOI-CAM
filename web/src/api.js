@@ -15,7 +15,7 @@ export class ApiError extends Error {
 /**
  * Makes an HTTP call to the server. All calls are POST with JSON and send the session cookie.
  *
- * @param {string} path for example `/api/user/me`
+ * @param {string} path for example `/api/auth/me`
  * @param {object} [body] request fields
  * @param {number} [timeoutMs] how long to wait for the server, in milliseconds
  * @returns {Promise<any>} the parsed JSON answer, or null when the answer is not JSON
@@ -49,14 +49,14 @@ export async function api(path, body = {}, timeoutMs = 60_000) {
  * @throws {ApiError} with text fit for the operator
  */
 export async function sealedApi(path, body) {
-  const { publicKey, challenge } = await api('/api/key')
+  const { publicKey, challenge } = await api('/api/auth/public-key')
   return api(path, { sealed: seal(publicKey, path, { ...body, challenge }) })
 }
 
 /**
  * Address of a WebSocket on the server that sent this page. It is secure when the page is.
  *
- * @param {string} path for example `/ws/user`
+ * @param {string} path for example `/ws/browser/control`
  * @param {Object<string, string>} query parameters, not yet encoded
  * @returns {string} a `ws:` or `wss:` URL
  */
@@ -73,6 +73,6 @@ export function socketUrl(path, query) {
  * @throws {ApiError} with status 401 when nobody is signed in
  */
 export async function fetchUser() {
-  const user = await api('/api/user/me')
+  const user = await api('/api/auth/me')
   return { ...user, role: user.role.toLowerCase() }
 }

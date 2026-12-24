@@ -63,7 +63,7 @@ public class PacketTest {
     @Test
     public void earlyCandidatesWaitForTheDescription() {
         List<String> added = new ArrayList<>();
-        PendingIce<String> ice = new PendingIce<>(added::add);
+        PendingIceCandidates<String> ice = new PendingIceCandidates<>(added::add);
         ice.add("a");
         ice.add("b");
         assertEquals(List.of(), added);

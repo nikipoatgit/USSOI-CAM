@@ -3,12 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { Link } from '../src/core/ControlClient.js'
 import { explainNoUdpPath, h264Unavailable } from '../src/core/errors.js'
-import { controlReasons } from '../src/core/gating.js'
+import { controlReasons } from '../src/core/controlReasons.js'
 import { duration } from '../src/core/format.js'
 import { noticeOf } from '../src/core/notice.js'
 import { Session } from '../src/core/StreamSession.js'
 import { readTotals, summarise } from '../src/core/streamStats.js'
-import { readings } from '../src/core/telemetry.js'
+import { telemetryRows } from '../src/core/telemetry.js'
 import { Rates, fitMode, fitVideo, loadChoices, recordingVideo, saveChoices, sizesOf, withTurn } from '../src/core/videoSettings.js'
 import { DeviceEvent_Level as Level, RecordingState_Phase as RecPhase, Role, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
 import Network from '../src/pages/device/Network.jsx'
@@ -52,17 +52,18 @@ describe('saved choices', () => {
     const items = {}
     vi.stubGlobal('localStorage', { getItem: (key) => items[key] ?? null, setItem: (key, value) => { items[key] = value } })
     const first = loadChoices('phone')
-    expect(first.turnServer).toBe('auto')
-    saveChoices('phone', { ...first, turnServer: '7' })
-    expect(loadChoices('phone').turnServer).toBe('7')
-    expect(loadChoices('other').turnServer).toBe('auto')
+    expect(first.turnSelection).toBe('auto')
+    saveChoices('phone', { ...first, turnSelection: '7' })
+    expect(loadChoices('phone').turnSelection).toBe('7')
+    expect(JSON.parse(items['ussoi.v3.video.phone'])).toEqual({ mode: 'webrtc', audio: false, turnServer: '7', stream: {}, recordOwn: false, record: {}, recordAudio: false })
+    expect(loadChoices('other').turnSelection).toBe('auto')
     vi.unstubAllGlobals()
   })
 })
 
 describe('Network tab', () => {
-  const field = (turnServer, turnServers, viewer = false) => {
-    const html = renderToStaticMarkup(createElement(Network, { reasons: { viewer }, choices: { turnServer, turnServers } }))
+  const field = (turnSelection, turnServers, viewer = false) => {
+    const html = renderToStaticMarkup(createElement(Network, { reasons: { viewer }, choices: { turnSelection, turnServers } }))
     const items = html.match(/<option.*?<\/option>|<label[^>]*><input[^>]*type="checkbox".*?<\/label>/g) ?? []
     return items.map((item) => item.replace(/<.*?>/g, '') + (/ (selected|checked)=/.test(item) ? ' *' : ''))
   }
@@ -142,19 +143,19 @@ describe('notice', () => {
 })
 
 describe('telemetry', () => {
-  const rates = { networkLabel: 'LTE', uploadBytesPerS: 0, downloadBytesPerS: 0, sessionBytes: 0n }
-  const find = (t, label) => readings({ ...rates, ...t }).find((row) => row.label === label)
+  const rates = { networkType: 'LTE', uploadBytesPerS: 0, downloadBytesPerS: 0, sessionBytes: 0n }
+  const find = (t, label) => telemetryRows({ ...rates, ...t }).find((row) => row.label === label)
   it('leaves out unknown values', () => {
-    expect(readings(rates).filter((row) => row.key).map((row) => row.value)).toEqual(['LTE'])
+    expect(telemetryRows(rates).filter((row) => row.key).map((row) => row.value)).toEqual(['LTE'])
     expect(find({}, 'GPS').value).toBe('no fix')
   })
   it('shows the signal of the network in use', () => {
-    expect(find({ cellDbm: -91, wifiDbm: -50 }, 'Signal').value).toBe('LTE -91 dBm')
-    expect(find({ networkLabel: 'Wi-Fi', cellDbm: -91, wifiDbm: -50 }, 'Signal').value).toBe('Wi-Fi -50 dBm')
+    expect(find({ cellularSignalDbm: -91, wifiSignalDbm: -50 }, 'Signal').value).toBe('LTE -91 dBm')
+    expect(find({ networkType: 'Wi-Fi', cellularSignalDbm: -91, wifiSignalDbm: -50 }, 'Signal').value).toBe('Wi-Fi -50 dBm')
   })
   it('says in words what is wrong', () => {
     expect(find({ batteryPercent: 15 }, 'Battery')).toMatchObject({ value: '15%, low', alert: true })
-    expect(find({ batteryTempC: 50 }, 'Battery temperature')).toMatchObject({ value: '50.0 °C, hot', alert: true })
+    expect(find({ batteryTemperatureC: 50 }, 'Battery temperature')).toMatchObject({ value: '50.0 °C, hot', alert: true })
     expect(find({ batteryPercent: 80 }, 'Battery').alert).toBe(false)
   })
 })
@@ -172,10 +173,10 @@ describe('messages', () => {
     expect(why(true, ['host'], ['host'])).toMatch(/probably blocks UDP/)
     expect(why(true, ['srflx'], [])).toMatch(/phone offered no/)
     expect(why(true, ['srflx'], ['srflx'])).toMatch(/TURN/)
-    const turn = (...local) => explainNoUdpPath({ turnServer: '7', hasIceServers: true, hasTurn: true, localTypes: new Set(local), remoteTypes: new Set(['host']) }).message
+    const turn = (...local) => explainNoUdpPath({ turnSelection: '7', hasIceServers: true, hasTurn: true, localTypes: new Set(local), remoteTypes: new Set(['host']) }).message
     expect(turn('host', 'srflx')).toMatch(/No TURN server answered/)
     expect(turn('srflx', 'relay')).toMatch(/through it/)
-    expect(explainNoUdpPath({ turnServer: 'none', hasIceServers: false, localTypes: new Set(), remoteTypes: new Set() }).message).toMatch(/You chose no TURN server/)
+    expect(explainNoUdpPath({ turnSelection: 'none', hasIceServers: false, localTypes: new Set(), remoteTypes: new Set() }).message).toMatch(/You chose no TURN server/)
   })
   it('explains why H264_UDP is not possible here', () => {
     expect(h264Unavailable({ isSecureContext: false })).toMatch(/HTTPS or localhost/)

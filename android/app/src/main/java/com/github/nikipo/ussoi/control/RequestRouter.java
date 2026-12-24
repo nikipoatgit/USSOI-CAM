@@ -23,7 +23,7 @@ import ussoi.v1.StartStream;
 public final class RequestRouter {
 
     /** The serial tunnels, as far as requests need them. */
-    public interface Tunnels {
+    public interface TunnelHandler {
         /** Opens the tunnel. The reply comes when it is open or the first try has failed. */
         void start(String requestId, String tunnelId, Consumer<Response> reply);
 
@@ -32,7 +32,7 @@ public final class RequestRouter {
     }
 
     /** The remote shell, as far as requests need it. */
-    public interface Shell {
+    public interface ShellHandler {
         /**
          * Starts a shell and connects it to the server, then replies.
          *
@@ -42,13 +42,13 @@ public final class RequestRouter {
     }
 
     /** Files and other data of the phone for an admin, as far as requests need them. */
-    public interface Browse {
+    public interface BrowseHandler {
         /**
          * Starts a session and connects it to the server, then replies.
          *
-         * @param browseId id from the server, for the session's own socket
+         * @param browseSessionId id from the server, for the session's own socket
          */
-        void open(String browseId, Consumer<Response> reply);
+        void open(String browseSessionId, Consumer<Response> reply);
 
         /**
          * Starts to send a file or folder over a socket of its own, then replies.
@@ -59,34 +59,35 @@ public final class RequestRouter {
         void download(String downloadId, String path, Consumer<Response> reply);
     }
 
-    /** Reads the details of the phone for {@code get_info}. */
-    interface Info {
+    /** Reads the details of the phone for {@code get_device_info}. */
+    interface DeviceInfoReader {
         void read(Consumer<Response> reply);
     }
 
     /** Opens the encrypted list of ICE servers that comes with each {@code start_stream}. */
-    interface IceBox {
+    interface IceServerDecryptor {
         /** Any failure to decrypt or read the list is a GeneralSecurityException. */
         List<IceServer> open(String requestId, ByteString sealed) throws GeneralSecurityException;
     }
 
     private final MediaController media;
-    private final Tunnels tunnels;
-    private final Shell shell;
-    private final Browse browse;
-    private final Info info;
-    private final IceBox iceBox;
+    private final TunnelHandler tunnels;
+    private final ShellHandler shell;
+    private final BrowseHandler browse;
+    private final DeviceInfoReader info;
+    private final IceServerDecryptor iceServerDecryptor;
     /** Sends an answer to the server. */
     private final Consumer<Envelope.Builder> sender;
 
-    RequestRouter(MediaController media, Tunnels tunnels, Shell shell, Browse browse, Info info, IceBox iceBox,
+    RequestRouter(MediaController media, TunnelHandler tunnels, ShellHandler shell, BrowseHandler browse,
+                  DeviceInfoReader info, IceServerDecryptor iceServerDecryptor,
                   Consumer<Envelope.Builder> sender) {
         this.media = media;
         this.tunnels = tunnels;
         this.shell = shell;
         this.browse = browse;
         this.info = info;
-        this.iceBox = iceBox;
+        this.iceServerDecryptor = iceServerDecryptor;
         this.sender = sender;
     }
 
@@ -98,10 +99,10 @@ public final class RequestRouter {
     void handle(Envelope envelope) {
         Request request = envelope.getRequest();
         String id = envelope.getRequestId();
-        AppLog.i("router", id, "request " + request.getCmdCase());
+        AppLog.i("router", id, "request " + request.getCommandCase());
         Reply reply = new Reply(id, envelope.getPeerId());
         try {
-            switch (request.getCmdCase()) {
+            switch (request.getCommandCase()) {
                 case START_STREAM:
                     startStream(id, envelope.getPeerId(), request.getStartStream(), reply);
                     break;
@@ -120,13 +121,13 @@ public final class RequestRouter {
                 case OPEN_SHELL:
                     shell.open(request.getOpenShell().getShellId(), reply);
                     break;
-                case OPEN_BROWSE:
-                    browse.open(request.getOpenBrowse().getBrowseId(), reply);
+                case OPEN_BROWSE_SESSION:
+                    browse.open(request.getOpenBrowseSession().getBrowseSessionId(), reply);
                     break;
                 case OPEN_DOWNLOAD:
                     browse.download(request.getOpenDownload().getDownloadId(), request.getOpenDownload().getPath(), reply);
                     break;
-                case GET_INFO:
+                case GET_DEVICE_INFO:
                     info.read(reply);
                     break;
                 default:
@@ -145,13 +146,13 @@ public final class RequestRouter {
     private void startStream(String id, String peerId, StartStream command, Reply reply) {
         List<IceServer> iceServers;
         try {
-            iceServers = iceBox.open(id, command.getSealedIce());
+            iceServers = iceServerDecryptor.open(id, command.getSealedIceServers());
         } catch (GeneralSecurityException e) {
             reply.accept(Protocol.error(ErrorCode.ERROR_CODE_INTERNAL,
                     "The phone could not read the video servers. Try again."));
             return;
         }
-        media.startStream(id, peerId, command.toBuilder().clearSealedIce().build(), iceServers, reply::accept);
+        media.startStream(id, peerId, command.toBuilder().clearSealedIceServers().build(), iceServers, reply::accept);
     }
 
     /** The answer to one request. Only the first one is sent, later ones are dropped and logged. */

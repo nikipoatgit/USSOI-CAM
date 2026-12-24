@@ -9,21 +9,21 @@ import java.util.concurrent.CompletableFuture;
 /**
  * What admins change in the web UI, for one workspace.
  * The log settings are read once at the start and kept in memory, because every reading asks for them. TURN servers are
- * read from the database each time; {@code IceServers} keeps those in memory.
+ * read from the database each time; {@code IceServerProvider} keeps those in memory.
  */
 public final class SettingsStore {
     /**
-     * The log settings, for all phones. telemetry says whether readings are stored. keepDays counts for telemetry and
-     * events alike.
+     * The log settings, for all phones. telemetryEnabled says whether readings are stored. retentionDays counts for
+     * telemetry and events alike.
      */
-    public record Logs(boolean telemetry, int keepDays) {}
+    public record LogSettings(boolean telemetryEnabled, int retentionDays) {}
 
     /**
      * One server, which may have several addresses, STUN and TURN.
      * Without a username the password is the shared secret of a coturn server. With STUN addresses only, both are
      * empty. The id of a new one does not count.
      */
-    public record Turn(long id, String name, List<String> urls, String username, String password) {
+    public record TurnServerConfig(long id, String name, List<String> urls, String username, String password) {
         /** True if no address is a TURN server, so that there is no login. */
         public boolean stunOnly() {
             return urls.stream().allMatch(url -> url.startsWith("stun"));
@@ -32,20 +32,20 @@ public final class SettingsStore {
         /** The generated one would print the password. */
         @Override
         public String toString() {
-            return "Turn[" + name + "]";
+            return "TurnServerConfig[" + name + "]";
         }
     }
 
     /** What became of adding TURN servers. Unless it is DONE, none was added. */
-    public enum Adding { DONE, NAME_TAKEN, TOO_MANY }
+    public enum AddResult { DONE, NAME_TAKEN, TOO_MANY }
 
-    public static final Logs DEFAULT_LOGS = new Logs(true, 14);
+    public static final LogSettings DEFAULT_LOG_SETTINGS = new LogSettings(true, 14);
     private static final String TELEMETRY = "log.telemetry";
-    private static final String KEEP_DAYS = "log.keepDays";
+    private static final String RETENTION_DAYS = "log.keepDays";
 
     private final Database db;
     private final long workspace;
-    private volatile Logs logs = DEFAULT_LOGS;
+    private volatile LogSettings logs = DEFAULT_LOG_SETTINGS;
 
     /**
      * Call {@link #load} before the first use.
@@ -59,9 +59,9 @@ public final class SettingsStore {
 
     /** Reads the log settings and waits for them. Called once, before the server accepts anyone. */
     public void load() {
-        logs = db.call(c -> new Logs(
-                value(c, TELEMETRY).map(Boolean::parseBoolean).orElse(DEFAULT_LOGS.telemetry),
-                value(c, KEEP_DAYS).map(Integer::parseInt).orElse(DEFAULT_LOGS.keepDays))).join();
+        logs = db.call(c -> new LogSettings(
+                value(c, TELEMETRY).map(Boolean::parseBoolean).orElse(DEFAULT_LOG_SETTINGS.telemetryEnabled),
+                value(c, RETENTION_DAYS).map(Integer::parseInt).orElse(DEFAULT_LOG_SETTINGS.retentionDays))).join();
     }
 
     private Optional<String> value(Connection c, String key) throws SQLException {
@@ -69,17 +69,17 @@ public final class SettingsStore {
     }
 
     /** Gives the log settings from memory. Any thread may call it. */
-    public Logs logs() {
+    public LogSettings logSettings() {
         return logs;
     }
 
     /** Stores the log settings. They count at once, but old logs stay until the next prune. */
-    public CompletableFuture<Void> setLogs(Logs wanted) {
+    public CompletableFuture<Void> setLogSettings(LogSettings wanted) {
         return db.call(c -> {
             String put = "INSERT INTO settings(workspace_id,key,value) VALUES(?,?,?)"
                     + " ON CONFLICT(workspace_id,key) DO UPDATE SET value=excluded.value";
-            Sql.update(c, put, workspace, TELEMETRY, String.valueOf(wanted.telemetry));
-            Sql.update(c, put, workspace, KEEP_DAYS, String.valueOf(wanted.keepDays));
+            Sql.update(c, put, workspace, TELEMETRY, String.valueOf(wanted.telemetryEnabled));
+            Sql.update(c, put, workspace, RETENTION_DAYS, String.valueOf(wanted.retentionDays));
             logs = wanted;
             return null;
         });
@@ -89,8 +89,9 @@ public final class SettingsStore {
      * Gives the TURN servers that admins added, with their passwords, oldest first. The one of the config file is not
      * here.
      */
-    public CompletableFuture<List<Turn>> turnServers() {
-        return db.call(c -> Sql.list(c, rs -> new Turn(rs.getLong("id"), rs.getString("name"), rs.getString("url").lines().toList(),
+    public CompletableFuture<List<TurnServerConfig>> turnServers() {
+        return db.call(c -> Sql.list(c, rs -> new TurnServerConfig(rs.getLong("id"), rs.getString("name"),
+                rs.getString("url").lines().toList(),
                         rs.getString("username"), rs.getString("password")),
                 "SELECT * FROM turn_servers WHERE workspace_id=? ORDER BY id", workspace));
     }
@@ -100,21 +101,21 @@ public final class SettingsStore {
      *
      * @param max how many the workspace may have in the end
      */
-    public CompletableFuture<Adding> addTurnServers(List<Turn> servers, int max) {
+    public CompletableFuture<AddResult> addTurnServers(List<TurnServerConfig> servers, int max) {
         return db.callAtomic(c -> {
-            for (Turn t : servers) {
+            for (TurnServerConfig t : servers) {
                 if (count(c, "SELECT count(*) FROM turn_servers WHERE workspace_id=? AND name=?", workspace, t.name) > 0) {
-                    return Adding.NAME_TAKEN;
+                    return AddResult.NAME_TAKEN;
                 }
             }
             if (count(c, "SELECT count(*) FROM turn_servers WHERE workspace_id=?", workspace) + servers.size() > max) {
-                return Adding.TOO_MANY;
+                return AddResult.TOO_MANY;
             }
-            for (Turn t : servers) {
+            for (TurnServerConfig t : servers) {
                 Sql.update(c, "INSERT INTO turn_servers(workspace_id,name,url,username,password) VALUES(?,?,?,?,?)",
                         workspace, t.name, String.join("\n", t.urls), t.username, t.password); // a url has no line break
             }
-            return Adding.DONE;
+            return AddResult.DONE;
         });
     }
 

@@ -12,8 +12,8 @@ import java.util.stream.Collectors;
 
 /**
  * Rooms, the phones in them, and the serial tunnels of each phone.
- * It holds what is stored, not what is live: open connections are in {@code ussoi.device.Devices} and
- * {@code ussoi.tunnel.Tunnels}. All futures come from {@link Database}.
+ * It holds what is stored, not what is live: open connections are in {@code ussoi.device.DeviceRegistry} and
+ * {@code ussoi.tunnel.TunnelRegistry}. All futures come from {@link Database}.
  */
 public final class DeviceStore {
     /**
@@ -137,7 +137,7 @@ public final class DeviceStore {
      *
      * @return device id of the old entry to that of the newest entry of the same phone
      */
-    public CompletableFuture<Map<String, String>> reinstalled() {
+    public CompletableFuture<Map<String, String>> replacedDevices() {
         return db.call(c -> Sql.list(c, rs -> Map.entry(rs.getString(1), rs.getString(2)), """
                 SELECT d.device_id, (SELECT o.device_id FROM devices o JOIN device_numbers m USING(device_id)
                     WHERE o.android_id=d.android_id ORDER BY m.nr DESC LIMIT 1) AS newest

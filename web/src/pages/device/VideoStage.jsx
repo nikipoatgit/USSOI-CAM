@@ -24,7 +24,7 @@ const toggleFullScreen = () => (document.fullscreenElement ? document.exitFullsc
  * @param {object} props.view snapshot of the DeviceModel
  * @param {object} props.reasons from `controlReasons`
  * @param {object} props.choices from `useVideoChoices`
- * @param {?object} props.stats from `useStats`
+ * @param {?object} props.stats from `useStreamStats`
  * @param {boolean} props.muted whether the sound is off
  */
 export default function VideoStage({ view, reasons, choices, stats, muted }) {
@@ -39,7 +39,7 @@ export default function VideoStage({ view, reasons, choices, stats, muted }) {
   else if (idle) message = reasons.startStream || choices.missing || (error ? null : 'Press Start for video.')
   if (session.state === Session.LIVE) {
     if (stream?.paused) message = 'Paused'
-    else if (stream?.linkPaused) message = 'Video paused: weak connection. It comes back by itself.'
+    else if (stream?.pausedByLink) message = 'Video paused: weak connection. It comes back by itself.'
     else if (stats?.waiting) message = 'Waiting for a complete picture…'
   }
   if (message && error?.includes(message)) message = null
@@ -69,7 +69,7 @@ export default function VideoStage({ view, reasons, choices, stats, muted }) {
               {stats.rttMs !== null && <span>{stats.rttMs} ms</span>}
             </>
           )}
-          {stream?.linkLimitBps > 0 && !stream.linkPaused && <State tone="warn">Weak connection, video reduced</State>}
+          {stream?.linkBitrateLimitBps > 0 && !stream.pausedByLink && <State tone="warn">Weak connection, video reduced</State>}
         </div>
       )}
     </section>

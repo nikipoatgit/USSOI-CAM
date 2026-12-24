@@ -9,14 +9,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-import ussoi.v1.BrowseReply;
 import ussoi.v1.BrowseRequest;
+import ussoi.v1.BrowseResponse;
 import ussoi.v1.Notification;
 import ussoi.v1.NotificationList;
 
 /**
  * The data of this phone, for one session. Passes each request to the reader for its kind.
- * Does not check what the user allows; {@link BrowseRun} does that before.
+ * Does not check what the user allows; {@link BrowseSession} does that before.
  */
 final class PhoneSource implements BrowseSource {
 
@@ -40,12 +40,12 @@ final class PhoneSource implements BrowseSource {
 
     @Override
     public void read(BrowseRequest request, Sink sink) throws IOException, InterruptedException {
-        switch (request.getWhatCase()) {
+        switch (request.getQueryCase()) {
             case LIST_FOLDER:
-                files.list(request.getListFolder().getPath(), request.getKnown(), sink);
+                files.list(request.getListFolder().getPath(), request.getKnownFingerprint(), sink);
                 break;
             case LIST_CONVERSATIONS:
-                messages.conversations(request.getKnown(), sink);
+                messages.conversations(request.getKnownFingerprint(), sink);
                 break;
             case SYNC_MESSAGES:
                 messages.sync(request.getSyncMessages(), sink);
@@ -54,7 +54,7 @@ final class PhoneSource implements BrowseSource {
                 notifications(request.getListNotifications().getAfterId(), sink);
                 break;
             case LIST_CONTACTS:
-                contacts.list(request.getKnown(), sink);
+                contacts.list(request.getKnownFingerprint(), sink);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown request");
@@ -62,19 +62,19 @@ final class PhoneSource implements BrowseSource {
     }
 
     /**
-     * Sends the notifications after an id, and the ids of all that still show. From then on the session also gets later
-     * ones.
+     * Sends the notifications after an id, and the ids of all that are still active. From then on the session also gets
+     * later ones.
      *
      * @param afterId the last one the server has, 0 for none
      */
     private void notifications(long afterId, Sink sink) throws IOException, InterruptedException {
         List<Notification> all = history.listen(later);
-        List<Long> showing = new ArrayList<>();
-        for (Notification notification : all) if (notification.getShowing()) showing.add(notification.getId());
-        Parts<Notification> parts = new Parts<>(sink, entries -> BrowseReply.newBuilder()
-                .setNotifications(NotificationList.newBuilder().addAllNotifications(entries).addAllShowingIds(showing)));
-        for (Notification notification : all) if (notification.getId() > afterId) parts.add(notification);
-        parts.finish();
+        List<Long> activeIds = new ArrayList<>();
+        for (Notification notification : all) if (notification.getIsActive()) activeIds.add(notification.getId());
+        ChunkedListSender<Notification> sender = new ChunkedListSender<>(sink, entries -> BrowseResponse.newBuilder()
+                .setNotifications(NotificationList.newBuilder().addAllNotifications(entries).addAllActiveIds(activeIds)));
+        for (Notification notification : all) if (notification.getId() > afterId) sender.add(notification);
+        sender.finish();
     }
 
     @Override

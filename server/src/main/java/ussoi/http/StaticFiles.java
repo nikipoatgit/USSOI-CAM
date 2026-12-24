@@ -74,14 +74,15 @@ public final class StaticFiles {
             Path file = resolve(path);
             if (file == null && !lastSegment(path).contains(".")) file = resolve("/index.html");  // a page of the UI
             if (file == null) {
-                return Http.text(404, resolve("/index.html") == null
+                return HttpResponses.text(404, resolve("/index.html") == null
                         ? "The web UI is not built. Run \"npm install\" and \"npm run build\" in web/." : "Not found");
             }
             String name = file.getFileName().toString();
             String extension = name.substring(name.lastIndexOf('.') + 1);
             Loaded found = load(file, COMPRESSIBLE.contains(extension));
             boolean gzip = found.gzip != null && takesGzip(acceptEncoding);
-            FullHttpResponse response = Http.response(200, TYPES.getOrDefault(extension, "application/octet-stream"),
+            FullHttpResponse response = HttpResponses.response(200,
+                    TYPES.getOrDefault(extension, "application/octet-stream"),
                     gzip ? found.gzip : found.content);
             if (found.gzip != null) response.headers().set(HttpHeaderNames.VARY, HttpHeaderNames.ACCEPT_ENCODING);
             if (gzip) response.headers().set(HttpHeaderNames.CONTENT_ENCODING, HttpHeaderValues.GZIP);
@@ -92,7 +93,7 @@ public final class StaticFiles {
             return response;
         } catch (IOException e) {
             log.warn("cannot read a web file: {}", e.toString());
-            return Http.text(500, "Cannot read the file");
+            return HttpResponses.text(500, "Cannot read the file");
         }
     }
 

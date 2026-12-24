@@ -31,31 +31,31 @@ import ussoi.api.UserApi;
 import ussoi.auth.Passwords;
 import ussoi.auth.Role;
 import ussoi.auth.Tokens;
-import ussoi.browse.Browse;
-import ussoi.browse.Downloads;
-import ussoi.browse.Visits;
+import ussoi.browse.BrowseGrantRegistry;
+import ussoi.browse.BrowseSession;
+import ussoi.browse.DownloadRegistry;
 import ussoi.db.Database;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
-import ussoi.db.PhoneData;
+import ussoi.db.SavedDataStore;
 import ussoi.db.SettingsStore;
 import ussoi.db.TelemetryLog;
 import ussoi.db.UserStore;
-import ussoi.device.Devices;
-import ussoi.device.IceServers;
+import ussoi.device.DeviceRegistry;
+import ussoi.device.IceServerProvider;
 import ussoi.http.ConnectionLimit;
 import ussoi.http.HttpHandler;
 import ussoi.http.RequestDeadline;
 import ussoi.http.Routes;
-import ussoi.http.SocketGate;
 import ussoi.http.StaticFiles;
+import ussoi.http.WebSocketUpgradeHandler;
 import ussoi.lan.LanAddresses;
 import ussoi.lan.LanAnnouncer;
-import ussoi.relay.Relays;
+import ussoi.relay.RelayRegistry;
 import ussoi.shell.Shell;
-import ussoi.tunnel.Tunnels;
+import ussoi.tunnel.TunnelRegistry;
 import ussoi.ws.CloseCode;
-import ussoi.ws.OpenLogins;
+import ussoi.ws.LoginSocketRegistry;
 import ussoi.ws.SocketHandler;
 
 import java.io.IOException;
@@ -72,7 +72,7 @@ import java.util.stream.Collectors;
  * are no singletons. {@link Main} creates one, and the tests create their own. It is started once and closed once.
  */
 public final class Server implements AutoCloseable {
-    /** The largest is an encrypted call, see SealedRequests. */
+    /** The largest is an encrypted request, see SealedRequests. */
     private static final int MAX_HTTP_BODY = 20 * 1024;
     /** An HTTP connection without any traffic is closed after this time. */
     private static final int HTTP_IDLE_S = 60;
@@ -118,18 +118,21 @@ public final class Server implements AutoCloseable {
         TelemetryLog telemetry = new TelemetryLog(db, settings);
         createFirstAdmin(users);
 
-        Tunnels tunnels = new Tunnels(loops, store);
-        OpenLogins logins = new OpenLogins();
-        Relays<Shell> shells = new Relays<>(loops, "Another shell was opened on this phone.",
+        TunnelRegistry tunnels = new TunnelRegistry(loops, store);
+        LoginSocketRegistry logins = new LoginSocketRegistry();
+        RelayRegistry<Shell> shells = new RelayRegistry<>(loops, "Another shell was opened on this phone.",
                 (owner, loop, onEnd) -> new Shell(owner, loop, events, onEnd));
-        Visits visits = new Visits(events);
-        PhoneData saved = new PhoneData(db);
-        Relays<Browse> browses = new Relays<>(loops, "The data of this phone was opened on another page.",
-                (owner, loop, onEnd) -> new Browse(owner, loop, visits, saved, onEnd));
-        Downloads downloads = new Downloads(loops, logins);
-        IceServers ice = new IceServers(config.stunUrls(), config.turnUrls(), config.turnSecret(), System::currentTimeMillis);
+        BrowseGrantRegistry grants = new BrowseGrantRegistry(events);
+        SavedDataStore saved = new SavedDataStore(db);
+        RelayRegistry<BrowseSession> browseSessions = new RelayRegistry<>(loops,
+                "The data of this phone was opened on another page.",
+                (owner, loop, onEnd) -> new BrowseSession(owner, loop, grants, saved, onEnd));
+        DownloadRegistry downloads = new DownloadRegistry(loops, logins);
+        IceServerProvider ice = new IceServerProvider(config.stunUrls(), config.turnUrls(), config.turnSecret(),
+                System::currentTimeMillis);
         ice.setAdded(settings.turnServers().join());
-        Devices devices = new Devices(loops, store, tunnels, shells, browses, downloads, ice, events, telemetry);
+        DeviceRegistry devices = new DeviceRegistry(loops, store, tunnels, shells, browseSessions, downloads, ice,
+                events, telemetry);
         Routes routes = new Routes(users);
         SealedRequests sealed = new SealedRequests(passwords);
         sealed.register(routes);
@@ -139,14 +142,15 @@ public final class Server implements AutoCloseable {
         new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
         PasswordCheck check = new PasswordCheck(users, store, passwords, events);
         new ShellApi(check, devices, shells, sealed).register(routes);
-        new BrowseApi(check, devices, visits, saved, browses, downloads, events, sealed).register(routes);
+        new BrowseApi(check, devices, grants, saved, browseSessions, downloads, events, sealed).register(routes);
         new LogsApi(telemetry, events).register(routes);
 
         scheduleUpkeep(events, telemetry, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
             log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
         }
-        SocketGate sockets = new SocketGate(users, store, devices, tunnels, shells, browses, downloads, logins);
+        WebSocketUpgradeHandler sockets = new WebSocketUpgradeHandler(users, store, devices, tunnels, shells,
+                browseSessions, downloads, logins);
         StaticFiles site = new StaticFiles(config.webRoot(), fileReader);
         int tlsPort = 0;
         if (tls != null) {
@@ -159,7 +163,7 @@ public final class Server implements AutoCloseable {
     }
 
     /** Deletes old logs every hour and closes the sockets of expired logins every minute. */
-    private void scheduleUpkeep(EventLog events, TelemetryLog telemetry, OpenLogins logins) {
+    private void scheduleUpkeep(EventLog events, TelemetryLog telemetry, LoginSocketRegistry logins) {
         loops.scheduleWithFixedDelay(events::prune, 0, 1, TimeUnit.HOURS);
         loops.scheduleWithFixedDelay(telemetry::prune, 0, 1, TimeUnit.HOURS);
         loops.scheduleWithFixedDelay(logins::closeExpired, 1, 1, TimeUnit.MINUTES);

@@ -24,8 +24,8 @@ import com.github.nikipo.ussoi.databinding.RowActionBinding;
 import com.github.nikipo.ussoi.databinding.RowShareBinding;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.network.VersionChecker;
+import com.github.nikipo.ussoi.service.ServiceRestartReceiver;
 import com.github.nikipo.ussoi.service.SessionStatus;
-import com.github.nikipo.ussoi.service.StayConnected;
 import com.github.nikipo.ussoi.service.UssoiService;
 import com.github.nikipo.ussoi.storage.Settings;
 import com.github.nikipo.ussoi.storage.StorageFolder;
@@ -43,9 +43,9 @@ import java.util.Map;
 import ussoi.v1.TunnelState;
 
 /**
- * What is rarely needed, and what needs attention: the {@link Needs}, the phone's name, the recordings folder, tunnels,
- * and the switches for remote access. {@link MainActivity} opens it. Changes are saved at once. The phone's name and
- * the tunnels are locked while a session runs, because they apply only to the next one.
+ * What is rarely needed, and what needs attention: the {@link SetupIssues}, the phone's name, the recordings folder,
+ * tunnels, and the switches for remote access. {@link MainActivity} opens it. Changes are saved at once. The phone's
+ * name and the tunnels are locked while a session runs, because they apply only to the next one.
  */
 public final class SettingsActivity extends AppCompatActivity {
 
@@ -72,12 +72,12 @@ public final class SettingsActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
         view = ActivitySettingsBinding.inflate(getLayoutInflater());
         setContentView(view.getRoot());
-        Screens.keepClearOfSystemBars(view.getRoot());
+        ScreenUtils.keepClearOfSystemBars(view.getRoot());
         settings = Settings.getOrReset(this);
         folder = new StorageFolder(this, settings);
 
         view.back.setOnClickListener(v -> finish());
-        Screens.bind(view.phoneName, settings.phoneName(), settings::setPhoneName);
+        ScreenUtils.bind(view.phoneName, settings.phoneName(), settings::setPhoneName);
         view.folder.action.setText(R.string.change);
         view.folder.detail.setVisibility(View.GONE);
         view.folder.action.setOnClickListener(v -> folderPicker.launch(null));
@@ -87,7 +87,7 @@ public final class SettingsActivity extends AppCompatActivity {
         view.stayConnected.setChecked(settings.stayConnected());
         view.stayConnected.setOnCheckedChangeListener((button, on) -> {
             settings.setStayConnected(on);
-            if (StayConnected.isWanted(this)) StayConnected.watch(this);
+            if (ServiceRestartReceiver.isWanted(this)) ServiceRestartReceiver.watch(this);
             showNeeds();
         });
         view.remoteShell.setSaveEnabled(false);
@@ -121,9 +121,9 @@ public final class SettingsActivity extends AppCompatActivity {
         view.keepScreenOn.setChecked(settings.keepScreenOn());
         view.keepScreenOn.setOnCheckedChangeListener((button, on) -> {
             settings.setKeepScreenOn(on);
-            Screens.keepScreenOn(this, on);
+            ScreenUtils.keepScreenOn(this, on);
         });
-        Screens.keepScreenOn(this, settings.keepScreenOn());
+        ScreenUtils.keepScreenOn(this, settings.keepScreenOn());
         view.version.setText(getString(R.string.version, BuildConfig.VERSION_NAME));
         VersionChecker.check(BuildConfig.VERSION_NAME, newer -> runOnUiThread(() ->
                 view.version.setText(getString(R.string.version_update, BuildConfig.VERSION_NAME, newer))));
@@ -196,26 +196,26 @@ public final class SettingsActivity extends AppCompatActivity {
 
     /** Lists everything that is missing, with what it is for and a button to fix it. */
     private void showNeeds() {
-        Needs needs = Needs.of(this);
+        SetupIssues issues = SetupIssues.of(this);
         view.needs.removeAllViews();
-        if (needs.folder) {
-            addNeed(R.string.recordings_folder, R.string.need_folder_why, R.string.choose,
+        if (issues.folder) {
+            addIssue(R.string.recordings_folder, R.string.need_folder_why, R.string.choose,
                     () -> folderPicker.launch(null));
         }
-        for (Permissions.Need need : needs.permissions) {
-            addNeed(need.title, need.reason, R.string.allow, () -> permissions.launch(need.names));
+        for (Permissions.Need need : issues.permissions) {
+            addIssue(need.title, need.reason, R.string.allow, () -> permissions.launch(need.names));
         }
-        if (needs.backgroundUse) {
-            addNeed(R.string.need_battery, R.string.need_battery_why, R.string.allow, this::askForBackgroundUse);
+        if (issues.backgroundUse) {
+            addIssue(R.string.need_battery, R.string.need_battery_why, R.string.allow, this::askForBackgroundUse);
         }
-        if (needs.overlay) {
-            addNeed(R.string.need_overlay, R.string.need_overlay_why, R.string.allow, () -> startActivity(
+        if (issues.overlay) {
+            addIssue(R.string.need_overlay, R.string.need_overlay_why, R.string.allow, () -> startActivity(
                     new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri())));
         }
         view.autoLaunch.getRoot().setVisibility(settings.stayConnected() && MAKERS_WITH_AUTO_LAUNCH.contains(
                 Build.MANUFACTURER.toLowerCase(Locale.ROOT)) ? View.VISIBLE : View.GONE);
-        view.needsHeading.setVisibility(needs.count() == 0 ? View.GONE : View.VISIBLE);
-        int folderShown = needs.folder ? View.GONE : View.VISIBLE;
+        view.needsHeading.setVisibility(issues.count() == 0 ? View.GONE : View.VISIBLE);
+        int folderShown = issues.folder ? View.GONE : View.VISIBLE;
         view.folderHeading.setVisibility(folderShown);
         view.folder.getRoot().setVisibility(folderShown);
         view.folder.title.setText(folder.name());
@@ -228,7 +228,7 @@ public final class SettingsActivity extends AppCompatActivity {
      * @param action the word on the button
      * @param fix    runs when the button is pressed
      */
-    private void addNeed(int title, int reason, int action, Runnable fix) {
+    private void addIssue(int title, int reason, int action, Runnable fix) {
         RowActionBinding row = RowActionBinding.inflate(getLayoutInflater(), view.needs, true);
         row.title.setText(title);
         row.detail.setText(reason);

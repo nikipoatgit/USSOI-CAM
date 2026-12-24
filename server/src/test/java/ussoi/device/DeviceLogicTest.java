@@ -2,11 +2,11 @@ package ussoi.device;
 
 import com.google.protobuf.ByteString;
 import org.junit.jupiter.api.Test;
-import ussoi.db.SettingsStore.Turn;
+import ussoi.db.SettingsStore.TurnServerConfig;
 import ussoi.device.DeviceLink.Event;
 import ussoi.device.DeviceLink.State;
 import ussoi.device.PendingRequests.Pending;
-import ussoi.v1.GetInfo;
+import ussoi.v1.GetDeviceInfo;
 import ussoi.v1.IceServer;
 import ussoi.v1.Request;
 import ussoi.v1.StartStream;
@@ -42,8 +42,8 @@ class DeviceLogicTest {
         Locale before = Locale.getDefault();
         Locale.setDefault(Locale.of("tr"));
         try {
-            Request request = Request.newBuilder().setGetInfo(GetInfo.getDefaultInstance()).build();
-            assertEquals("get_info", DeviceSession.commandName(request));
+            Request request = Request.newBuilder().setGetDeviceInfo(GetDeviceInfo.getDefaultInstance()).build();
+            assertEquals("get_device_info", DeviceSession.commandName(request));
         } finally {
             Locale.setDefault(before);
         }
@@ -80,7 +80,7 @@ class DeviceLogicTest {
             }
         }
         assertTrue(pending.add(pending("p", "new", "x", "c")).isEmpty());
-        assertTrue(pending.add(pending("p", "new", "x", "get_info")).isPresent());
+        assertTrue(pending.add(pending("p", "new", "x", "get_device_info")).isPresent());
         assertEquals(PendingRequests.MAX + 1, pending.takeAll().size());
     }
 
@@ -90,7 +90,7 @@ class DeviceLogicTest {
         int forwarded = 0;
         for (int user = 0; user < 20; user++) {
             for (int i = 0; i < 50; i++) {
-                var added = pending.add(pending("p" + user, "viewer" + user, "i" + i, "get_info"));
+                var added = pending.add(pending("p" + user, "viewer" + user, "i" + i, "get_device_info"));
                 if (added.isPresent() && added.get().forward()) forwarded++;
             }
         }
@@ -100,15 +100,15 @@ class DeviceLogicTest {
 
         // The one who asked first leaves; its answer still serves the others, and only then the phone is asked again.
         pending.dropPeer("p0");
-        String info = add(pending, "p-op", "op", "2", "get_info");
+        String info = add(pending, "p-op", "op", "2", "get_device_info");
         assertEquals(19 * PendingRequests.MAX_PER_USER + 1, pending.take(info).size());
-        assertTrue(pending.add(pending("p-op", "op", "3", "get_info")).orElseThrow().forward());
+        assertTrue(pending.add(pending("p-op", "op", "3", "get_device_info")).orElseThrow().forward());
     }
 
     @Test
     void everyChoiceGivesItsOwnServersAndNoOther() {
-        IceServers ice = new IceServers(List.of("stun:s"), List.of("turn:c1", "turn:c2"), "secret", () -> 0);
-        ice.setAdded(List.of(new Turn(3, "Home", List.of("turn:h"), "joe", "fixed"), new Turn(12, "Office", List.of("turn:o"), "", "other")));
+        IceServerProvider ice = new IceServerProvider(List.of("stun:s"), List.of("turn:c1", "turn:c2"), "secret", () -> 0);
+        ice.setAdded(List.of(new TurnServerConfig(3, "Home", List.of("turn:h"), "joe", "fixed"), new TurnServerConfig(12, "Office", List.of("turn:o"), "", "other")));
         assertEquals(List.of("stun:s", "turn:c1", "turn:c2", "turn:h", "turn:o"), urls(ice, "auto"));
         assertEquals(List.of("stun:s"), urls(ice, "none"));
         assertEquals(List.of("stun:s", "turn:c1", "turn:c2"), urls(ice, "config"));
@@ -119,14 +119,14 @@ class DeviceLogicTest {
         assertTrue(ice.choose("3,99", "p").isEmpty(), "one of them was removed");
         assertEquals("joe", ice.choose("3", "p").orElseThrow().servers().get(1).getUsername());
         for (String unknown : List.of("1", "03", "99999999999999999999999")) {
-            assertTrue(IceServers.isChoice(unknown));
+            assertTrue(IceServerProvider.isChoice(unknown));
             assertTrue(ice.choose(unknown, "p").isEmpty(), unknown);
         }
-        for (String wrong : List.of("", "Auto", "-1", "Home", "3 ", "3\n", "3,", ",3", "3,auto", "none,3", "3" + ",3".repeat(20))) assertFalse(IceServers.isChoice(wrong), wrong);
+        for (String wrong : List.of("", "Auto", "-1", "Home", "3 ", "3\n", "3,", ",3", "3,auto", "none,3", "3" + ",3".repeat(20))) assertFalse(IceServerProvider.isChoice(wrong), wrong);
 
         assertEquals(List.of("config=Config file", "3=Home", "12=Office"),
                 ice.choices().stream().map(c -> c.getId() + "=" + c.getName()).toList());
-        ice.setAdded(List.of(new Turn(4, "Stun", List.of("stun:x", "stun:y"), "", ""), new Turn(5, "Both", List.of("stun:z", "turn:z"), "joe", "fixed")));
+        ice.setAdded(List.of(new TurnServerConfig(4, "Stun", List.of("stun:x", "stun:y"), "", ""), new TurnServerConfig(5, "Both", List.of("stun:z", "turn:z"), "joe", "fixed")));
         assertEquals(List.of("stun:s", "stun:x", "stun:y"), urls(ice, "none"));
         assertEquals(List.of("stun:s", "stun:x", "stun:y", "stun:z", "turn:z"), urls(ice, "5"));
         assertEquals("", ice.choose("none", "p").orElseThrow().servers().get(1).getCredential());
@@ -134,12 +134,12 @@ class DeviceLogicTest {
         assertEquals(2, ice.choices().size(), "STUN is no choice");
         assertFalse(ice.choose("auto", "p").toString().contains("fixed"));
 
-        IceServers empty = new IceServers(List.of(), List.of(), "", () -> 0);
+        IceServerProvider empty = new IceServerProvider(List.of(), List.of(), "", () -> 0);
         assertTrue(empty.choose("config", "p").isEmpty());
         assertTrue(urls(empty, "auto").isEmpty());
     }
 
-    private static List<String> urls(IceServers ice, String choice) {
+    private static List<String> urls(IceServerProvider ice, String choice) {
         return ice.choose(choice, "p").orElseThrow().servers().stream().flatMap(s -> s.getUrlsList().stream()).toList();
     }
 
@@ -151,13 +151,13 @@ class DeviceLogicTest {
     }
 
     private static String describe(String choice, String name) {
-        return CommandText.describe(Request.newBuilder().setStartStream(StartStream.newBuilder().setTurnServer(choice)
+        return CommandFormatter.describe(Request.newBuilder().setStartStream(StartStream.newBuilder().setTurnSelection(choice)
                 .setMode(StreamMode.STREAM_MODE_WEBRTC).setVideo(VideoConfig.newBuilder().setCameraId("0"))).build(), name);
     }
 
     @Test
     void turnCredentialMatchesCoturn() {
-        List<IceServer> servers = new IceServers(List.of("stun:s"), List.of("turn:t"), "secret", () -> 0)
+        List<IceServer> servers = new IceServerProvider(List.of("stun:s"), List.of("turn:t"), "secret", () -> 0)
                 .choose("auto", "p-1").orElseThrow().servers();
         assertEquals(2, servers.size());
         assertEquals("43200:p-1", servers.get(1).getUsername());

@@ -2,7 +2,7 @@ package ussoi.db;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import ussoi.Text;
+import ussoi.TextUtils;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -19,12 +19,12 @@ public final class EventLog {
     /**
      * A command that went to the phone.
      *
-     * @param at in ms since 1970
+     * @param timestamp in ms since 1970
      * @param command the name of the request
      * @param detail its settings in words
      * @param result {@code ok}, {@code sent}, the error, or {@code null} if no answer was seen
      */
-    public record Command(long id, long at, String userId, String command, String detail, String result) {}
+    public record Command(long id, long timestamp, String userId, String command, String detail, String result) {}
 
     /** The component of all rows that are commands. */
     private static final String COMMAND = "request";
@@ -44,7 +44,7 @@ public final class EventLog {
     public void addCommand(String command, String detail, String deviceId, String userId, String requestId) {
         db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,detail,device_id,user_id,request_id)"
                         + " VALUES(?,?,?,?,?,?,?,?)", System.currentTimeMillis(), Level.INFO.name(), COMMAND,
-                command, Text.clean(detail, 1000), deviceId, userId, requestId)).whenComplete((n, e) -> {
+                command, TextUtils.clean(detail, 1000), deviceId, userId, requestId)).whenComplete((n, e) -> {
             if (e != null) log.warn("cannot store command: {}", e.getMessage());
         });
     }
@@ -56,7 +56,7 @@ public final class EventLog {
     public void addSent(String command, String text, String deviceId, String userId) {
         db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,detail,device_id,user_id,result)"
                         + " VALUES(?,?,?,?,?,?,?,?)", System.currentTimeMillis(), Level.INFO.name(), COMMAND,
-                command, Text.clean(text, 1000), deviceId, userId, "sent")).whenComplete((n, e) -> {
+                command, TextUtils.clean(text, 1000), deviceId, userId, "sent")).whenComplete((n, e) -> {
             if (e != null) log.warn("cannot store what was sent: {}", e.getMessage());
         });
     }
@@ -68,7 +68,8 @@ public final class EventLog {
      */
     public void setResult(String deviceId, String requestId, String result) {
         db.call(c -> Sql.update(c, "UPDATE events SET result=? WHERE at>? AND component=? AND device_id=? AND request_id=?"
-                        + " AND result IS NULL", Text.clean(result, 300), System.currentTimeMillis() - ANSWER_LIMIT_MS, COMMAND,
+                        + " AND result IS NULL", TextUtils.clean(result, 300),
+                        System.currentTimeMillis() - ANSWER_LIMIT_MS, COMMAND,
                 deviceId, requestId)).whenComplete((n, e) -> {
             if (e != null) log.warn("cannot store the result of a command: {}", e.getMessage());
         });
@@ -97,14 +98,15 @@ public final class EventLog {
     public void add(Level level, String component, String message, String deviceId, String userId, String requestId) {
         db.call(c -> Sql.update(c, "INSERT INTO events(at,level,component,message,device_id,user_id,request_id)"
                         + " VALUES(?,?,?,?,?,?,?)", System.currentTimeMillis(), level.name(), component,
-                Text.clean(message, 500), deviceId, userId, requestId)).whenComplete((n, e) -> {
+                TextUtils.clean(message, 500), deviceId, userId, requestId)).whenComplete((n, e) -> {
             if (e != null) log.warn("cannot store event: {}", e.getMessage());
         });
     }
 
     /** Deletes events that are older than the days set by an admin. */
     public void prune() {
-        db.call(c -> Sql.update(c, "DELETE FROM events WHERE at<?", System.currentTimeMillis() - TimeUnit.DAYS.toMillis(settings.logs().keepDays())))
+        db.call(c -> Sql.update(c, "DELETE FROM events WHERE at<?",
+                System.currentTimeMillis() - TimeUnit.DAYS.toMillis(settings.logSettings().retentionDays())))
                 .whenComplete((n, e) -> {
                     if (e != null) log.warn("cannot prune events: {}", e.getMessage());
                     else if (n > 0) log.info("pruned {} old events", n);

@@ -67,7 +67,7 @@ public interface MediaController {
     void onSignal(String peerId, Signal signal);
 
     /** A browser has left. This stops its stream, but never a recording. */
-    void onPeerGone(String peerId);
+    void onPeerDisconnected(String peerId);
 
     /**
      * Sets how much of its bitrate the running stream may use on a weak link. Each new stream starts at 100.

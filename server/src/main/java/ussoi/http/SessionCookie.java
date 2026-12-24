@@ -19,7 +19,7 @@ public final class SessionCookie {
     /**
      * The login token from the request, or an empty string.
      *
-     * @param secure whether the request came over HTTPS, see {@link Client#secure}
+     * @param secure whether the request came over HTTPS, see {@link ClientInfo#secure}
      */
     static String read(HttpRequest request, boolean secure) {
         String header = request.headers().get(HttpHeaderNames.COOKIE);

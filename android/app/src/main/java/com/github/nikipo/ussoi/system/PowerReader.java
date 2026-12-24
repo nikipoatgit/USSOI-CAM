@@ -33,7 +33,7 @@ final class PowerReader {
             int scale = status.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
             if (level >= 0 && scale > 0) out.setBatteryPercent(level * 100 / scale);
             int tenths = status.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
-            if (tenths != Integer.MIN_VALUE) out.setBatteryTempC(tenths / 10f);
+            if (tenths != Integer.MIN_VALUE) out.setBatteryTemperatureC(tenths / 10f);
             int state = status.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
             Integer current = milliamps(battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW),
                     state == BatteryManager.BATTERY_STATUS_CHARGING || state == BatteryManager.BATTERY_STATUS_FULL);

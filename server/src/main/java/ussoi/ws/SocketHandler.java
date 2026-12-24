@@ -18,8 +18,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * What every WebSocket does: heartbeat, close, and one closed() for each opened(). There is one for each connection.
- * {@code SocketGate} puts it into the pipeline and calls {@link #start}. The three abstract methods run on the event
- * loop of the connection and must not block it.
+ * {@code WebSocketUpgradeHandler} puts it into the pipeline and calls {@link #start}. The three abstract methods run on
+ * the event loop of the connection and must not block it.
  */
 public abstract class SocketHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
     /** A peer that sends nothing for this long, not even a pong, is closed. */

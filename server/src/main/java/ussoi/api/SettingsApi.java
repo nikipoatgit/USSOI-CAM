@@ -5,18 +5,18 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import ussoi.Text;
+import ussoi.TextUtils;
 import ussoi.auth.Role;
 import ussoi.db.EventLog;
 import ussoi.db.SettingsStore;
-import ussoi.db.SettingsStore.Logs;
-import ussoi.db.SettingsStore.Turn;
+import ussoi.db.SettingsStore.LogSettings;
+import ussoi.db.SettingsStore.TurnServerConfig;
 import ussoi.db.TelemetryLog;
-import ussoi.device.Devices;
-import ussoi.device.IceServers;
+import ussoi.device.DeviceRegistry;
+import ussoi.device.IceServerProvider;
 import ussoi.http.ApiException;
-import ussoi.http.Call;
-import ussoi.http.Reply;
+import ussoi.http.ApiRequest;
+import ussoi.http.ApiResponse;
 import ussoi.http.Routes;
 
 import java.util.ArrayList;
@@ -31,27 +31,27 @@ import java.util.regex.Pattern;
 /** What admins can change while the server runs: the logs and the TURN servers. It counts for all phones, at once. */
 public final class SettingsApi {
     private static final Logger log = LoggerFactory.getLogger("ussoi.Api");
-    private static final String ADD_TURN = "/api/admin/settings/turn/add";
-    private static final int MAX_KEEP_DAYS = 365;
+    private static final String CREATE_TURN = "/api/admin/turn-servers/create";
+    private static final int MAX_RETENTION_DAYS = 365;
     /** Browsers get slow with more. */
     private static final int MAX_TURN_SERVERS = 5;
     private static final int MAX_ADDRESSES = 10;
     private static final int MAX_TURN_NAME = 32;
     /** Names of other entries in the same menu. */
-    private static final List<String> RESERVED_NAMES = List.of(IceServers.CONFIG_NAME, "Automatic", "None");
+    private static final List<String> RESERVED_NAMES = List.of(IceServerProvider.CONFIG_NAME, "Automatic", "None");
     /** One wrong address would make browsers and phones refuse every stream, so it is checked here. */
     private static final Pattern SERVER_URL = Pattern.compile(
             "(?:stuns?|turns?):(?:\\[[0-9A-Fa-f:.]+]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\\d{1,5}))?(?:\\?transport=(?:udp|tcp))?");
 
     private final SettingsStore settings;
-    private final IceServers ice;
-    private final Devices devices;
+    private final IceServerProvider ice;
+    private final DeviceRegistry devices;
     private final EventLog events;
     private final TelemetryLog telemetry;
     private final SealedRequests sealed;
 
-    public SettingsApi(SettingsStore settings, IceServers ice, Devices devices, EventLog events, TelemetryLog telemetry,
-                       SealedRequests sealed) {
+    public SettingsApi(SettingsStore settings, IceServerProvider ice, DeviceRegistry devices, EventLog events,
+                       TelemetryLog telemetry, SealedRequests sealed) {
         this.settings = settings;
         this.ice = ice;
         this.devices = devices;
@@ -62,43 +62,45 @@ public final class SettingsApi {
 
     /** Adds the paths of this class to the table. Called once at the start. */
     public void register(Routes routes) {
-        routes.secured("/api/admin/settings", Role.ADMIN, this::show);
-        routes.secured("/api/admin/settings/logs", Role.ADMIN, this::setLogs);
-        routes.secured(ADD_TURN, Role.ADMIN, sealed.opened(ADD_TURN, this::addTurn));
-        routes.secured("/api/admin/settings/turn/remove", Role.ADMIN, this::removeTurn);
+        routes.secured("/api/admin/settings/get", Role.ADMIN, this::show);
+        routes.secured("/api/admin/settings/update-logging", Role.ADMIN, this::setLogSettings);
+        routes.secured(CREATE_TURN, Role.ADMIN, sealed.opened(CREATE_TURN, this::createTurnServers));
+        routes.secured("/api/admin/turn-servers/delete", Role.ADMIN, this::deleteTurnServer);
     }
 
     /** Answers with the settings. Credentials stay on the server, and a user name is part of them. */
-    private CompletableFuture<Reply> show(Call call) {
+    private CompletableFuture<ApiResponse> show(ApiRequest request) {
         return settings.turnServers().thenApply(added -> {
-            Logs logs = settings.logs();
-            ObjectNode result = Reply.object().put("logTelemetry", logs.telemetry()).put("keepDays", logs.keepDays());
+            LogSettings logs = settings.logSettings();
+            ObjectNode result = ApiResponse.object().put("telemetryEnabled", logs.telemetryEnabled())
+                    .put("retentionDays", logs.retentionDays());
             ArrayNode turn = result.putArray("turnServers");
             if (!ice.turnUrlsOfConfig().isEmpty()) {
-                ice.turnUrlsOfConfig().forEach(turn.addObject().putNull("id").put("name", IceServers.CONFIG_NAME)
+                ice.turnUrlsOfConfig().forEach(turn.addObject().putNull("id").put("name", IceServerProvider.CONFIG_NAME)
                         .put("sharedSecret", true).putArray("urls")::add);
             }
-            for (Turn t : added) {
+            for (TurnServerConfig t : added) {
                 t.urls().forEach(turn.addObject().put("id", t.id()).put("name", t.name())
                         .put("sharedSecret", t.username().isEmpty()).putArray("urls")::add);
             }
-            return Reply.of(result);
+            return ApiResponse.of(result);
         });
     }
 
     /** Changes the log settings and deletes logs that are too old by them. */
-    private CompletableFuture<Reply> setLogs(Call call) {
-        JsonNode on = call.body().path("logTelemetry");
-        JsonNode days = call.body().path("keepDays");
-        if (!on.isBoolean() || !days.isInt() || days.intValue() < 1 || days.intValue() > MAX_KEEP_DAYS) {
-            throw new ApiException(400, "Logs can be kept for 1 to " + MAX_KEEP_DAYS + " days.");
+    private CompletableFuture<ApiResponse> setLogSettings(ApiRequest request) {
+        JsonNode on = request.body().path("telemetryEnabled");
+        JsonNode days = request.body().path("retentionDays");
+        if (!on.isBoolean() || !days.isInt() || days.intValue() < 1 || days.intValue() > MAX_RETENTION_DAYS) {
+            throw new ApiException(400, "Logs can be kept for 1 to " + MAX_RETENTION_DAYS + " days.");
         }
-        Logs wanted = new Logs(on.booleanValue(), days.intValue());
-        return settings.setLogs(wanted).thenApply(done -> {
-            record(call, "telemetry log " + (wanted.telemetry() ? "on" : "off") + ", logs kept for " + wanted.keepDays() + " days");
+        LogSettings wanted = new LogSettings(on.booleanValue(), days.intValue());
+        return settings.setLogSettings(wanted).thenApply(done -> {
+            record(request, "telemetry log " + (wanted.telemetryEnabled() ? "on" : "off") + ", logs kept for "
+                    + wanted.retentionDays() + " days");
             events.prune();
             telemetry.prune();
-            return Reply.ok();
+            return ApiResponse.ok();
         });
     }
 
@@ -106,13 +108,13 @@ public final class SettingsApi {
      * Adds TURN servers, all or none. Several at once, because one answer of a provider can hold servers with different
      * logins.
      */
-    private CompletableFuture<Reply> addTurn(Call call) {
-        JsonNode given = call.body().path("servers");
+    private CompletableFuture<ApiResponse> createTurnServers(ApiRequest request) {
+        JsonNode given = request.body().path("servers");
         if (!given.isArray() || given.isEmpty() || given.size() > MAX_TURN_SERVERS) throw tooMany();
-        List<Turn> servers = new ArrayList<>();
+        List<TurnServerConfig> servers = new ArrayList<>();
         Set<String> names = new HashSet<>();
         for (JsonNode node : given) {
-            Turn server = server(new Call(node, call.session(), call.client()));
+            TurnServerConfig server = server(new ApiRequest(node, request.session(), request.client()));
             if (RESERVED_NAMES.stream().anyMatch(server.name()::equalsIgnoreCase)
                     || !names.add(server.name().toLowerCase(Locale.ROOT))) throw nameTaken();
             servers.add(server);
@@ -121,7 +123,7 @@ public final class SettingsApi {
             case NAME_TAKEN -> throw nameTaken();
             case TOO_MANY -> throw tooMany();
             case DONE -> {
-                for (Turn server : servers) record(call, "added TURN server " + server.name());
+                for (TurnServerConfig server : servers) record(request, "added TURN server " + server.name());
                 yield apply();
             }
         });
@@ -131,13 +133,15 @@ public final class SettingsApi {
      * Reads one server. With STUN addresses only, a login is ignored. An empty user name means that the password is a
      * coturn shared secret.
      */
-    private static Turn server(Call fields) {
+    private static TurnServerConfig server(ApiRequest fields) {
         String name = fields.text("name", MAX_TURN_NAME);
-        Turn stun = new Turn(0, name, urls(fields.body().path("urls")), "", "");
+        TurnServerConfig stun = new TurnServerConfig(0, name, urls(fields.body().path("urls")), "", "");
         if (stun.stunOnly()) return stun;
         String username = fields.body().path("username").asText("").strip();
-        if (!username.equals(Text.clean(username, 512))) throw new ApiException(400, "The user name is not valid.");
-        return new Turn(0, name, stun.urls(), username, fields.raw("password", 512));
+        if (!username.equals(TextUtils.clean(username, 512))) {
+            throw new ApiException(400, "The user name is not valid.");
+        }
+        return new TurnServerConfig(0, name, stun.urls(), username, fields.raw("password", 512));
     }
 
     private static ApiException tooMany() {
@@ -148,20 +152,20 @@ public final class SettingsApi {
         return new ApiException(409, "There is already a TURN server with this name.");
     }
 
-    private CompletableFuture<Reply> removeTurn(Call call) {
-        return settings.removeTurnServer(call.body().path("id").asLong()).thenCompose(removed -> {
+    private CompletableFuture<ApiResponse> deleteTurnServer(ApiRequest request) {
+        return settings.removeTurnServer(request.body().path("id").asLong()).thenCompose(removed -> {
             if (removed.isEmpty()) throw new ApiException(404, "There is no such TURN server.");
-            record(call, "removed TURN server " + removed.get());
+            record(request, "removed TURN server " + removed.get());
             return apply();
         });
     }
 
     /** Puts a changed list into use. Browsers get the new list now. Streams that run keep their path. */
-    private CompletableFuture<Reply> apply() {
+    private CompletableFuture<ApiResponse> apply() {
         return settings.turnServers().thenApply(all -> {
             ice.setAdded(all);
             devices.turnServersChanged();
-            return Reply.ok();
+            return ApiResponse.ok();
         });
     }
 
@@ -193,8 +197,8 @@ public final class SettingsApi {
         return url;
     }
 
-    private void record(Call call, String what) {
-        log.info("admin {} {}", call.session().userId(), what);
-        events.add(EventLog.Level.INFO, "admin", what, null, call.session().userId(), null);
+    private void record(ApiRequest request, String what) {
+        log.info("admin {} {}", request.session().userId(), what);
+        events.add(EventLog.Level.INFO, "admin", what, null, request.session().userId(), null);
     }
 }

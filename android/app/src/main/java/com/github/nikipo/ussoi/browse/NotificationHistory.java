@@ -53,17 +53,17 @@ public final class NotificationHistory {
      */
     static final class Posted {
         final String key;
-        final String app;
+        final String appName;
         final String title;
         final String text;
-        final long atMs;
+        final long timestampMs;
 
-        Posted(String key, String app, String title, String text, long atMs) {
+        Posted(String key, String appName, String title, String text, long timestampMs) {
             this.key = key;
-            this.app = app;
+            this.appName = appName;
             this.title = cut(title);
             this.text = cut(text);
-            this.atMs = atMs;
+            this.timestampMs = timestampMs;
         }
 
         private static String cut(String text) {
@@ -74,11 +74,11 @@ public final class NotificationHistory {
     /** One line of the history. Its content is replaced when it is dismissed. */
     private static final class Entry {
         final String key;
-        Notification shown;
+        Notification notification;
 
-        Entry(String key, Notification shown) {
+        Entry(String key, Notification notification) {
             this.key = key;
-            this.shown = shown;
+            this.notification = notification;
         }
     }
 
@@ -91,7 +91,7 @@ public final class NotificationHistory {
     /** Oldest first. */
     private final Deque<Entry> entries = new ArrayDeque<>();
     /** Those of {@link #entries} that Android still shows, by key; at most one for each. Oldest first. */
-    private final Map<String, Entry> showing = new LinkedHashMap<>();
+    private final Map<String, Entry> active = new LinkedHashMap<>();
     private final Set<Consumer<Notification>> listeners = new HashSet<>();
     /** The highest id given so far. See {@link #add}. */
     private long lastId;
@@ -125,7 +125,7 @@ public final class NotificationHistory {
      */
     void removed(String key) {
         thread.execute(() -> {
-            Entry entry = showing.get(key);
+            Entry entry = active.get(key);
             if (entry != null) hide(entry);
         });
     }
@@ -134,13 +134,13 @@ public final class NotificationHistory {
      * Takes everything Android shows now, after this app could not listen for a while. Entries that are not among them
      * count as dismissed.
      */
-    void showing(List<Posted> all) {
+    void setActive(List<Posted> all) {
         List<Posted> sorted = new ArrayList<>(all);
-        sorted.sort((a, b) -> Long.compare(a.atMs, b.atMs));
+        sorted.sort((a, b) -> Long.compare(a.timestampMs, b.timestampMs));
         thread.execute(() -> {
             Set<String> keys = new HashSet<>();
             for (Posted posted : sorted) keys.add(posted.key);
-            for (Entry entry : new ArrayList<>(showing.values())) if (!keys.contains(entry.key)) hide(entry);
+            for (Entry entry : new ArrayList<>(active.values())) if (!keys.contains(entry.key)) hide(entry);
             for (Posted posted : sorted) add(posted);
         });
     }
@@ -149,7 +149,7 @@ public final class NotificationHistory {
     public void clear() {
         thread.execute(() -> {
             entries.clear();
-            showing.clear();
+            active.clear();
             if (file.exists() && !file.delete()) AppLog.w("notifications", "The history could not be deleted");
         });
     }
@@ -165,7 +165,7 @@ public final class NotificationHistory {
             return thread.submit(() -> {
                 listeners.add(later);
                 List<Notification> all = new ArrayList<>();
-                entries.descendingIterator().forEachRemaining(entry -> all.add(entry.shown));
+                entries.descendingIterator().forEachRemaining(entry -> all.add(entry.notification));
                 return all;
             }).get();
         } catch (ExecutionException e) {
@@ -178,39 +178,41 @@ public final class NotificationHistory {
         thread.execute(() -> listeners.remove(later));
     }
 
-    /** Adds an entry, unless the same text is already showing. Drops the oldest above {@link #MAX}. */
+    /** Adds an entry, unless the same text is already active. Drops the oldest above {@link #MAX}. */
     private void add(Posted posted) {
-        Entry old = showing.get(posted.key);
+        Entry old = active.get(posted.key);
         if (old != null) {
             // Apps post the same again and again. A new text is a new entry, so that the old one can still be read.
-            if (old.shown.getTitle().equals(posted.title) && old.shown.getText().equals(posted.text)) return;
+            if (old.notification.getTitle().equals(posted.title)
+                    && old.notification.getText().equals(posted.text)) return;
             hide(old);
         }
         // By the clock, because after the history was deleted no old id may come back: the server still has them.
         lastId = Math.max(lastId + 1, System.currentTimeMillis());
-        Entry entry = new Entry(posted.key, Notification.newBuilder().setId(lastId).setApp(posted.app)
-                .setTitle(posted.title).setText(posted.text).setAtMs(posted.atMs).setShowing(true).build());
+        Entry entry = new Entry(posted.key, Notification.newBuilder().setId(lastId).setAppName(posted.appName)
+                .setTitle(posted.title).setText(posted.text).setTimestampMs(posted.timestampMs)
+                .setIsActive(true).build());
         entries.add(entry);
-        showing.put(entry.key, entry);
+        active.put(entry.key, entry);
         while (entries.size() > MAX) {
             Entry oldest = entries.remove();
-            showing.remove(oldest.key, oldest);
+            active.remove(oldest.key, oldest);
         }
         tell(entry);
     }
 
     /** Marks an entry as dismissed. */
     private void hide(Entry entry) {
-        showing.remove(entry.key);
-        entry.shown = entry.shown.toBuilder().setShowing(false).build();
+        active.remove(entry.key);
+        entry.notification = entry.notification.toBuilder().setIsActive(false).build();
         tell(entry);
     }
 
     /** Passes a change to the listeners and plans a write. */
     private void tell(Entry entry) {
-        for (Consumer<Notification> listener : listeners) listener.accept(entry.shown);
+        for (Consumer<Notification> listener : listeners) listener.accept(entry.notification);
         if (saving) return;
-        // Many changes, one write. What is still showing is read again after a kill.
+        // Many changes, one write. What is still active is read again after a kill.
         saving = true;
         thread.schedule(this::save, saveAfterMs, TimeUnit.MILLISECONDS);
     }
@@ -226,9 +228,9 @@ public final class NotificationHistory {
         try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(fresh)))) {
             for (Entry entry : entries) {
                 out.writeUTF(entry.key);
-                byte[] shown = entry.shown.toByteArray();
-                out.writeInt(shown.length);
-                out.write(shown);
+                byte[] bytes = entry.notification.toByteArray();
+                out.writeInt(bytes.length);
+                out.write(bytes);
             }
         } catch (IOException e) {
             AppLog.w("notifications", "The history could not be saved: " + e.getClass().getSimpleName());
@@ -243,12 +245,12 @@ public final class NotificationHistory {
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
             while (true) {
                 String key = in.readUTF();
-                byte[] shown = new byte[in.readInt()];
-                in.readFully(shown);
-                Entry entry = new Entry(key, Notification.parseFrom(shown));
+                byte[] bytes = new byte[in.readInt()];
+                in.readFully(bytes);
+                Entry entry = new Entry(key, Notification.parseFrom(bytes));
                 entries.add(entry);
-                if (entry.shown.getShowing()) showing.put(key, entry);
-                lastId = Math.max(lastId, entry.shown.getId());
+                if (entry.notification.getIsActive()) active.put(key, entry);
+                lastId = Math.max(lastId, entry.notification.getId());
             }
         } catch (EOFException e) {
             // The end.

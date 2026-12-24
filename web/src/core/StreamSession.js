@@ -4,7 +4,7 @@ import { OperatorError, fromProtoError, h264Unavailable } from './errors.js'
 import { H264Player } from './H264Player.js'
 import { log } from './log.js'
 import { Media, MediaConnection } from './MediaConnection.js'
-import { newKeyPair, open } from './sealedBox.js'
+import { newKeyPair, openBox } from './sealedBox.js'
 import { StateMachine } from './StateMachine.js'
 
 /** States of this browser's own stream. */
@@ -52,7 +52,7 @@ const lostError = () => new OperatorError(ErrorCode.UNSPECIFIED, 'The video conn
 
 /** The STUN and TURN servers of one stream, which the server encrypted for this browser. Throws if it cannot be read. */
 function openIceServers(secretKey, box) {
-  const { servers } = fromBinary(IceServersSchema, open(secretKey, 'ice for browser', box))
+  const { servers } = fromBinary(IceServersSchema, openBox(secretKey, 'ice for browser', box))
   return servers.map(({ urls, username, credential }) => (username ? { urls, username, credential } : { urls }))
 }
 
@@ -122,7 +122,7 @@ export class StreamSession {
    * @param {object} config.video camera, size, frame rate and bitrate
    * @param {boolean} config.audio ignored in H264_UDP mode, which has no sound
    * @param {boolean} config.takeOver takes the stream from another operator. Admins only
-   * @param {string} config.turnServer the TURN choice, see proto/README.md
+   * @param {string} config.turnSelection the TURN choice, see proto/README.md
    */
   start(config) {
     if (this.#fire('START', `mode ${StreamMode[config.mode]}`)) this.#begin(config)
@@ -201,7 +201,7 @@ export class StreamSession {
    */
   deviceState(stream) {
     this.phonePhase = stream?.phase ?? Phase.UNSPECIFIED
-    this.held = Boolean(stream?.paused || stream?.linkPaused)
+    this.held = Boolean(stream?.paused || stream?.pausedByLink)
     if (!stream || !this.#in(Session.NEGOTIATING, Session.LIVE, Session.RECOVERING)) return
     const { attempt } = this
     if (attempt.orphaned || (attempt.restart && this.#phoneFree())) {
@@ -253,16 +253,16 @@ export class StreamSession {
 
   /**
    * Takes an SDP answer or an ICE candidate of the phone.
-   * @param {{kind: {case: string, value: *}}} signal a proto `Signal`
+   * @param {{payload: {case: string, value: *}}} signal a proto `Signal`
    */
-  async signal({ kind }) {
+  async signal({ payload }) {
     const { attempt } = this
     if (!attempt?.media) return
-    if (kind.case === 'ice') {
-      attempt.media.phoneCandidate(kind.value)
-    } else if (kind.case === 'answerSdp') {
+    if (payload.case === 'iceCandidate') {
+      attempt.media.phoneCandidate(payload.value)
+    } else if (payload.case === 'answerSdp') {
       try {
-        await attempt.media.acceptAnswer(kind.value)
+        await attempt.media.acceptAnswer(payload.value)
       } catch {
         if (this.#current(attempt)) this.#fail(new OperatorError(ErrorCode.INTERNAL, "The phone's video answer could not be used by this browser."))
       }
@@ -307,7 +307,7 @@ export class StreamSession {
   async #requestStart(attempt) {
     await this.cleanup
     if (!this.#current(attempt)) return
-    const { mode, video, audio, takeOver, turnServer } = attempt.config
+    const { mode, video, audio, takeOver, turnSelection } = attempt.config
     const { publicKey, secretKey } = newKeyPair()
     let ok
     try {
@@ -316,8 +316,8 @@ export class StreamSession {
         video,
         audio: audio && mode === StreamMode.WEBRTC,
         takeOver,
-        turnServer,
-        iceKey: publicKey,
+        turnSelection,
+        icePublicKey: publicKey,
       })
     } catch (error) {
       attempt.phoneActive = error.code === ErrorCode.TIMEOUT
@@ -328,7 +328,7 @@ export class StreamSession {
     if (!this.#current(attempt)) return
     let iceServers
     try {
-      iceServers = openIceServers(secretKey, ok.sealedIce)
+      iceServers = openIceServers(secretKey, ok.sealedIceServers)
     } catch {
       this.#fail(new OperatorError(ErrorCode.INTERNAL, 'This browser could not read the answer of the ground station. Try again.'))
       return
@@ -345,16 +345,16 @@ export class StreamSession {
 
   /** Creates the media connection, starts the time limit and sends the offer. */
   async #negotiate(attempt, iceServers) {
-    const { mode, audio, turnServer } = attempt.config
+    const { mode, audio, turnSelection } = attempt.config
     attempt.media = new MediaConnection({
       mode,
       audio,
       iceServers,
-      turnServer,
+      turnSelection,
       createPeer: this.createPeer,
       createPlayer: this.createPlayer,
       onState: (state) => this.#mediaChanged(attempt, state),
-      onCandidate: (candidate) => this.control.signal('ice', candidate),
+      onCandidate: (candidate) => this.control.signal('iceCandidate', candidate),
       onFatal: (error) => this.#fail(error),
     })
     attempt.timer = setTimeout(() => this.#fail(attempt.media.noPathError()), CONNECT_TIMEOUT_MS)
@@ -495,7 +495,7 @@ export class StreamSession {
     try {
       await this.control.request('stopStream')
     } catch (error) {
-      // Without the link the server makes the phone stop, through PeerGone.
+      // Without the link the server makes the phone stop, through PeerDisconnected.
       if (this.linkUp && !this.#phoneFree()) return error
     }
     return undefined

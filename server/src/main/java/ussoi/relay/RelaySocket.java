@@ -5,12 +5,12 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import ussoi.db.UserStore.Session;
 import ussoi.device.Peer;
-import ussoi.ws.OpenLogins;
+import ussoi.ws.LoginSocketRegistry;
 import ussoi.ws.SocketHandler;
 
 /**
- * One WebSocket of a shell, of browsing, or of a download. {@link ussoi.http.SocketGate} creates it after its checks.
- * The work is done by its {@link Target}.
+ * One WebSocket of a shell, of browsing, or of a download. {@link ussoi.http.WebSocketUpgradeHandler} creates it after
+ * its checks. The work is done by its {@link Target}.
  */
 public final class RelaySocket extends SocketHandler {
     /**
@@ -53,9 +53,9 @@ public final class RelaySocket extends SocketHandler {
     private final Target target;
     /** The login of the admin, or {@code null} for the socket of a phone. */
     private final Session login;
-    private final OpenLogins logins;
+    private final LoginSocketRegistry logins;
 
-    private RelaySocket(Target target, Session login, OpenLogins logins) {
+    private RelaySocket(Target target, Session login, LoginSocketRegistry logins) {
         this.target = target;
         this.login = login;
         this.logins = logins;
@@ -71,7 +71,7 @@ public final class RelaySocket extends SocketHandler {
      *
      * @param logins closes the socket when this login ends
      */
-    public static RelaySocket ofBrowser(Target target, Session login, OpenLogins logins) {
+    public static RelaySocket ofBrowser(Target target, Session login, LoginSocketRegistry logins) {
         return new RelaySocket(target, login, logins);
     }
 

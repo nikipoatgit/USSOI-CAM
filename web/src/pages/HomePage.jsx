@@ -16,7 +16,7 @@ const onlineFirst = (a, b) => b.online - a.online || (a.name ?? '').localeCompar
  */
 export default function HomePage() {
   const { user } = useUser()
-  const { data: rooms, error, reload } = useApi('/api/user/devices', { everyMs: 5000 })
+  const { data: rooms, error, reload } = useApi('/api/rooms/list', { everyMs: 5000 })
   const [adding, setAdding] = useState(false)
   const mayEdit = user.role === 'admin'
   const empty = rooms?.length === 0
@@ -48,13 +48,13 @@ export default function HomePage() {
  * One room with its phones.
  *
  * @param {object} props
- * @param {object} props.room as listed by `/api/user/devices`. `roomKey` identifies it; `roomId` is only what people
+ * @param {object} props.room as listed by `/api/rooms/list`. `roomKey` identifies it; `roomId` is only what people
  *   type on the phone
  * @param {boolean} props.mayEdit whether the user is an admin and may remove the room
  * @param {function(): Promise<void>} props.onChange reloads the list after a removal
  */
 function Room({ room, mayEdit, onChange }) {
-  const { remove, removeError } = useRemove('/api/user/rooms/remove', onChange)
+  const { remove, removeError } = useRemove('/api/rooms/delete', onChange)
   const question = `Remove room "${room.roomName}"? Its ${room.devices.length} phone(s) are removed too and can no longer sign in to it.`
   return (
     <section className={css.room}>
@@ -85,7 +85,7 @@ function Room({ room, mayEdit, onChange }) {
           <li key={device.deviceId}>
             <Link className={css.phone} to={`/device/${encodeURIComponent(device.deviceId)}`}>
               <span className={css.name}>{phoneName(device)}</span>
-              {device.online ? <State tone="good">Online</State> : <span className={ui.muted}>Offline, seen {ago(device.lastSeenMs)}</span>}
+              {device.online ? <State tone="good">Online</State> : <span className={ui.muted}>Offline, seen {ago(device.lastSeenAt)}</span>}
             </Link>
           </li>
         ))}
@@ -97,7 +97,7 @@ function Room({ room, mayEdit, onChange }) {
 /** The form for a new room, for admins only. Phones sign in with the room ID and password that are entered here. */
 function AddRoom({ onAdded, onClose }) {
   return (
-    <ApiForm label="Add room" path="/api/user/rooms/add" onDone={onAdded} onClose={onClose}>
+    <ApiForm label="Add room" path="/api/rooms/create" onDone={onAdded} onClose={onClose}>
       <Field label="Name">
         <input name="roomName" required autoFocus />
       </Field>

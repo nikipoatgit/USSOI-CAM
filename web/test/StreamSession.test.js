@@ -11,12 +11,12 @@ import { ErrorCode, IceServersSchema, StreamMode, StreamState_Phase as Phase } f
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
 /** The server's side of the box, for the key in start_stream. */
-function sealIce({ iceKey }, servers = [], purpose = 'ice for browser') {
-  const { cipherText, sharedSecret } = xWing.encapsulate(iceKey)
+function sealIce({ icePublicKey }, servers = [], purpose = 'ice for browser') {
+  const { cipherText, sharedSecret } = xWing.encapsulate(icePublicKey)
   const material = hkdf(sha256, sharedSecret, undefined, new TextEncoder().encode('USSOI sealed box v1'), 44)
   const encrypted = gcm(material.subarray(0, 32), material.subarray(32), new TextEncoder().encode(purpose))
     .encrypt(toBinary(IceServersSchema, create(IceServersSchema, { servers })))
-  return { sealedIce: Uint8Array.of(...cipherText, ...encrypted) }
+  return { sealedIceServers: Uint8Array.of(...cipherText, ...encrypted) }
 }
 
 class FakePeer {
@@ -67,19 +67,19 @@ const starts = () => control.commands.filter(([name]) => name === 'startStream')
 const names = () => control.commands.map(([name]) => name)
 const expectSameChoiceNewKey = () => {
   const [first, second] = starts()
-  expect([first.turnServer, second.turnServer]).toEqual(['7', '7'])
-  expect(second.iceKey).not.toEqual(first.iceKey)
+  expect([first.turnSelection, second.turnSelection]).toEqual(['7', '7'])
+  expect(second.icePublicKey).not.toEqual(first.icePublicKey)
 }
 const video = { cameraId: '0', width: 1280, height: 720, fps: 30, bitrateBps: 0 }
 async function negotiating(mode = StreamMode.WEBRTC) {
-  session.start({ mode, video, audio: true, takeOver: false, turnServer: '7' })
+  session.start({ mode, video, audio: true, takeOver: false, turnSelection: '7' })
   await flush()
   expect(state()).toBe(Session.NEGOTIATING)
-  session.deviceState({ phase: Phase.WAITING_PEER, ownerPeerId: 'me' })
+  session.deviceState({ phase: Phase.WAITING_FOR_PEER, ownerPeerId: 'me' })
 }
 async function live(mode) {
   await negotiating(mode)
-  await session.signal({ kind: { case: 'answerSdp', value: 'ANSWER' } })
+  await session.signal({ payload: { case: 'answerSdp', value: 'ANSWER' } })
   if (peers.at(-1).channel) { peers.at(-1).channel.readyState = 'open'; peers.at(-1).channel.onopen() }
   peers.at(-1).become('connected')
   expect(state()).toBe(Session.LIVE)
@@ -127,7 +127,7 @@ describe('StreamSession', () => {
     expect(control.commands[0]).toMatchObject(['startStream', { mode: StreamMode.WEBRTC, audio: true, video }])
     expect(peers[0].transceivers).toEqual([['video', 'recvonly'], ['audio', 'recvonly']])
     expect(control.signals[0]).toEqual(['offerSdp', 'OFFER'])
-    await session.signal({ kind: { case: 'answerSdp', value: 'ANSWER' } })
+    await session.signal({ payload: { case: 'answerSdp', value: 'ANSWER' } })
     peers[0].become('connected')
     expect(state()).toBe(Session.LIVE)
     await session.stop()
@@ -168,18 +168,18 @@ describe('StreamSession', () => {
 
   it('holds phone candidates until the answer and never sends TCP ones', async () => {
     await negotiating()
-    await session.signal({ kind: { case: 'ice', value: { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '0', sdpMlineIndex: 0 } } })
+    await session.signal({ payload: { case: 'iceCandidate', value: { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '0', sdpMlineIndex: 0 } } })
     expect(peers[0].candidates).toEqual([])
-    await session.signal({ kind: { case: 'answerSdp', value: 'ANSWER' } })
+    await session.signal({ payload: { case: 'answerSdp', value: 'ANSWER' } })
     expect(peers[0].candidates.length).toBe(1)
     peers[0].onicecandidate({ candidate: { candidate: 'a', protocol: 'udp', type: 'host', sdpMid: '0', sdpMLineIndex: 0 } })
     peers[0].onicecandidate({ candidate: { candidate: 'b', protocol: 'tcp', type: 'host' } })
     peers[0].onicecandidate({ candidate: null })
-    expect(control.signals.filter(([k]) => k === 'ice').map(([, v]) => v.candidate)).toEqual(['a'])
+    expect(control.signals.filter(([k]) => k === 'iceCandidate').map(([, v]) => v.candidate)).toEqual(['a'])
   })
 
   it('reports a refusal by the phone and may start again', async () => {
-    control.answers.startStream = () => Promise.reject(new OperatorError(ErrorCode.CAMERA, 'Camera in use'))
+    control.answers.startStream = () => Promise.reject(new OperatorError(ErrorCode.CAMERA_ERROR, 'Camera in use'))
     session.start({ mode: StreamMode.WEBRTC, video })
     await flush()
     expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { message: 'Camera in use' } })
@@ -228,16 +228,16 @@ describe('StreamSession', () => {
     control.answers.startStream = (value) => Promise.resolve(sealIce(value, [{ urls: ['stun:s'] }, turn]))
     await negotiating()
     expect(peers[0].config).toEqual({ iceServers: [{ urls: ['stun:s'] }, turn] })
-    expect(starts()[0].turnServer).toBe('7')
-    expect(starts()[0].iceKey.length).toBe(1216)
+    expect(starts()[0].turnSelection).toBe('7')
+    expect(starts()[0].icePublicKey.length).toBe(1216)
   })
 
   it.each([
-    ['missing', () => ({ sealedIce: new Uint8Array() })],
+    ['missing', () => ({ sealedIceServers: new Uint8Array() })],
     ['for somebody else', (value) => sealIce(value, [], 'ice for phone x')],
   ])('stops the phone when the box is %s', async (_, answer) => {
     control.answers.startStream = (value) => Promise.resolve(answer(value))
-    session.start({ mode: StreamMode.WEBRTC, video, turnServer: 'auto' })
+    session.start({ mode: StreamMode.WEBRTC, video, turnSelection: 'auto' })
     await flush()
     expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { code: ErrorCode.INTERNAL } })
     expect(session.snapshot().error.message).toMatch(/could not read the answer/)
@@ -246,7 +246,7 @@ describe('StreamSession', () => {
   })
 
   it('says so when no TURN server was chosen and there is no direct path', async () => {
-    session.start({ mode: StreamMode.WEBRTC, video, turnServer: 'none' })
+    session.start({ mode: StreamMode.WEBRTC, video, turnSelection: 'none' })
     await flush()
     peers[0].become('failed')
     expect(session.snapshot().error.message).toMatch(/You chose no TURN server/)
@@ -267,7 +267,7 @@ describe('StreamSession', () => {
     expect(state()).toBe(Session.NEGOTIATING)
     expect(names()).toEqual(['startStream', 'startStream'])
     expectSameChoiceNewKey()
-    await session.signal({ kind: { case: 'answerSdp', value: 'ANSWER' } })
+    await session.signal({ payload: { case: 'answerSdp', value: 'ANSWER' } })
     peers[1].become('connected')
     expect(state()).toBe(Session.LIVE)
   })
@@ -276,7 +276,7 @@ describe('StreamSession', () => {
     await live()
     session.deviceState(noPath)
     await flush()
-    session.deviceState({ phase: Phase.WAITING_PEER, ownerPeerId: 'me' })
+    session.deviceState({ phase: Phase.WAITING_FOR_PEER, ownerPeerId: 'me' })
     session.deviceState(noPath)
     expect(state()).toBe(Session.RECOVERING)
     await vi.advanceTimersByTimeAsync(3_000)
@@ -336,7 +336,7 @@ describe('StreamSession', () => {
 
   it('follows the phone: failure, stop and take over', async () => {
     await live()
-    session.deviceState({ phase: Phase.FAILED, ownerPeerId: '', error: { code: ErrorCode.ENCODER, message: 'encoder died' } })
+    session.deviceState({ phase: Phase.FAILED, ownerPeerId: '', error: { code: ErrorCode.ENCODER_ERROR, message: 'encoder died' } })
     expect(session.snapshot()).toMatchObject({ state: Session.FAILED, error: { message: 'encoder died' } })
     await live()
     session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
@@ -368,7 +368,7 @@ describe('StreamSession', () => {
 
   it('connects again when H.264 shows no picture, but not while the phone holds the video', async () => {
     await live(StreamMode.H264_UDP)
-    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me', linkPaused: true })
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me', pausedByLink: true })
     vi.advanceTimersByTime(20_000)
     expect(names()).toEqual(['startStream'])
     session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me' })
@@ -475,7 +475,7 @@ describe('StreamSession', () => {
 
   it('fails cleanly on an unusable answer', async () => {
     await negotiating()
-    await session.signal({ kind: { case: 'answerSdp', value: 'BAD' } })
+    await session.signal({ payload: { case: 'answerSdp', value: 'BAD' } })
     expect(state()).toBe(Session.FAILED)
   })
 })

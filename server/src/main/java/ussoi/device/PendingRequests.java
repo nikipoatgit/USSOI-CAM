@@ -12,32 +12,32 @@ import java.util.Optional;
  * Requests of browsers that the phone has not answered. Two browsers may use the same request id, so the phone sees
  * "original~n", which is unique and still easy to find in the logs of all three sides.
  *
- * <p>Only one get_info at a time goes to the phone, and its answer is for everyone who asked meanwhile. Viewers may
- * send get_info, and so they can neither load the phone nor take the places of the operators' commands.
+ * <p>Only one get_device_info at a time goes to the phone, and its answer is for everyone who asked meanwhile. Viewers
+ * may send get_device_info, and so they can neither load the phone nor take the places of the operators' commands.
  *
  * <p>It is not safe for several threads. {@link DeviceSession} uses it on its event loop and does the timeouts.
  */
 final class PendingRequests {
-    /** Most commands that may wait for one phone. The get_info does not count. */
+    /** Most commands that may wait for one phone. The get_device_info does not count. */
     static final int MAX = 64;
     /**
-     * Most waiting commands of one user, on all their connections together. Their get_info have a limit of the same
-     * size.
+     * Most waiting commands of one user, on all their connections together. Their get_device_info have a limit of the
+     * same size.
      */
     static final int MAX_PER_USER = 8;
     /** Name of the only command that viewers may send. */
-    static final String GET_INFO = "get_info";
+    static final String GET_DEVICE_INFO = "get_device_info";
 
     /**
      * One request of one browser.
      *
      * @param requestId the id that the browser chose
      * @param command the name from {@link DeviceSession#commandName}
-     * @param sealedIce what the server adds to the Ok for a start_stream, otherwise empty
+     * @param sealedIceServers what the server adds to the Ok for a start_stream, otherwise empty
      */
-    record Pending(String peerId, String userId, String requestId, String command, ByteString sealedIce) {
+    record Pending(String peerId, String userId, String requestId, String command, ByteString sealedIceServers) {
         private boolean isInfo() {
-            return command.equals(GET_INFO);
+            return command.equals(GET_DEVICE_INFO);
         }
     }
 
@@ -49,9 +49,9 @@ final class PendingRequests {
      */
     record Added(String phoneId, boolean forward) {}
 
-    /** Who waits, by the id that the phone sees. Only a get_info can have more than one, or none. */
+    /** Who waits, by the id that the phone sees. Only a get_device_info can have more than one, or none. */
     private final Map<String, List<Pending>> byPhoneId = new HashMap<>();
-    /** The id of the get_info the phone is working on, or {@code null}. */
+    /** The id of the get_device_info the phone is working on, or {@code null}. */
     private String infoId;
     /** Counter that makes the ids for the phone unique. */
     private long next;
@@ -98,7 +98,7 @@ final class PendingRequests {
     /** Forgets the requests of a browser that left. */
     void dropPeer(String peerId) {
         byPhoneId.values().forEach(waiting -> waiting.removeIf(p -> p.peerId.equals(peerId)));
-        // The phone still works on its get_info, so that one stays until it is answered or times out.
+        // The phone still works on its get_device_info, so that one stays until it is answered or times out.
         byPhoneId.entrySet().removeIf(e -> e.getValue().isEmpty() && !e.getKey().equals(infoId));
     }
 

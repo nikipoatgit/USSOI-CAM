@@ -26,7 +26,7 @@ export default function Controls({ model, view, reasons, choices, listening, set
   /** Starts the stream. At a high frame rate it first stops a recording, and gives up when that fails. */
   const begin = async (takeOver) => {
     if (oneAtATime && reasons.recording && (await model.command('Stopping the recording', 'stopRecording')) === undefined) return
-    model.session.start({ mode: choices.streamMode, video: choices.stream, audio: choices.audio, takeOver, turnServer: choices.turnServer })
+    model.session.start({ mode: choices.streamMode, video: choices.stream, audio: choices.audio, takeOver, turnSelection: choices.turnSelection })
   }
 
   return (

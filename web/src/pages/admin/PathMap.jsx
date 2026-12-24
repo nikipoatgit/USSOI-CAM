@@ -1,6 +1,6 @@
 import L from 'leaflet'
 import { useEffect, useRef } from 'react'
-import { SPEEDS, pathLines, placeAt } from '../../core/track.js'
+import { SPEEDS, locationAt, pathLines } from '../../core/locationTrack.js'
 import { DOT, createMap } from '../../ui/map.js'
 import css from './Logs.module.css'
 
@@ -42,9 +42,9 @@ export default function PathMap({ track, from, to, playing, following, onMoved }
 
   useEffect(() => {
     const shown = parts.current
-    const place = placeAt(track, to)
-    const position = [place.latitude, place.longitude]
-    shown.dot.setLatLng(position).setStyle({ fillOpacity: place.lost ? 0.3 : 1 })
+    const location = locationAt(track, to)
+    const position = [location.latitude, location.longitude]
+    shown.dot.setLatLng(position).setStyle({ fillOpacity: location.lost ? 0.3 : 1 })
     if (!shown.fitted) {
       shown.fitted = true
       shown.map.fitBounds(track.points.map(({ latitude, longitude }) => [latitude, longitude]), { maxZoom: 17, padding: [30, 30], animate: false })

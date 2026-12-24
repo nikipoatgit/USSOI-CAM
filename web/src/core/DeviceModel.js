@@ -16,7 +16,7 @@ export class DeviceModel {
   /**
    * Does not connect yet, see start().
    * @param {object} options
-   * @param {string} options.url address of `/ws/user` with the `deviceId`
+   * @param {string} options.url address of `/ws/browser/control` with the `deviceId`
    * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
    */
   constructor({ url, createSocket }) {
@@ -31,7 +31,7 @@ export class DeviceModel {
       turnServers: [], // [{ id, name }] to choose from
       role: Role.UNSPECIFIED,
       online: false, // the phone, not this browser
-      device: null, // the last DeviceHello
+      deviceHello: null, // the last DeviceHello
       state: null, // the last DeviceState
       telemetry: null,
       telemetryAtMs: 0, // when it arrived, by this computer's clock
@@ -77,7 +77,7 @@ export class DeviceModel {
    * @param {string} label what the operator did, for example `Starting the recording`. Used in the failure text
    * @param {string} name the case name of the command in the proto
    * @param {object} [value] the fields of the command
-   * @returns {Promise<object | undefined>} its `info` or `ok` message, or undefined if it failed. Never rejects
+   * @returns {Promise<object | undefined>} its `deviceInfo` or `ok` message, or undefined if it failed. Never rejects
    */
   async command(label, name, value) {
     this.#set({ events: this.view.events.map((event) => (event.command === label ? { ...event, retried: true } : event)) })
@@ -98,7 +98,7 @@ export class DeviceModel {
           role: value.role,
           turnServers: value.turnServers.map(({ id, name }) => ({ id, name })), // sent again when they change
           online: value.deviceOnline,
-          device: value.device ?? this.view.device,
+          deviceHello: value.deviceHello ?? this.view.deviceHello,
           state: value.deviceState ?? null,
         })
         this.session.phoneOnline(value.deviceOnline)
@@ -106,7 +106,7 @@ export class DeviceModel {
         if (value.deviceOnline) this.session.deviceState(value.deviceState?.stream)
         break
       case 'deviceHello':
-        this.#set({ device: value })
+        this.#set({ deviceHello: value })
         break
       case 'deviceState':
         this.#set({ state: value })
@@ -121,7 +121,7 @@ export class DeviceModel {
       case 'deviceEvent':
         this.#addEvent(value)
         break
-      case 'deviceOnline':
+      case 'devicePresence':
         this.#set({ online: value.online })
         this.session.phoneOnline(value.online)
         this.#note(value.online ? Level.INFO : Level.WARN, 'phone', value.online ? 'The phone is online.' : 'The phone went offline.')
@@ -152,11 +152,12 @@ export class DeviceModel {
 
   /** Adds an event of this browser to the log, beside those that the phone sends. */
   #note(level, component, message, requestId = '', command = undefined) {
-    this.#addEvent({ atMs: BigInt(Date.now()), level, component, message, requestId, command })
+    this.#addEvent({ timestampMs: BigInt(Date.now()), level, component, message, requestId, command })
   }
 
-  #addEvent({ atMs, level, component, message, requestId, command }) {
-    const event = { id: this.nextEventId++, atMs: Number(atMs), level, component, message, requestId, command }
+  #addEvent({ timestampMs, level, component, message, requestId, command }) {
+    const id = this.nextEventId++
+    const event = { id, timestampMs: Number(timestampMs), level, component, message, requestId, command }
     this.#set({ events: [...this.view.events.slice(1 - MAX_EVENTS), event] })
   }
 

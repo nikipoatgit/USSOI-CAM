@@ -42,7 +42,7 @@
     <string name="activity_waiting">Waiting for the browser</string>
     <string name="activity_live">Live</string>
     <string name="activity_paused">Paused</string>
-    <string name="activity_link_paused">Paused, weak connection</string>
+    <string name="activity_paused_by_link">Paused, weak connection</string>
     <string name="activity_stopping">Stopping</string>
     <string name="activity_saving">Saving</string>
     <string name="activity_failed">Failed</string>

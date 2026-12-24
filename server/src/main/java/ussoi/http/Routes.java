@@ -26,7 +26,7 @@ public final class Routes {
      */
     @FunctionalInterface
     public interface Handler {
-        CompletableFuture<Reply> handle(Call call);
+        CompletableFuture<ApiResponse> handle(ApiRequest request);
     }
 
     /** {@code needs} is null on a public route. */
@@ -41,7 +41,7 @@ public final class Routes {
         this.users = users;
     }
 
-    /** Adds a path that needs no login. {@link Call#session} is null there. */
+    /** Adds a path that needs no login. {@link ApiRequest#session} is null there. */
     public void open(String path, Handler handler) {
         routes.put(path, new Route(null, handler));
     }
@@ -57,18 +57,18 @@ public final class Routes {
      * @param path without the query
      * @param body JSON, may be blank
      * @param sessionToken from the cookie, empty without a login
-     * @return never fails: every problem is a {@link Reply} with an error
+     * @return never fails: every problem is a {@link ApiResponse} with an error
      */
-    CompletableFuture<Reply> dispatch(String path, String body, String sessionToken, Client client) {
+    CompletableFuture<ApiResponse> dispatch(String path, String body, String sessionToken, ClientInfo client) {
         Route route = routes.get(path);
-        if (route == null) return CompletableFuture.completedFuture(Reply.error(404, "There is no such API."));
-        CompletableFuture<Reply> result;
+        if (route == null) return CompletableFuture.completedFuture(ApiResponse.error(404, "There is no such API."));
+        CompletableFuture<ApiResponse> result;
         try {
             JsonNode json = parse(body);
             result = route.needs == null
-                    ? route.handler.handle(new Call(json, null, client))
+                    ? route.handler.handle(new ApiRequest(json, null, client))
                     : authorize(route.needs, sessionToken)
-                            .thenCompose(session -> route.handler.handle(new Call(json, session, client)));
+                            .thenCompose(session -> route.handler.handle(new ApiRequest(json, session, client)));
         } catch (RuntimeException e) {
             result = CompletableFuture.failedFuture(e);
         }
@@ -90,9 +90,9 @@ public final class Routes {
     }
 
     private static JsonNode parse(String body) {
-        if (body.isBlank()) return Reply.object();
+        if (body.isBlank()) return ApiResponse.object();
         try {
-            return Reply.JSON.readTree(body);
+            return ApiResponse.JSON.readTree(body);
         } catch (JsonProcessingException e) {
             throw new ApiException(400, "The request is not valid JSON.");
         }
@@ -104,13 +104,13 @@ public final class Routes {
      *
      * @param path only for the log
      */
-    static Reply failure(String path, Throwable e) {
+    static ApiResponse failure(String path, Throwable e) {
         Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
-        if (cause instanceof ApiException api) return Reply.error(api.status(), api.getMessage());
+        if (cause instanceof ApiException api) return ApiResponse.error(api.status(), api.getMessage());
         if (cause instanceof RejectedExecutionException) {
-            return Reply.error(503, "The server is busy. Try again in a moment.");
+            return ApiResponse.error(503, "The server is busy. Try again in a moment.");
         }
         log.error("{} failed", path, cause);
-        return Reply.error(500, "The server had an internal error. See its log.");
+        return ApiResponse.error(500, "The server had an internal error. See its log.");
     }
 }

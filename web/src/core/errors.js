@@ -19,17 +19,17 @@ export class OperatorError extends Error {
 /** Used when an error comes without a message. */
 const FALLBACK_TEXT = {
   [ErrorCode.INVALID_ARGUMENT]: 'The phone did not accept these settings.',
-  [ErrorCode.UNAUTHORIZED]: 'Your account is not allowed to do this.',
+  [ErrorCode.FORBIDDEN]: 'Your account is not allowed to do this.',
   [ErrorCode.DEVICE_OFFLINE]: 'The phone is offline.',
   [ErrorCode.TIMEOUT]: 'The phone did not answer in time.',
   [ErrorCode.BUSY]: 'The phone is busy, or another operator holds the stream.',
   [ErrorCode.INVALID_STATE]: 'This is not possible right now.',
   [ErrorCode.UNSUPPORTED]: 'The phone does not support this.',
   [ErrorCode.NOT_FOUND]: 'Not found on the phone.',
-  [ErrorCode.PERMISSION]: 'The app is missing an Android permission. Grant it on the phone.',
-  [ErrorCode.CAMERA]: 'The camera could not be used.',
-  [ErrorCode.ENCODER]: 'The phone could not encode video with these settings.',
-  [ErrorCode.STORAGE]: 'The phone could not write to its storage.',
+  [ErrorCode.ANDROID_PERMISSION]: 'The app is missing an Android permission. Grant it on the phone.',
+  [ErrorCode.CAMERA_ERROR]: 'The camera could not be used.',
+  [ErrorCode.ENCODER_ERROR]: 'The phone could not encode video with these settings.',
+  [ErrorCode.STORAGE_ERROR]: 'The phone could not write to its storage.',
   [ErrorCode.NO_UDP_PATH]: 'No UDP path between this browser and the phone.',
 }
 
@@ -47,16 +47,16 @@ export function fromProtoError(error, requestId = '') {
 /**
  * Says why ICE found no path, as far as this browser can tell.
  * @param {object} path
- * @param {string} path.turnServer the operator's TURN choice, for example `none`
+ * @param {string} path.turnSelection the operator's TURN choice, for example `none`
  * @param {boolean} path.hasIceServers whether the stream got any STUN or TURN server
  * @param {boolean} path.hasTurn whether a TURN server is among them
  * @param {Set<string>} path.localTypes ICE candidate types this browser found, for example `srflx` or `relay`
  * @param {Set<string>} path.remoteTypes candidate types the phone sent
  * @returns {OperatorError} with the code `NO_UDP_PATH`
  */
-export function explainNoUdpPath({ turnServer, hasIceServers, hasTurn, localTypes, remoteTypes }) {
+export function explainNoUdpPath({ turnSelection, hasIceServers, hasTurn, localTypes, remoteTypes }) {
   let why
-  if (turnServer === 'none') {
+  if (turnSelection === 'none') {
     why = 'You chose no TURN server, so video needs a direct path. Set "TURN servers" to All servers under Network.'
   } else if (!hasIceServers) {
     why = 'The ground station has no STUN or TURN server configured, so video only works when both are on the same network.'

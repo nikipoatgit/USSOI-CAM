@@ -7,7 +7,7 @@ import com.github.nikipo.ussoi.media.Bitrates;
 import com.github.nikipo.ussoi.media.Completion;
 import com.github.nikipo.ussoi.media.MediaException;
 import com.github.nikipo.ussoi.media.MediaLog;
-import com.github.nikipo.ussoi.media.Permissions;
+import com.github.nikipo.ussoi.media.MediaPermissions;
 import com.github.nikipo.ussoi.media.camera.CameraCatalog;
 import com.github.nikipo.ussoi.media.camera.CameraEngine;
 import com.github.nikipo.ussoi.media.camera.CameraPlan;
@@ -53,7 +53,7 @@ public final class StreamService {
     /** libwebrtc encodes tracks at no more than this. */
     private static final int WEBRTC_MAX_FPS = 60;
     /** Encoders do not follow lower targets, so on a weaker link the video pauses instead. */
-    private static final int MIN_LINK_LIMIT_BPS = 150_000;
+    private static final int MIN_LINK_BITRATE_LIMIT_BPS = 150_000;
     /** The video share, in percent, that sets no limit. */
     private static final int FULL_SHARE = 100;
 
@@ -179,15 +179,16 @@ public final class StreamService {
     /** Passes a signal to the peer connection. Signals from anybody but the owner are ignored. */
     public void onSignal(String peerId, Signal signal) {
         if (!fsm.isRunning() || !fsm.current().peerId.equals(peerId)) {
-            MediaLog.w(COMPONENT, "", "ignored " + signal.getKindCase() + " that is not from the stream's owner", null);
+            MediaLog.w(COMPONENT, "",
+                    "ignored " + signal.getPayloadCase() + " that is not from the stream's owner", null);
             return;
         }
         peer.onSignal(signal);
     }
 
     /** Stops the stream if this browser owns it. */
-    public void onPeerGone(String peerId) {
-        fsm.peerGone(peerId);
+    public void onPeerDisconnected(String peerId) {
+        fsm.peerDisconnected(peerId);
     }
 
     /** Ends the stream because the camera no longer delivers its video. */
@@ -203,11 +204,11 @@ public final class StreamService {
         if (!fsm.isRunning() || path == null || percent == videoShare) return;
         MediaLog.i(COMPONENT, requestId, "weak link control: video share " + videoShare + " % -> " + percent + " %");
         videoShare = percent;
-        applyLinkLimits();
+        applyLinkBitrateLimit();
         publish();
     }
 
-    private void applyLinkLimits() {
+    private void applyLinkBitrateLimit() {
         path.setBitrate(allowedBitrate());
         path.setPaused(paused || videoShare == 0);
     }
@@ -216,7 +217,7 @@ public final class StreamService {
     private int allowedBitrate() {
         int wanted = video.getBitrateBps();
         long share = (long) wanted * videoShare / FULL_SHARE;
-        return (int) Math.min(wanted, Math.max(MIN_LINK_LIMIT_BPS, share));
+        return (int) Math.min(wanted, Math.max(MIN_LINK_BITRATE_LIMIT_BPS, share));
     }
 
     /** Stops the stream, whoever owns it. {@link #isIdle} is true once everything is released. */
@@ -238,7 +239,7 @@ public final class StreamService {
                     "WebRTC mode sends at most " + WEBRTC_MAX_FPS + " fps. Use H.264 over UDP for higher rates.");
         }
         Bitrates.requireValid(resolved.getBitrateBps());
-        Permissions.require(context, command.getAudio());
+        MediaPermissions.require(context, command.getAudio());
         CameraPlan.resolve(resolved, recordingVideo.get(), catalog);
     }
 
@@ -300,15 +301,15 @@ public final class StreamService {
         if (fsm.error() != null) return state.setError(fsm.error()).build();
         return state.setOwnerPeerId(fsm.current().peerId)
                 .setAudioMuted(audioMuted).setPaused(paused).setRotationDegrees(rotation)
-                .setLinkLimitBps(videoShare == FULL_SHARE ? 0 : allowedBitrate()).setLinkPaused(videoShare == 0).build();
+                .setLinkBitrateLimitBps(videoShare == FULL_SHARE ? 0 : allowedBitrate()).setPausedByLink(videoShare == 0).build();
     }
 
     private static StreamState.Phase phase(StreamFsm.State state) {
         switch (state) {
             case STARTING:
                 return StreamState.Phase.PHASE_STARTING;
-            case WAITING_PEER:
-                return StreamState.Phase.PHASE_WAITING_PEER;
+            case WAITING_FOR_PEER:
+                return StreamState.Phase.PHASE_WAITING_FOR_PEER;
             case LIVE:
                 return StreamState.Phase.PHASE_LIVE;
             case STOPPING:

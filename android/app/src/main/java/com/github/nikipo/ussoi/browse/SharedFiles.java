@@ -16,10 +16,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Supplier;
 
-import ussoi.v1.BrowseReply;
+import ussoi.v1.BrowseResponse;
 import ussoi.v1.ErrorCode;
-import ussoi.v1.Folder;
 import ussoi.v1.FolderEntry;
+import ussoi.v1.FolderListing;
 
 /**
  * The shared storage and SD cards. Everything else, and what belongs to this app, stays closed.
@@ -106,7 +106,7 @@ final class SharedFiles {
             throw gone();
         }
         if (!isShared(file)) {
-            throw new BrowseException(ErrorCode.ERROR_CODE_PERMISSION, "Only the shared storage of the phone can be opened.");
+            throw new BrowseException(ErrorCode.ERROR_CODE_ANDROID_PERMISSION, "Only the shared storage of the phone can be opened.");
         }
         if (!file.exists()) throw gone();
         return file;
@@ -170,32 +170,34 @@ final class SharedFiles {
      * Sends the content of a folder, in the order Android gives it. Files that cannot be read are left out.
      *
      * @param path  as the browser sent it, empty for the list of storages
-     * @param known fingerprint of the list the server has, empty for none
+     * @param knownFingerprint fingerprint of the list the server has, empty for none
      * @throws BrowseException if it may not be seen, is gone, is no folder or cannot be read
      */
-    void list(String path, ByteString known, BrowseSource.Sink sink) throws IOException, InterruptedException {
-        Parts<FolderEntry> parts = new Parts<>(sink, known,
-                entries -> BrowseReply.newBuilder().setFolder(Folder.newBuilder().addAllEntries(entries)));
+    void list(String path, ByteString knownFingerprint, BrowseSource.Sink sink)
+            throws IOException, InterruptedException {
+        ChunkedListSender<FolderEntry> sender = new ChunkedListSender<>(sink, knownFingerprint,
+                entries -> BrowseResponse.newBuilder().setFolder(FolderListing.newBuilder().addAllEntries(entries)));
         if (path.isEmpty()) {
-            for (Root root : roots.get()) add(parts, root.name, root.folder.getPath());
+            for (Root root : roots.get()) add(sender, root.name, root.folder.getPath());
         } else {
             File folder = resolve(path);
             if (!folder.isDirectory()) throw new BrowseException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "This is not a folder.");
             String[] names = folder.list();
             if (names == null) {
-                throw new BrowseException(ErrorCode.ERROR_CODE_PERMISSION, "Android does not let apps read this folder.");
+                throw new BrowseException(ErrorCode.ERROR_CODE_ANDROID_PERMISSION, "Android does not let apps read this folder.");
             }
             for (String name : names) {
                 if (!sink.isWanted()) return;
-                add(parts, name, folder.getPath() + "/" + name);
+                add(sender, name, folder.getPath() + "/" + name);
             }
         }
-        parts.finish();
+        sender.finish();
     }
 
-    private void add(Parts<FolderEntry> parts, String name, String path) throws IOException, InterruptedException {
+    private void add(ChunkedListSender<FolderEntry> sender, String name, String path)
+            throws IOException, InterruptedException {
         FolderEntry.Builder entry = stat.of(path);
-        if (entry != null) parts.add(entry.setName(name).setPath(path).build());
+        if (entry != null) sender.add(entry.setName(name).setPath(path).build());
     }
 
     private static BrowseException gone() {

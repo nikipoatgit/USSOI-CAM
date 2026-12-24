@@ -35,7 +35,7 @@ public final class UssoiService extends Service {
     private static final String ACTION_START = "start";
     /** A visible app goes on with an earlier run. */
     private static final String ACTION_RESUME = "resume";
-    /** {@link StayConnected} goes on with an earlier run from the background. */
+    /** {@link ServiceRestartReceiver} goes on with an earlier run from the background. */
     private static final String ACTION_RESTART = "restart";
     /** More foreground types may be allowed. */
     private static final String ACTION_REFRESH = "refresh";
@@ -112,7 +112,7 @@ public final class UssoiService extends Service {
         AppLog.i("service", "command " + (action == null ? "restart after process end" : action));
         if (session == null && !Settings.isAvailable(this)) {
             enterForeground();
-            StayConnected.watch(this);
+            ServiceRestartReceiver.watch(this);
             end("The phone's key store does not answer. The app tries again in 10 minutes, or when you open it.");
         } else if (ACTION_STOP.equals(action)) {
             requestStop();
@@ -123,7 +123,7 @@ public final class UssoiService extends Service {
                 enterForeground();
                 session.permissionsChanged();
             }
-        } else if (action == null && !StayConnected.isWanted(this)) {
+        } else if (action == null && !ServiceRestartReceiver.isWanted(this)) {
             stopSelf();
         } else {
             startSession(!ACTION_START.equals(action), action == null || ACTION_RESTART.equals(action));
@@ -156,7 +156,7 @@ public final class UssoiService extends Service {
         }
         if (!afterProcessEnd) settings.setOpenTunnels(Collections.emptySet());
         settings.setWasRunning(true);
-        StayConnected.watch(this);
+        ServiceRestartReceiver.watch(this);
         notification.clearStopped();
         wakeLock.acquire();
         state = State.IDLE;
@@ -176,7 +176,7 @@ public final class UssoiService extends Service {
                 });
         session.start();
         // Android 11 to 13 accept the foreground types here, but still block the camera.
-        if (fromBackground && StayConnected.needsScreen()) limited = true;
+        if (fromBackground && ServiceRestartReceiver.needsScreen()) limited = true;
         if (limited) regainCamera();
     }
 
@@ -185,7 +185,7 @@ public final class UssoiService extends Service {
      * Tells the operator if that has not helped after {@link #WAKE_LIMIT_MS}.
      */
     private void regainCamera() {
-        if (StayConnected.mayShowScreen(this)) {
+        if (ServiceRestartReceiver.mayShowScreen(this)) {
             startActivity(new Intent(this, WakeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         }
         Session started = session;
@@ -260,7 +260,7 @@ public final class UssoiService extends Service {
     /** The user or the server ended it, so it must not start again by itself. */
     private void forgetRun() {
         Settings.get(this).setWasRunning(false);
-        StayConnected.unwatch(this);
+        ServiceRestartReceiver.unwatch(this);
     }
 
     /** Ends the service without a session and shows the reason. */

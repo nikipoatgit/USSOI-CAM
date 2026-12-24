@@ -47,37 +47,38 @@ public final class ServerAddress {
     }
 
     /** For the server's public key and a login challenge. */
-    public HttpUrl key() {
-        return base.newBuilder().addPathSegments("api/key").build();
+    public HttpUrl publicKeyUrl() {
+        return base.newBuilder().addPathSegments("api/auth/public-key").build();
     }
 
     /** For the login of the phone. */
-    public HttpUrl login() {
-        return base.newBuilder().addPathSegments("api/device/authenticate").build();
+    public HttpUrl loginUrl() {
+        return base.newBuilder().addPathSegments("api/auth/device").build();
     }
 
     /** The control socket. */
-    public HttpUrl control() {
+    public HttpUrl controlUrl() {
         return base.newBuilder().addPathSegments("ws/device/control").build();
     }
 
     /** The socket for the serial bytes of one tunnel. */
-    public HttpUrl tunnel(String tunnelId) {
-        return base.newBuilder().addPathSegments("ws/device/data").addQueryParameter("tunnelId", tunnelId).build();
+    public HttpUrl tunnelUrl(String tunnelId) {
+        return base.newBuilder().addPathSegments("ws/device/tunnel").addQueryParameter("tunnelId", tunnelId).build();
     }
 
     /** The socket of one remote shell. The id comes from the server. */
-    public HttpUrl shell(String shellId) {
+    public HttpUrl shellUrl(String shellId) {
         return base.newBuilder().addPathSegments("ws/device/shell").addQueryParameter("shellId", shellId).build();
     }
 
     /** The socket of one browse session. The id comes from the server. */
-    public HttpUrl browse(String browseId) {
-        return base.newBuilder().addPathSegments("ws/device/browse").addQueryParameter("browseId", browseId).build();
+    public HttpUrl browseUrl(String browseSessionId) {
+        return base.newBuilder().addPathSegments("ws/device/browse")
+                .addQueryParameter("browseSessionId", browseSessionId).build();
     }
 
     /** The socket of one download. The id comes from the server. */
-    public HttpUrl download(String downloadId) {
+    public HttpUrl downloadUrl(String downloadId) {
         return base.newBuilder().addPathSegments("ws/device/download").addQueryParameter("downloadId", downloadId).build();
     }
 

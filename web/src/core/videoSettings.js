@@ -119,13 +119,16 @@ const storageKey = (deviceId) => `ussoi.v3.video.${deviceId}`
 /**
  * The operator's choices for one phone, from localStorage. Defaults fill in what is missing or unreadable.
  * @param {string} deviceId
- * @returns {{mode: string, audio: boolean, turnServer: string, stream: object, recordOwn: boolean, record: object,
+ * @returns {{mode: string, audio: boolean, turnSelection: string, stream: object, recordOwn: boolean, record: object,
  *   recordAudio: boolean}} not yet fitted to the phone, see fitMode() and fitVideo()
  */
 export function loadChoices(deviceId) {
-  const fallback = { mode: 'webrtc', audio: false, turnServer: 'auto', stream: {}, recordOwn: false, record: {}, recordAudio: false }
+  const fallback = { mode: 'webrtc', audio: false, turnSelection: 'auto', stream: {}, recordOwn: false, record: {}, recordAudio: false }
   try {
-    return { ...fallback, ...JSON.parse(localStorage.getItem(storageKey(deviceId))) }
+    // It is stored under its older name, `turnServer`.
+    const stored = JSON.parse(localStorage.getItem(storageKey(deviceId)))
+    const { turnServer: turnSelection = fallback.turnSelection, ...saved } = stored
+    return { ...fallback, ...saved, turnSelection }
   } catch {
     return fallback
   }
@@ -137,8 +140,9 @@ export function loadChoices(deviceId) {
  * @param {object} choices
  */
 export function saveChoices(deviceId, choices) {
+  const { turnSelection: turnServer, ...rest } = choices
   try {
-    localStorage.setItem(storageKey(deviceId), JSON.stringify(choices))
+    localStorage.setItem(storageKey(deviceId), JSON.stringify({ ...rest, turnServer }))
   } catch {
     // Storage may be full or blocked; the choice then lasts until the page is closed.
   }

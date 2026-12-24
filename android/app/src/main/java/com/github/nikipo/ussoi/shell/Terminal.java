@@ -3,12 +3,12 @@ package com.github.nikipo.ussoi.shell;
 import java.io.IOException;
 
 /**
- * A running shell and its terminal. {@link ShellRun} uses it from several threads: one reads, one writes and one waits
- * for the end. {@link ShellProcess} is the real one; tests use a fake.
+ * A running shell and its terminal. {@link ShellSession} uses it from several threads: one reads, one writes and one
+ * waits for the end. {@link ShellProcess} is the real one; tests use a fake.
  */
 interface Terminal {
 
-    /** Starts the shell for one {@link ShellRun}. */
+    /** Starts the shell for one {@link ShellSession}. */
     interface Launcher {
         /**
          * @throws IOException if it cannot start, with a text for the admin

@@ -26,19 +26,19 @@ export class MediaConnection {
    * @param {number} options.mode a proto `StreamMode`
    * @param {boolean} options.audio whether to receive sound, in WEBRTC mode only
    * @param {RTCIceServer[]} options.iceServers
-   * @param {string} options.turnServer the operator's choice, used only to explain a failure
+   * @param {string} options.turnSelection the operator's choice, used only to explain a failure
    * @param {(config: RTCConfiguration) => RTCPeerConnection} options.createPeer
    * @param {(options: object) => H264Player} options.createPlayer
    * @param {(state: string) => void} options.onState gets one of Media. The same one can come again
    * @param {(candidate: object) => void} options.onCandidate gets each local candidate for the phone
    * @param {(error: OperatorError) => void} options.onFatal called when this browser cannot decode the video
    */
-  constructor({ mode, audio, iceServers, turnServer, createPeer, createPlayer, onState, onCandidate, onFatal }) {
+  constructor({ mode, audio, iceServers, turnSelection, createPeer, createPlayer, onState, onCandidate, onFatal }) {
     this.mode = mode
     this.audio = audio
     this.hasIceServers = iceServers.length > 0
     this.hasTurn = iceServers.some(({ urls }) => [urls].flat().some((url) => /^turns?:/.test(url)))
-    this.turnServer = turnServer // the operator's choice
+    this.turnSelection = turnSelection // the operator's choice
     this.createPlayer = createPlayer
     this.onState = onState
     this.onCandidate = onCandidate
