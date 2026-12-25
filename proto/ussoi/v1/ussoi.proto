@@ -23,6 +23,7 @@ message Envelope {
     DevicePresence device_presence = 18;  // server -> browsers
     PeerDisconnected peer_disconnected = 19;          // server -> phone, that browser disconnected
     LinkProbe link_probe = 20;        // phone -> server, which sends it straight back
+    TunnelSignal tunnel_signal = 21;  // phone <-> server, sets up the UDP path of a tunnel
   }
 }
 
@@ -45,6 +46,8 @@ message ServerHello {
   DeviceHello device_hello = 6;        // last known, absent if never connected
   DeviceState device_state = 7;  // last known, absent if never connected
   repeated TurnServer turn_servers = 8;  // to choose from, empty for viewers
+  // Phone and browser:
+  bool supports_udp_tunnels = 9;  // false: tunnels use one raw WebSocket each
 }
 
 // What an operator may know of a TURN server. Never its address or credentials.
@@ -132,7 +135,10 @@ message StartRecording {
 }
 message StopRecording {}
 
-message StartTunnel { string tunnel_id = 1; }
+message StartTunnel {
+  string tunnel_id = 1;
+  TunnelTransport transport = 2;  // unspecified = as last time. Another one than now reconnects an open tunnel
+}
 message StopTunnel { string tunnel_id = 1; }
 message GetDeviceInfo {}
 
@@ -251,6 +257,24 @@ message TunnelState {
   Kind kind = 3;
   Phase phase = 4;
   Error error = 5;
+  TunnelTransport transport = 6;  // the choice. Unspecified = this phone cannot choose
+  TunnelPath active_path = 7;     // the way the bytes take now. Unspecified while OPEN = looking for one
+}
+
+// How the bytes of a tunnel may travel between phone and server.
+enum TunnelTransport {
+  TUNNEL_TRANSPORT_UNSPECIFIED = 0;
+  TUNNEL_TRANSPORT_AUTO = 1;       // UDP and WebSocket are both open, UDP is used while it works
+  TUNNEL_TRANSPORT_WEBSOCKET = 2;
+  TUNNEL_TRANSPORT_UDP = 3;        // direct only
+  TUNNEL_TRANSPORT_UDP_TURN = 4;   // through a TURN server only
+}
+
+enum TunnelPath {
+  TUNNEL_PATH_UNSPECIFIED = 0;
+  TUNNEL_PATH_WEBSOCKET = 1;
+  TUNNEL_PATH_UDP = 2;
+  TUNNEL_PATH_UDP_TURN = 3;
 }
 
 message DeviceEvent {
@@ -447,6 +471,28 @@ message IceCandidate {
   string sdp_mid = 2;
   uint32 sdp_mline_index = 3;
 }
+
+// ---- UDP path of a tunnel, see "Serial tunnels" in proto/README.md ----
+
+message TunnelSignal {
+  string tunnel_id = 1;
+  string link_id = 2;      // chosen by the phone, new for each connection to the serial device
+  uint32 path_number = 3;  // grows with each try to open the UDP path. Signals of an older try are ignored
+  oneof payload {
+    TunnelUdpRequest request = 4;    // phone -> server, asks for an offer
+    TunnelUdpOffer offer = 5;        // server -> phone
+    string answer_sdp = 6;           // phone -> server
+    IceCandidate ice_candidate = 7;  // both ways
+    Error error = 8;                 // server -> phone, there will be no offer
+    TunnelLinkClosed link_closed = 9;  // phone -> server, nothing of this link follows
+  }
+}
+message TunnelUdpRequest { TunnelTransport transport = 1; }  // UDP: without TURN. AUTO and UDP_TURN: with it
+message TunnelUdpOffer {
+  bytes sealed_ice_servers = 1;  // IceServers for the phone
+  string sdp = 2;
+}
+message TunnelLinkClosed {}
 
 // ---- Device details ----
 

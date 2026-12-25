@@ -58,6 +58,8 @@ public final class WebSocketUpgradeHandler {
     private static final int MAX_SMALL_MESSAGE = 32 * 1024;
     /** Of a phone that answers with folders, contacts or messages. */
     private static final int MAX_LIST = 256 * 1024;
+    /** In characters. */
+    private static final int MAX_LINK_ID = 64;
     private static final int MAX_DOWNLOAD_FRAME = 64 * 1024;
     private static final Logger log = LoggerFactory.getLogger(WebSocketUpgradeHandler.class);
 
@@ -109,7 +111,7 @@ public final class WebSocketUpgradeHandler {
     void upgrade(ChannelHandlerContext ctx, FullHttpRequest request, QueryStringDecoder uri, ClientInfo client) {
         CompletableFuture<Verdict> check = switch (uri.path()) {
             case "/ws/device/control" -> phoneControl(request, protocol(uri));
-            case "/ws/device/tunnel" -> phoneTunnel(request, parameter(uri, "tunnelId"));
+            case "/ws/device/tunnel" -> phoneTunnel(request, parameter(uri, "tunnelId"), parameter(uri, "linkId"));
             case "/ws/device/shell" -> phoneRelay(request, MAX_SMALL_MESSAGE,
                     device -> shells.ofPhone(parameter(uri, "shellId"), device));
             case "/ws/device/browse" -> phoneRelay(request, MAX_LIST,
@@ -224,8 +226,15 @@ public final class WebSocketUpgradeHandler {
         return store.deviceByToken(deviceTokenHash).thenApply(Optional::isPresent);
     }
 
-    /** The serial bytes of one tunnel of a phone. An unknown tunnel is added. */
-    private CompletableFuture<Verdict> phoneTunnel(HttpRequest request, String tunnelId) {
+    /**
+     * The serial bytes of one tunnel of a phone. An unknown tunnel is added.
+     *
+     * @param linkId the link this socket is a path of, or empty for one that carries the raw bytes
+     */
+    private CompletableFuture<Verdict> phoneTunnel(HttpRequest request, String tunnelId, String linkId) {
+        if (linkId.length() > MAX_LINK_ID) {
+            return CompletableFuture.completedFuture(refuse(CloseCode.UNKNOWN_TARGET, "linkId is not valid"));
+        }
         String tokenHash = bearerHash(request);
         return store.deviceByToken(tokenHash).thenCompose(device -> {
             if (device.isEmpty()) {
@@ -233,7 +242,8 @@ public final class WebSocketUpgradeHandler {
             }
             return tunnels.ensure(device.get().deviceId(), tunnelId).thenApply(row -> row.isEmpty()
                     ? refuse(CloseCode.UNKNOWN_TARGET, "tunnelId is not valid")
-                    : new Verdict(new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE, null), false, MAX_FRAME,
+                    : new Verdict(linkId.isEmpty() ? new TunnelSocket(tunnels.tunnel(row.get()), TunnelSocket.Mode.PHONE, null)
+                            : new TunnelSocket(tunnels.tunnel(row.get()), linkId), !linkId.isEmpty(), MAX_FRAME,
                             () -> tokenWorks(tokenHash)));
         });
     }

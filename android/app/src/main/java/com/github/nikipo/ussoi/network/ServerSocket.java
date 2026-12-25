@@ -17,7 +17,7 @@ import okio.ByteString;
  * Control, tunnels, shell, browsing and downloads each have their own. Its owner must call {@link #close()} or
  * {@link #abort()} when it needs it no more.
  */
-public final class ServerSocket {
+public final class ServerSocket implements ServerConnection {
 
     /** Events of one socket, on OkHttp's thread. None starts after {@link #close()} or {@link #abort()}. */
     public interface Listener {
@@ -81,27 +81,23 @@ public final class ServerSocket {
         });
     }
 
-    /**
-     * Queues one binary message and returns at once.
-     *
-     * @return false if the socket is closed or its queue is full: the message was not taken
-     */
+    @Override
     public boolean send(ByteString bytes) {
         return socket.send(bytes);
     }
 
-    /** How many bytes wait in the app because the network has not taken them yet. */
+    @Override
     public long queuedBytes() {
         return socket.queueSize();
     }
 
-    /** Ends the socket without a further {@code onEnd}. */
+    @Override
     public void close() {
         ended.set(true);
         if (!opened || !socket.close(CloseCodes.NORMAL, null)) socket.cancel();
     }
 
-    /** Ends the socket at once, without telling the server. For a network that is already gone. */
+    @Override
     public void abort() {
         ended.set(true);
         socket.cancel();

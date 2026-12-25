@@ -30,6 +30,7 @@ import ussoi.v1.Signal;
 import ussoi.v1.StartStream;
 import ussoi.v1.StartTunnel;
 import ussoi.v1.StopStream;
+import ussoi.v1.TunnelTransport;
 
 public class RequestRouterTest {
 
@@ -44,8 +45,8 @@ public class RequestRouterTest {
 
     private final RequestRouter router = new RequestRouter(new FakeMedia(), new RequestRouter.TunnelHandler() {
         @Override
-        public void start(String requestId, String tunnelId, Consumer<Response> reply) {
-            startedTunnel = tunnelId;
+        public void start(String requestId, String tunnelId, TunnelTransport transport, Consumer<Response> reply) {
+            startedTunnel = tunnelId + " " + transport.getNumber();
             reply.accept(Protocol.ok());
         }
 
@@ -104,10 +105,11 @@ public class RequestRouterTest {
 
     @Test
     public void routesTunnelsShellAndInfo() {
-        ask(Request.newBuilder().setStartTunnel(StartTunnel.newBuilder().setTunnelId("usb-0")));
+        ask(Request.newBuilder().setStartTunnel(StartTunnel.newBuilder().setTunnelId("usb-0")
+                .setTransport(TunnelTransport.TUNNEL_TRANSPORT_UDP)));
         ask(Request.newBuilder().setGetDeviceInfo(GetDeviceInfo.getDefaultInstance()));
         ask(Request.newBuilder().setOpenShell(OpenShell.newBuilder().setShellId("s1")));
-        assertEquals("usb-0", startedTunnel);
+        assertEquals("usb-0 3", startedTunnel);
         assertEquals("s1", openedShell);
         assertEquals(3, sent.size());
     }

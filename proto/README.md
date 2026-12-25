@@ -47,6 +47,7 @@ Generated code: `android/` and `server/` generate at build time. `web/` commits 
 | `/ws/device/control?protocol=` | phone | `Authorization: Bearer <deviceToken>` | binary frames, one `Envelope` each |
 | `/ws/browser/control?deviceId=&protocol=` | browser | session cookie | binary frames, one `Envelope` each |
 | `/ws/device/tunnel?tunnelId=` | phone | Bearer | raw serial bytes |
+| `/ws/device/tunnel?tunnelId=&linkId=` | phone | Bearer | binary frames, one packet each, see "Serial tunnels" |
 | `/ws/tunnel?token=&mode=` | external serial tool | tunnel token | raw serial bytes; `mode=control` may write, `mode=listen` only reads. Each user has their own token |
 | `/ws/device/shell?shellId=` | phone | Bearer | binary frames, one `ShellMessage` each, at most 32 KB |
 | `/ws/admin/shell?shellId=` | browser | session cookie of the admin login that opened the shell | the same |
@@ -150,6 +151,7 @@ Only admins add STUN and TURN servers, in the web UI or the config file. `Server
 | a number | STUN and that added server, which can have STUN addresses too |
 | `config,3,7` | Several of them, with commas between |
 
+- A `turn:` address without `?transport=` is sent twice, for UDP and for TCP. WebRTC tries both and prefers UDP.
 - TURN is a way out, not a detour: with every choice a direct path is used when there is one.
 - An empty value or a missing or unusable `ice_public_key` is an `INVALID_ARGUMENT`. An id that does not exist, or no longer, is a `NOT_FOUND`, also when others in the list exist. The server never uses another choice instead. Ids are not used again.
 - Browser and phone get the same list. A stream that starts again by itself sends a new `start_stream` with the same choice and gets new credentials.
@@ -183,6 +185,43 @@ The browser creates one data channel, label `video`, `ordered:false, maxRetransm
 | LAN | `http://ip` or HTTPS | direct |
 | VPS | HTTPS on the server or a proxy in front | direct through STUN, or TURN on the VPS |
 | Cloudflare tunnel | tunnel to the server's HTTP port | direct through STUN only; fails if UDP is blocked |
+
+## Serial tunnels
+
+A serial tool always talks to the server over a WebSocket. What can be chosen is the way between phone and server, `StartTunnel.transport`. The phone remembers it for each tunnel.
+
+| Choice | Way |
+|---|---|
+| `AUTO` (default) | UDP and WebSocket are both open. The bytes take UDP, direct or through TURN, and change to the WebSocket while UDP is blocked |
+| `WEBSOCKET` | One WebSocket with the raw bytes and nothing else |
+| `UDP` | UDP without TURN. Without a direct path the tunnel fails and tries again |
+| `UDP_TURN` | Through a TURN server, also where a direct path exists. The phone may reach the TURN server over TCP or TLS; from there on it is UDP |
+
+`ServerHello.supports_udp_tunnels` says whether the server can do UDP. If not, `AUTO` uses the raw WebSocket. A phone whose `TunnelState.transport` is empty cannot choose.
+
+**Link.** For everything but the raw WebSocket the phone makes a random `link_id` for each connection to the serial device. All paths with this id belong to one byte stream in each direction. The server forgets a link 20 s after its last path, or when the phone sends `link_closed`; a new id replaces the old link.
+
+**UDP path.** It is a WebRTC data channel between phone and server, set up with `TunnelSignal` on the control socket:
+
+1. The phone sends `request` with a new `path_number`.
+2. The server answers with `offer`, or with `error`. The channel has the label `tunnel` and is reliable and ordered. `sealed_ice_servers` is a box as under "Encrypted TURN credentials", with the additional data `ice for tunnel <link_id> <path_number>`.
+3. The phone sends `answer_sdp`; both trickle ICE. For `UDP_TURN` the phone uses relay candidates only.
+
+**Packets**, the same on both paths. Numbers are big-endian. Other types are ignored.
+
+| Byte 0 | Bytes 1 to 8 | Rest |
+|---|---|---|
+| 1 data | offset of the first byte in the stream | at most 8 KB |
+| 2 acknowledgement | offset up to which everything was passed on | |
+| 3 ping | any number | |
+| 4 pong | the number of the ping | |
+| 5 hello | random number of the sender, the same for the whole link | |
+
+- Each side sends a hello and a ping first on every path, then a ping every 500 ms. A path works from its first pong or acknowledgement until it was silent for 2 s (UDP) or 6 s (WebSocket).
+- Each side chooses the path for its own bytes: UDP if it works, but after a change to the WebSocket only when UDP has worked for 3 s.
+- After a change the sender repeats everything from the last acknowledged offset on the new path. The receiver takes only bytes that continue the stream, and drops what it has already. So nothing is lost or doubled.
+- Acknowledgements go back on the path the data came from. A side that cannot pass bytes on does not acknowledge them; when 256 KB wait, the other side has to stop.
+- Another hello number from the same side means that it was restarted and the stream is lost. The phone then starts a new link.
 
 ## Remote shell
 

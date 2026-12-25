@@ -10,8 +10,12 @@ import { Session } from '../src/core/StreamSession.js'
 import { readTotals, summarise } from '../src/core/streamStats.js'
 import { telemetryRows } from '../src/core/telemetry.js'
 import { Rates, fitMode, fitVideo, loadChoices, recordingVideo, saveChoices, sizesOf, withTurn } from '../src/core/videoSettings.js'
-import { DeviceEvent_Level as Level, RecordingState_Phase as RecPhase, Role, StreamMode, StreamState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import {
+  DeviceEvent_Level as Level, RecordingState_Phase as RecPhase, Role, StreamMode, StreamState_Phase as Phase, TunnelPath, TunnelState_Kind as TunnelKind,
+  TunnelState_Phase as TunnelPhase, TunnelTransport,
+} from '../src/gen/ussoi/v1/ussoi_pb.js'
 import Network from '../src/pages/device/Network.jsx'
+import { PortText, TransportChoice, Tunnel } from '../src/pages/device/Tunnels.jsx'
 
 const camera = {
   cameraId: '0',
@@ -202,5 +206,27 @@ describe('stream statistics', () => {
   it('counts the player in H264_UDP mode', () => {
     const player = { framesDecoded: 5, bytesReceived: 6, framesLost: 7, waiting: true }
     expect(readTotals(new Map(), player, 0)).toMatchObject({ frames: 5, bytes: 6, lost: 7, waiting: true, path: null })
+  })
+})
+
+describe('tunnels', () => {
+  const draw = (tunnel) => renderToStaticMarkup(createElement(Tunnel, { tunnel: { tunnelId: 'usb-0', kind: TunnelKind.USB, ...tunnel } }))
+  it('says which way the bytes take', () => {
+    const open = { phase: TunnelPhase.OPEN, transport: TunnelTransport.AUTO }
+    expect(draw({ ...open, activePath: TunnelPath.UDP_TURN })).toContain('Open over UDP/TCP (TURN)')
+    expect(draw({ ...open, activePath: TunnelPath.UNSPECIFIED })).toContain('Reconnecting')
+    expect(draw({ phase: TunnelPhase.OPEN, transport: TunnelTransport.UNSPECIFIED, activePath: TunnelPath.UNSPECIFIED })).toContain('>Open<')
+  })
+  it('says where the port is open, or why it is not', () => {
+    const text = (route) => renderToStaticMarkup(createElement(PortText, { route: { port: 5760, portError: null, ...route } }))
+    expect(text({ portOpenTo: 'off' })).toBe('')
+    expect(text({ portOpenTo: 'server' })).toContain('Port 5760 at 127.0.0.1')
+    expect(text({ portOpenTo: 'network' })).toContain('without a password')
+    expect(text({ portOpenTo: 'server', portError: 'Port 5760 cannot be opened' })).toContain('cannot be opened')
+  })
+  it('offers TURN only when there is a server', () => {
+    const choice = (hasTurn) => renderToStaticMarkup(createElement(TransportChoice, { value: TunnelTransport.AUTO, hasTurn, disabled: false, onChange: () => {} }))
+    expect(choice(false)).toContain('disabled="">UDP/TCP (TURN), no server added')
+    expect(choice(true)).not.toContain('disabled')
   })
 })

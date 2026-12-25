@@ -2,6 +2,7 @@ package ussoi.device;
 
 import ussoi.v1.Request;
 import ussoi.v1.StreamMode;
+import ussoi.v1.TunnelTransport;
 import ussoi.v1.UpdateStream;
 import ussoi.v1.VideoConfig;
 
@@ -36,12 +37,25 @@ final class CommandFormatter {
                 video(parts, request.getStartRecording().getVideo());
                 if (request.getStartRecording().getAudio()) parts.add("with sound");
             }
-            case START_TUNNEL -> parts.add(request.getStartTunnel().getTunnelId());
+            case START_TUNNEL -> {
+                parts.add(request.getStartTunnel().getTunnelId());
+                transport(parts, request.getStartTunnel().getTransport());
+            }
             case STOP_TUNNEL -> parts.add(request.getStopTunnel().getTunnelId());
             case OPEN_DOWNLOAD -> parts.add(request.getOpenDownload().getPath());
             default -> { }
         }
         return String.join(", ", parts);
+    }
+
+    private static void transport(List<String> parts, TunnelTransport transport) {
+        switch (transport) {
+            case TUNNEL_TRANSPORT_AUTO -> parts.add("automatic path");
+            case TUNNEL_TRANSPORT_WEBSOCKET -> parts.add("WebSocket");
+            case TUNNEL_TRANSPORT_UDP -> parts.add("UDP");
+            case TUNNEL_TRANSPORT_UDP_TURN -> parts.add("UDP through TURN");
+            default -> { }
+        }
     }
 
     private static String mode(StreamMode mode) {

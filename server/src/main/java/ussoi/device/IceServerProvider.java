@@ -6,6 +6,7 @@ import ussoi.v1.TurnServer;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.LongSupplier;
+import java.util.stream.Stream;
 
 /**
  * The STUN servers, and the TURN servers of the config file and of the admins. {@link DeviceSession} asks it for the
@@ -125,10 +127,42 @@ public final class IceServerProvider {
         return wanted.isEmpty() ? Optional.of(new Choice(String.join(" + ", names), servers)) : Optional.empty();
     }
 
+    /**
+     * The servers for the server's own end of a tunnel, as libdatachannel wants them: the login of a TURN server is part
+     * of its address. It speaks plain UDP only, so other addresses are left out. Never log them.
+     */
+    static List<String> forServer(Choice choice) {
+        List<String> urls = new ArrayList<>();
+        for (IceServer server : choice.servers()) {
+            for (String url : server.getUrlsList()) {
+                if (url.startsWith("stun:")) {
+                    urls.add(url);
+                } else if (url.startsWith("turn:") && !url.contains("transport=tcp")) {
+                    urls.add("turn:" + encode(server.getUsername()) + ":" + encode(server.getCredential()) + "@"
+                            + url.substring("turn:".length()));
+                }
+            }
+        }
+        return urls;
+    }
+
+    private static String encode(String text) {
+        return URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    /**
+     * Offers a TURN address without a transport over UDP and over TCP, so that WebRTC finds out which one works. By
+     * itself WebRTC would try only UDP. An address that names its transport stays as it is.
+     */
+    private static List<String> withTransports(List<String> urls) {
+        return urls.stream().flatMap(url -> url.startsWith("turn:") && !url.contains("?")
+                ? Stream.of(url + "?transport=udp", url + "?transport=tcp") : Stream.of(url)).distinct().toList();
+    }
+
     /** A server without a user name has a shared secret as its password. */
     private IceServer credentials(TurnServerConfig turn, String peerId) {
         if (turn.username().isEmpty()) return withSecret(turn.urls(), turn.password(), peerId);
-        return IceServer.newBuilder().addAllUrls(turn.urls()).setUsername(turn.username()).setCredential(turn.password()).build();
+        return IceServer.newBuilder().addAllUrls(withTransports(turn.urls())).setUsername(turn.username()).setCredential(turn.password()).build();
     }
 
     /**
@@ -136,7 +170,7 @@ public final class IceServerProvider {
      */
     private IceServer withSecret(List<String> urls, String secret, String peerId) {
         String username = (clockMs.getAsLong() / 1000 + LIFETIME_S) + ":" + peerId;
-        return IceServer.newBuilder().addAllUrls(urls).setUsername(username).setCredential(sign(username, secret)).build();
+        return IceServer.newBuilder().addAllUrls(withTransports(urls)).setUsername(username).setCredential(sign(username, secret)).build();
     }
 
     private static String sign(String username, String secret) {

@@ -55,7 +55,9 @@ Decided:
 - Proper debugging support and versioning on every side, including the messages.
 - One repo, with the four folders above.
 - **Names in the contract follow the usual standards** (see the top of `proto/README.md`), and a thing has the same name on every side. Stored names (database, phone settings, browser storage) stay when a name in the code changes.
-- The messages are Protocol Buffers, with the schema in `proto/` as the single source for all sides. Control messages, telemetry and signalling are protobuf over the WebSockets. Serial tunnel bytes stay raw; login, rooms and admin stay JSON. No compatibility with 1.x and 2.x apps.
+- The messages are Protocol Buffers, with the schema in `proto/` as the single source for all sides. Control messages, telemetry and signalling are protobuf over the WebSockets. Serial tunnel bytes stay raw, or travel in the packets of "Serial tunnels" in `proto/README.md` when UDP is used; login, rooms and admin stay JSON. No compatibility with 1.x and 2.x apps.
+- **Tunnels travel between phone and server over WebSocket, UDP or UDP through TURN**, as the operator chooses. Automatic keeps UDP and WebSocket open, prefers UDP, and changes without losing a byte. UDP is a WebRTC data channel to the server.
+- Programs reach a tunnel by WebSocket with a token, or by a plain TCP and UDP port of the server. The port has no login: off by default, opened by admins only, for the server's own computer or for the network.
 - One stream owner at a time per phone.
 - On a weak link video gives way, so that control, telemetry and tunnels keep working.
 - Passwords and TURN credentials travel only encrypted, also without HTTPS.

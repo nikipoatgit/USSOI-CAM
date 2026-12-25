@@ -7,10 +7,15 @@ import com.github.nikipo.ussoi.control.Protocol;
 import com.github.nikipo.ussoi.control.RequestRouter;
 import com.github.nikipo.ussoi.control.Scheduler;
 import com.github.nikipo.ussoi.logging.AppLog;
+import com.github.nikipo.ussoi.network.CloseCodes;
 import com.github.nikipo.ussoi.network.ServerAddress;
+import com.github.nikipo.ussoi.network.ServerConnection;
 import com.github.nikipo.ussoi.network.ServerSocket;
 import com.github.nikipo.ussoi.storage.Settings;
 
+import com.google.protobuf.ByteString;
+
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -19,16 +24,22 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import ussoi.v1.DeviceEvent;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
+import ussoi.v1.IceServer;
 import ussoi.v1.Response;
+import ussoi.v1.TunnelPath;
+import ussoi.v1.TunnelSignal;
 import ussoi.v1.TunnelState;
+import ussoi.v1.TunnelTransport;
 
 /**
  * The tunnels of one session, by id. Control thread only. {@code Session} makes it from the serial devices that were
@@ -43,6 +54,18 @@ public final class TunnelManager implements RequestRouter.TunnelHandler {
 
         /** A problem that the operator should read. */
         void onEvent(DeviceEvent event);
+
+        /** A signal for the server. Without a control connection it may be dropped. */
+        void onSignal(TunnelSignal signal);
+    }
+
+    /** Opens what the server encrypted for this phone. */
+    public interface IceServerDecryptor {
+        /**
+         * @param purpose what the box is for, as in proto/README.md
+         * @throws GeneralSecurityException if the box cannot be opened or read
+         */
+        List<IceServer> open(String purpose, ByteString sealed) throws GeneralSecurityException;
     }
 
     /** How long all devices together may take to be released. */
@@ -55,7 +78,13 @@ public final class TunnelManager implements RequestRouter.TunnelHandler {
     /** Gives the login token, or null while the phone is not logged in. Called on the tunnels' own threads. */
     private final Supplier<String> token;
     private final Settings settings;
+    private final IceServerDecryptor iceServers;
     private final Listener listener;
+    private final UdpPath.Factory udpPaths;
+    /** The newest connection of each tunnel that can use UDP, by tunnel id. Also used by the tunnels' own threads. */
+    private final Map<String, Link> links = new ConcurrentHashMap<>();
+    /** Whether the server can take tunnels over UDP. Unknown, and so false, before its greeting. */
+    private volatile boolean udpSupported;
     private final UsbPermission usbPermission;
     /** Which link holds a USB device, by device name. Used by the tunnels' own threads. */
     private final Map<String, UsbLink> usbInUse = new ConcurrentHashMap<>();
@@ -71,19 +100,22 @@ public final class TunnelManager implements RequestRouter.TunnelHandler {
      * @param settings remembers which tunnels are open, for {@link #reopen}
      */
     public TunnelManager(Context context, Scheduler scheduler, OkHttpClient client, ServerAddress server,
-                         Supplier<String> token, List<TunnelConfig> configs, Settings settings, Listener listener) {
+                         Supplier<String> token, List<TunnelConfig> configs, Settings settings,
+                         IceServerDecryptor iceServers, Listener listener) {
         this.context = context;
         this.scheduler = scheduler;
         this.client = client;
         this.server = server;
         this.token = token;
         this.settings = settings;
+        this.iceServers = iceServers;
         this.listener = listener;
+        this.udpPaths = new WebRtcUdpPaths(context);
         this.usbPermission = new UsbPermission(context);
         for (TunnelConfig config : configs) {
-            tunnels.put(config.id, new Tunnel(config, scheduler,
-                    (previous, events) -> new TunnelAttempt(config.id, link(config), on -> connect(config, on),
-                            previous, events), this::changed));
+            tunnels.put(config.id, new Tunnel(config, settings.tunnelTransport(config.id), scheduler,
+                    (transport, previous, events) -> new TunnelAttempt(config.id, link(config),
+                            on -> connect(config, transport, on), previous, events), this::changed));
         }
     }
 
@@ -97,15 +129,17 @@ public final class TunnelManager implements RequestRouter.TunnelHandler {
     /**
      * Opens a tunnel and remembers it for {@link #reopen}. Android may ask again for access to the USB device.
      *
-     * @param reply gets one answer: when it is open, when the first try failed, or after a time limit
+     * @param transport how the bytes shall travel; unspecified for the last choice
+     * @param reply     gets one answer: when it is open, when the first try failed, or after a time limit
      */
     @Override
-    public void start(String requestId, String tunnelId, Consumer<Response> reply) {
+    public void start(String requestId, String tunnelId, TunnelTransport transport, Consumer<Response> reply) {
         Tunnel tunnel = find(tunnelId, reply);
         if (tunnel == null) return;
         remember(tunnelId, true);
+        if (Tunnel.isChoice(transport)) settings.setTunnelTransport(tunnelId, transport);
         usbPermission.allowNewRequest();
-        tunnel.start(requestId, reply);
+        tunnel.start(requestId, transport, reply);
     }
 
     /**
@@ -128,21 +162,44 @@ public final class TunnelManager implements RequestRouter.TunnelHandler {
     public void reopen() {
         for (String id : settings.openTunnels()) {
             Tunnel tunnel = tunnels.get(id);
-            if (tunnel != null) tunnel.start("", response -> { });
+            if (tunnel != null) tunnel.start("", TunnelTransport.TUNNEL_TRANSPORT_UNSPECIFIED, response -> { });
         }
     }
 
     /**
-     * Ends the attempts that run over the old network. {@link #serverReachable} follows as soon as the new network
-     * works.
+     * Moves the tunnels to the new network. {@link #serverReachable} follows as soon as it works.
      */
     public void networkChanged() {
         for (Tunnel tunnel : tunnels.values()) tunnel.networkChanged();
     }
 
-    /** The control connection is up, so waiting tunnels try again at once. */
-    public void serverReachable() {
+    /**
+     * The server has greeted the phone, so waiting tunnels try again at once.
+     *
+     * @param supportsUdp from its greeting. Open tunnels keep what they have
+     */
+    public void serverReachable(boolean supportsUdp) {
+        udpSupported = supportsUdp;
         for (Tunnel tunnel : tunnels.values()) tunnel.retryNow();
+    }
+
+    /** Takes a signal of the server for the UDP path of a tunnel. One for an older connection is ignored. */
+    public void onSignal(TunnelSignal signal) {
+        Link link = links.get(signal.getTunnelId());
+        if (link == null || !link.id.equals(signal.getLinkId())) return;
+        if (!signal.hasOffer()) {
+            link.connection.onSignal(signal);
+            return;
+        }
+        try {
+            // The number is unsigned in the message, but never gets that large.
+            List<IceServer> servers = iceServers.open("ice for tunnel " + link.id + " " + signal.getPathNumber(),
+                    signal.getOffer().getSealedIceServers());
+            link.connection.onOffer(signal.getPathNumber(), servers, signal.getOffer().getSdp());
+        } catch (GeneralSecurityException e) {
+            // Another connection to the server has another key. The next try asks for a new offer.
+            AppLog.w("tunnel", "The servers for UDP could not be read");
+        }
     }
 
     /**
@@ -218,10 +275,46 @@ public final class TunnelManager implements RequestRouter.TunnelHandler {
         return new UsbLink(usb, usbPermission, usbInUse, config);
     }
 
-    /** Opens the socket of a tunnel to the server. Runs on the tunnel's own thread. */
-    private ServerSocket connect(TunnelConfig config, ServerSocket.Listener listener) {
+    /** A connection that can use UDP, with the id it has for the server. */
+    private static final class Link {
+        final String id;
+        final SwitchedConnection connection;
+
+        Link(String id, SwitchedConnection connection) {
+            this.id = id;
+            this.connection = connection;
+        }
+    }
+
+    /**
+     * Connects a tunnel to the server. Runs on the tunnel's own thread. The raw WebSocket needs nothing but bytes, so
+     * it also works with a server that does not know UDP.
+     *
+     * @return null if the server cannot do what was chosen; the listener knows then
+     */
+    private ServerConnection connect(TunnelConfig config, TunnelTransport transport,
+                                     SwitchedConnection.Listener listener) {
+        boolean auto = transport == TunnelTransport.TUNNEL_TRANSPORT_AUTO;
+        if (transport == TunnelTransport.TUNNEL_TRANSPORT_WEBSOCKET || auto && !udpSupported) {
+            listener.onPath(TunnelPath.TUNNEL_PATH_WEBSOCKET);
+            return socket(server.tunnelUrl(config.id), listener);
+        }
+        if (!udpSupported) {
+            listener.onEnd(CloseCodes.REFUSED, "This server cannot open tunnels over UDP.");
+            return null;
+        }
+        String id = UUID.randomUUID().toString();
+        // The first signal must find the link, so it waits for the control thread like all others.
+        SwitchedConnection connection = new SwitchedConnection(config.id, id, transport,
+                (linkId, events) -> socket(server.tunnelUrl(config.id, linkId), events), udpPaths,
+                signal -> scheduler.post(() -> this.listener.onSignal(signal)), listener);
+        links.put(config.id, new Link(id, connection));
+        return connection;
+    }
+
+    private ServerSocket socket(HttpUrl url, ServerSocket.Listener listener) {
         String current = token.get();
         // Without a login the server refuses the socket, which leads to a retry like any other loss.
-        return new ServerSocket(client, server.tunnelUrl(config.id), current == null ? "" : current, listener);
+        return new ServerSocket(client, url, current == null ? "" : current, listener);
     }
 }

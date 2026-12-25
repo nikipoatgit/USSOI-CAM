@@ -2,6 +2,8 @@ package com.github.nikipo.ussoi.media.stream;
 
 import android.content.Context;
 
+import com.github.nikipo.ussoi.network.RtcLibrary;
+
 import org.webrtc.DefaultVideoDecoderFactory;
 import org.webrtc.DefaultVideoEncoderFactory;
 import org.webrtc.EglBase;
@@ -25,8 +27,7 @@ public final class RtcRuntime {
     /** Returns the factory for connections and tracks. The first call loads the library, which takes a moment. */
     PeerConnectionFactory factory() {
         if (factory != null) return factory;
-        PeerConnectionFactory.initialize(
-                PeerConnectionFactory.InitializationOptions.builder(context).createInitializationOptions());
+        RtcLibrary.load(context);
         egl = EglBase.create();
         audio = JavaAudioDeviceModule.builder(context).createAudioDeviceModule();
         factory = PeerConnectionFactory.builder()

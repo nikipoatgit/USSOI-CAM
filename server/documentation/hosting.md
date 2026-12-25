@@ -27,7 +27,7 @@ Open `https://<server ip>:8443` and accept the browser's warning. The phone does
 
 ## VPS
 
-You need a domain that points to the VPS, for example `gs.example.com`, and these open ports: TCP 80 and 443, UDP 3478 and UDP 49152-65535.
+You need a domain that points to the VPS, for example `gs.example.com`, and these open ports: TCP 80 and 443, TCP and UDP 3478, and UDP 49152-65535.
 
 1. Get a certificate. Port 80 must be free while this runs:
 
@@ -63,7 +63,7 @@ You need a domain that points to the VPS, for example `gs.example.com`, and thes
    tls.cert=/etc/letsencrypt/live/gs.example.com/fullchain.pem
    tls.key=/etc/letsencrypt/live/gs.example.com/privkey.pem
    tls.redirectHttp=true
-   ice.turn.urls=turn:gs.example.com:3478?transport=udp
+   ice.turn.urls=turn:gs.example.com:3478
    ice.turn.secret=<the secret>
    ```
 

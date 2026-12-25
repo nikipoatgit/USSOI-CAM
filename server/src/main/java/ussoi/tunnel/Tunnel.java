@@ -12,7 +12,9 @@ import ussoi.ws.CloseCode;
 import ussoi.ws.SocketHandler;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Raw serial bytes between one phone and one controller, copied to listeners. A controller is a serial tool that may
@@ -25,6 +27,63 @@ import java.util.Set;
 public final class Tunnel {
     /** Which of the two sides are connected. Listeners do not count. Used for the log. */
     public enum State { IDLE, PHONE_ONLY, CONTROLLER_ONLY, LINKED }
+
+    /** The connection to the phone, seen from its tunnel. Called on the event loop of the tunnel only. */
+    interface PhoneSide {
+        /** False while bytes for the phone would only wait for a path. */
+        boolean isConnected();
+
+        /** Sends bytes to the phone. The caller keeps its own reference. */
+        void send(ByteBuf bytes);
+
+        /** False if so much waits already that the controller must not be read. */
+        boolean isWritable();
+
+        /** Whether the bytes of the phone may come. If not, the phone has to slow down. */
+        void setReading(boolean reading);
+
+        void close(int code, String reason);
+    }
+
+    /**
+     * One WebSocket with the raw bytes.
+     *
+     * @param channel two objects for the same one are equal
+     */
+    private record RawPhone(Channel channel) implements PhoneSide {
+        @Override
+        public boolean isConnected() {
+            return true;
+        }
+
+        @Override
+        public void send(ByteBuf bytes) {
+            forward(channel, bytes);
+        }
+
+        @Override
+        public boolean isWritable() {
+            return channel.isWritable();
+        }
+
+        @Override
+        public void setReading(boolean reading) {
+            channel.config().setAutoRead(reading);
+        }
+
+        /** It is read again, to see the answer to the close. */
+        @Override
+        public void close(int code, String reason) {
+            channel.config().setAutoRead(true);
+            SocketHandler.close(channel, code, reason);
+        }
+    }
+
+    /** A program that controls over UDP. It has no connection, so {@code ToolPorts} decides when it is gone. */
+    interface DatagramTool {
+        /** Sends bytes to the program. The caller keeps its own reference. Event loop only. */
+        void send(ByteBuf bytes);
+    }
 
     /** The user whose token opened a serial tool's socket. Not set for a phone. */
     static final AttributeKey<String> OWNER = AttributeKey.valueOf("ussoi.tunnel.owner");
@@ -39,8 +98,11 @@ public final class Tunnel {
     private final String label;
     private final EventExecutor loop;
     private final Set<Channel> listeners = new LinkedHashSet<>();
-    private Channel phone;
+    /** Null while the phone has no connection. */
+    private PhoneSide phone;
     private Channel controller;
+    /** The program that controls over UDP, or null. Never set together with {@link #controller}. */
+    private DatagramTool datagramTool;
     private State state = State.IDLE;
     /** Copy of the connections that other threads may read. */
     private volatile Usage usage = new Usage(false, 0, 0);
@@ -62,25 +124,107 @@ public final class Tunnel {
         return usage;
     }
 
-    /** Joins the socket of the phone. It replaces an older one. */
+    /** Joins a socket of the phone that carries the raw bytes alone. It replaces an older connection. */
     void attachPhone(Channel channel) {
         channel.config().setWriteBufferWaterMark(RELAY_BUFFER);
+        loop.execute(() -> setPhone(new RawPhone(channel)));
+    }
+
+    /**
+     * Does something with the phone's link of this id, on the event loop. A new id makes a new link, which replaces an
+     * older connection.
+     */
+    void withLink(String linkId, Consumer<PhoneLink> work) {
         loop.execute(() -> {
-            Channel old = phone;
-            phone = channel;
-            replace(old);
-            refresh("phone connected");
+            if (!(phone instanceof PhoneLink link) || !link.id().equals(linkId)) setPhone(new PhoneLink(linkId, label, loop, this));
+            work.accept((PhoneLink) phone);
         });
+    }
+
+    /** Does something with the link of this id if it still exists, on the event loop. */
+    void ifLink(String linkId, Consumer<PhoneLink> work) {
+        loop.execute(() -> {
+            if (phone instanceof PhoneLink link && link.id().equals(linkId)) work.accept(link);
+        });
+    }
+
+    /** A link found or lost its path, or can take more bytes again. Event loop only. */
+    void linkChanged(PhoneLink link, String reason) {
+        if (link == phone) refresh(reason);
+    }
+
+    /** A link has ended and closed its connections. Event loop only. */
+    void linkEnded(PhoneLink link, String reason) {
+        if (link != phone) return;
+        phone = null;
+        refresh(reason);
+    }
+
+    private void setPhone(PhoneSide next) {
+        PhoneSide old = phone;
+        phone = next;
+        if (old != null) old.close(CloseCode.REPLACED, "replaced by a newer connection");
+        refresh("phone connected");
     }
 
     /** Joins a serial tool that may write. It replaces an older one. */
     void attachController(Channel channel) {
         channel.config().setWriteBufferWaterMark(RELAY_BUFFER);
+        loop.execute(() -> setController(channel));
+    }
+
+    private void setController(Channel next) {
+        Channel old = controller;
+        controller = next;
+        datagramTool = null;
+        replace(old);
+        refresh("controller connected");
+    }
+
+    /** Like {@link #attachController}, but does nothing if this one controls already. */
+    void takeControl(Channel channel) {
         loop.execute(() -> {
-            Channel old = controller;
+            if (controller != channel && channel.isActive()) setController(channel);
+        });
+    }
+
+    /** Joins a serial tool that may write, but only if there is none. */
+    void attachControllerIfFree(Channel channel) {
+        channel.config().setWriteBufferWaterMark(RELAY_BUFFER);
+        loop.execute(() -> {
+            if (controller != null || datagramTool != null || !channel.isActive()) return;
             controller = channel;
-            replace(old);
             refresh("controller connected");
+        });
+    }
+
+    /**
+     * Passes on a datagram of a program. The program controls from then on, unless one with a connection does.
+     *
+     * @param bytes the tunnel takes over one reference
+     */
+    void received(DatagramTool from, ByteBuf bytes) {
+        loop.execute(() -> {
+            try {
+                if (controller != null) return;
+                if (datagramTool != from) {
+                    datagramTool = from;
+                    refresh("controller connected over UDP");
+                }
+                // UDP cannot be slowed down, so what the phone cannot take now is lost.
+                if (phone != null && phone.isConnected() && phone.isWritable()) phone.send(bytes);
+            } finally {
+                bytes.release();
+            }
+        });
+    }
+
+    /** The program behind this UDP port is gone. */
+    void detach(DatagramTool tool) {
+        loop.execute(() -> {
+            if (datagramTool != tool) return;
+            datagramTool = null;
+            refresh("disconnected");
         });
     }
 
@@ -96,7 +240,7 @@ public final class Tunnel {
     /** A socket closed. One that was already replaced is ignored. */
     void detach(Channel channel) {
         loop.execute(() -> {
-            if (channel == phone) phone = null;
+            if (phone instanceof RawPhone raw && raw.channel == channel) phone = null;
             else if (channel == controller) controller = null;
             else if (!listeners.remove(channel)) return;
             refresh("disconnected");
@@ -111,18 +255,30 @@ public final class Tunnel {
     void received(Channel from, ByteBuf bytes) {
         loop.execute(() -> {
             try {
-                if (from == phone) {
-                    if (controller != null && !SocketHandler.closing(controller)) forward(controller, bytes);
-                    for (Channel listener : listeners) copyToListener(listener, bytes);
-                } else if (from == controller && phone != null) {
+                if (phone instanceof RawPhone raw && raw.channel == from) {
+                    toTools(bytes);
+                } else if (from == controller && phone != null && phone.isConnected()) {
                     // Without a phone the bytes are discarded: a flight controller must not get old commands later.
-                    forward(phone, bytes);
+                    phone.send(bytes);
                 }
                 applyBackpressure();
             } finally {
                 bytes.release();
             }
         });
+    }
+
+    /** Passes on bytes that came over a link. Event loop only. The caller keeps its own reference. */
+    void receivedFromLink(PhoneLink from, ByteBuf bytes) {
+        if (from != phone) return;
+        toTools(bytes);
+        applyBackpressure();
+    }
+
+    private void toTools(ByteBuf bytes) {
+        if (controller != null && !SocketHandler.closing(controller)) forward(controller, bytes);
+        if (datagramTool != null) datagramTool.send(bytes);
+        for (Channel listener : List.copyOf(listeners)) copyToListener(listener, bytes);
     }
 
     /** Call it when a socket of this tunnel can take more bytes again, or no longer. */
@@ -134,7 +290,7 @@ public final class Tunnel {
     void deviceRemoved() {
         String reason = "this device was removed";
         loop.execute(() -> {
-            if (phone != null) SocketHandler.close(phone, CloseCode.LOGIN_AGAIN, reason);
+            if (phone != null) phone.close(CloseCode.LOGIN_AGAIN, reason);
             if (controller != null) SocketHandler.close(controller, CloseCode.UNKNOWN_TARGET, reason);
             for (Channel listener : listeners) SocketHandler.close(listener, CloseCode.UNKNOWN_TARGET, reason);
         });
@@ -180,7 +336,7 @@ public final class Tunnel {
 
     /** Reads the phone and the controller only while the other one is missing or can take more. */
     private void applyBackpressure() {
-        if (phone != null) phone.config().setAutoRead(controller == null || controller.isWritable());
+        if (phone != null) phone.setReading(controller == null || controller.isWritable());
         if (controller != null) controller.config().setAutoRead(phone == null || phone.isWritable());
     }
 
@@ -191,10 +347,12 @@ public final class Tunnel {
      */
     private void refresh(String reason) {
         applyBackpressure();
-        usage = new Usage(phone != null, controller == null ? 0 : 1, listeners.size());
-        State next = phone == null
-                ? (controller == null ? State.IDLE : State.CONTROLLER_ONLY)
-                : (controller == null ? State.PHONE_ONLY : State.LINKED);
+        boolean connected = phone != null && phone.isConnected();
+        boolean controlled = controller != null || datagramTool != null;
+        usage = new Usage(connected, controlled ? 1 : 0, listeners.size());
+        State next = !connected
+                ? (controlled ? State.CONTROLLER_ONLY : State.IDLE)
+                : (controlled ? State.LINKED : State.PHONE_ONLY);
         if (next == state) return;
         log.info("{}: {} -> {} ({})", label, state, next, reason);
         state = next;

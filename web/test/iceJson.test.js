@@ -44,7 +44,8 @@ group('pasted JSON', () => {
 
 it('names typed addresses', () => {
   expect(urlOf({ host: ' a:443 ', kind: 'tls' })).toBe('turns:a:443?transport=tcp')
-  expect(['turn:[::1]:3478', 'turn:a?transport=tcp', 'turns:a', 'stun:a:19302'].map(describe)).toEqual(['[::1]:3478 TURN UDP', 'a TURN TCP', 'a TURN TLS', 'a:19302 STUN'])
+  expect(urlOf({ host: 'a:3478', kind: 'any' })).toBe('turn:a:3478')
+  expect(['turn:[::1]:3478', 'turn:a?transport=tcp', 'turns:a', 'stun:a:19302'].map(describe)).toEqual(['[::1]:3478 TURN UDP/TCP', 'a TURN TCP', 'a TURN TLS', 'a:19302 STUN'])
 })
 
 it('shows an odd address of the config file as it is', () => {

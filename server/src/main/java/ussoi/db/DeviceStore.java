@@ -40,6 +40,14 @@ public final class DeviceStore {
      */
     public record TunnelAccess(TunnelRow tunnel, String userId, String token) {}
 
+    /**
+     * The TCP and UDP port of a tunnel.
+     *
+     * @param number stays the same while the port is closed
+     * @param openTo a word of {@code ussoi.tunnel.ToolPorts.OpenTo}
+     */
+    public record TunnelPort(TunnelRow tunnel, int number, String openTo) {}
+
     /** What became of a phone login: stored, the room was removed meanwhile, or the phone belongs to another room. */
     public enum Enrollment { DONE, ROOM_GONE, IN_OTHER_ROOM }
 
@@ -248,6 +256,22 @@ public final class DeviceStore {
     public CompletableFuture<Optional<TunnelAccess>> tunnelByToken(String token) {
         return db.call(c -> Sql.one(c, DeviceStore::access,
                 ACCESS + " JOIN devices USING(device_id) WHERE token=? AND" + allowed("devices", "tunnel_tokens.user_id"), token));
+    }
+
+    /** Gives the ports of all tunnels that ever had one, also the closed ones. */
+    public CompletableFuture<List<TunnelPort>> tunnelPorts() {
+        return db.call(c -> Sql.list(c, rs -> new TunnelPort(tunnel(rs), rs.getInt("port"), rs.getString("port_open_to")),
+                "SELECT * FROM tunnels WHERE port IS NOT NULL ORDER BY port"));
+    }
+
+    /**
+     * Stores the port of a tunnel. No two tunnels may have the same number.
+     *
+     * @return false if the tunnel is gone
+     */
+    public CompletableFuture<Boolean> savePort(TunnelPort port) {
+        return db.call(c -> Sql.update(c, "UPDATE tunnels SET port=?, port_open_to=? WHERE device_id=? AND tunnel_id=?",
+                port.number(), port.openTo(), port.tunnel().deviceId(), port.tunnel().tunnelId()) == 1);
     }
 
     private static Room room(ResultSet rs) throws SQLException {

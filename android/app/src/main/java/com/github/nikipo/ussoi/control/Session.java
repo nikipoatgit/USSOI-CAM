@@ -40,6 +40,7 @@ import ussoi.v1.RecordingState;
 import ussoi.v1.Response;
 import ussoi.v1.Signal;
 import ussoi.v1.StreamState;
+import ussoi.v1.TunnelSignal;
 
 /**
  * Everything that lives between one start and one stop of the service. All fields belong to the control thread;
@@ -130,7 +131,7 @@ public final class Session {
         telemetry = new TelemetryReader(this.context, control.looper(), slowReads);
         network = new NetworkWatcher(this.context, () -> control.post(this::onNetworkChanged));
         tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,
-                new TunnelEvents());
+                this::openBox, new TunnelEvents());
         state = state.toBuilder().addAllTunnels(tunnels.states()).build();
         OkHttpClient lowPriorityClient = client.newBuilder().socketFactory(new LowPrioritySocketFactory()).build();
         shell = new ShellManager(this.context, control, settings::remoteShell,
@@ -225,12 +226,16 @@ public final class Session {
         switch (envelope.getBodyCase()) {
             case SERVER_HELLO:
                 fsm.greeted(generation, envelope.getProtocolVersion());
+                if (isOnline()) openTunnels(envelope.getServerHello().getSupportsUdpTunnels());
                 break;
             case REQUEST:
                 router.handle(envelope);
                 break;
             case SIGNAL:
                 media.onSignal(envelope.getPeerId(), envelope.getSignal());
+                break;
+            case TUNNEL_SIGNAL:
+                tunnels.onSignal(envelope.getTunnelSignal());
                 break;
             case PEER_DISCONNECTED:
                 media.onPeerDisconnected(envelope.getPeerId());
@@ -250,10 +255,15 @@ public final class Session {
      */
     private List<IceServer> openIceServers(String requestId, com.google.protobuf.ByteString sealed)
             throws GeneralSecurityException {
+        return openBox("ice for phone " + requestId, sealed);
+    }
+
+    /** Decrypts ICE servers with the key of this connection. {@code purpose} is the one of proto/README.md. */
+    private List<IceServer> openBox(String purpose, com.google.protobuf.ByteString sealed)
+            throws GeneralSecurityException {
         if (iceKeyPair == null) throw new GeneralSecurityException("Not connected");
         try {
-            return IceServers.parseFrom(iceKeyPair.open("ice for phone " + requestId, sealed.toByteArray()))
-                    .getServersList();
+            return IceServers.parseFrom(iceKeyPair.open(purpose, sealed.toByteArray())).getServersList();
         } catch (InvalidProtocolBufferException e) {
             throw new GeneralSecurityException("The ICE servers cannot be read");
         }
@@ -278,7 +288,11 @@ public final class Session {
         telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
         congestion.connected();
         watchLink();
-        tunnels.serverReachable();
+    }
+
+    /** Runs after the greeting of the server, which says what kind of tunnels it can take. */
+    private void openTunnels(boolean supportsUdp) {
+        tunnels.serverReachable(supportsUdp);
         if (reopenTunnels) {
             // Not before, because their sockets need the token of the login.
             reopenTunnels = false;
@@ -428,6 +442,12 @@ public final class Session {
         @Override
         public void onTunnelsChanged() {
             updateState(state.toBuilder().clearTunnels().addAllTunnels(tunnels.states()).build());
+        }
+
+        /** Not kept while offline: the tunnel tries again when the server is reachable. */
+        @Override
+        public void onSignal(TunnelSignal signal) {
+            if (isOnline()) outbox.send(Envelope.newBuilder().setTunnelSignal(signal));
         }
 
         @Override
