@@ -940,6 +940,36 @@ class ServerIntegrationTest {
         assertEquals(4404, socket("/ws/device/tunnel?tunnelId=a.b", "Authorization", "Bearer " + token).closeCode());
     }
 
+    /** The next request may come as soon as the client has the answer, before the server has done anything else. */
+    @Test
+    void aConnectionTakesTheNextRequestRightAfterAnAnswer() throws Exception {
+        byte[] request = ("POST /api/auth/me HTTP/1.1\r\nHost: a\r\nCookie: " + admin + "\r\nContent-Length: 2\r\n\r\n{}")
+                .getBytes(StandardCharsets.UTF_8);
+        List<CompletableFuture<Void>> clients = new java.util.ArrayList<>();
+        for (int c = 0; c < 8; c++) {
+            clients.add(CompletableFuture.runAsync(() -> {
+                try (Socket socket = new Socket("127.0.0.1", server.httpPort())) {
+                    socket.setSoTimeout(5000);
+                    socket.setTcpNoDelay(true);
+                    byte[] buffer = new byte[4096];
+                    for (int i = 0; i < 2000; i++) {
+                        socket.getOutputStream().write(request);
+                        String answer = "";
+                        while (!answer.endsWith("}")) {
+                            int n = socket.getInputStream().read(buffer);
+                            if (n < 0) throw new AssertionError("closed at request " + i);
+                            answer += new String(buffer, 0, n, StandardCharsets.UTF_8);
+                        }
+                        assertTrue(answer.startsWith("HTTP/1.1 200"), answer);
+                    }
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }, task -> Thread.ofPlatform().start(task)));
+        }
+        for (CompletableFuture<Void> client : clients) client.get(60, TimeUnit.SECONDS);
+    }
+
     @Test
     void endingALoginClosesItsSockets() throws Exception {
         String operator = addUser("op", "operator");

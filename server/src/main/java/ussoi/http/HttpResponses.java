@@ -2,8 +2,8 @@ package ussoi.http;
 
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
-import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.ChannelPromise;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpHeaderNames;
@@ -84,18 +84,21 @@ final class HttpResponses {
     private static void write(Channel channel, boolean keepAlive, FullHttpResponse response) {
         protect(response.headers());
         HttpUtil.setKeepAlive(response, keepAlive);
-        finish(channel, channel.writeAndFlush(response), keepAlive);
+        finish(channel, response, keepAlive);
     }
 
     /**
-     * Lets the next request in once the answer is written, or closes the connection.
+     * Sends the last part of an answer. Then it lets the next request in, or closes the connection.
      *
-     * @param sent the last part of the answer
+     * @param last taken over, not to be used again
      * @param keepAlive false closes the connection
      */
-    static void finish(Channel channel, ChannelFuture sent, boolean keepAlive) {
+    static void finish(Channel channel, Object last, boolean keepAlive) {
+        // The listeners come before the write: the client may have the answer, and send more, before this thread goes on.
+        ChannelPromise sent = channel.newPromise();
         sent.addListener(done -> channel.attr(ANSWERING).set(false));
         if (!keepAlive) sent.addListener(ChannelFutureListener.CLOSE);
+        channel.writeAndFlush(last, sent);
     }
 
     private HttpResponses() {}

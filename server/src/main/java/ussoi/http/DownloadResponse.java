@@ -86,7 +86,7 @@ final class DownloadResponse implements Download.Receiver {
     @Override
     public void complete() {
         end();
-        HttpResponses.finish(channel, channel.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT), keepAlive);
+        HttpResponses.finish(channel, LastHttpContent.EMPTY_LAST_CONTENT, keepAlive);
     }
 
     @Override
