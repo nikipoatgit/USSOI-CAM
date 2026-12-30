@@ -15,6 +15,7 @@ import ussoi.v1.IceServer;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
 import ussoi.v1.StartStream;
+import ussoi.v1.TunnelTransport;
 
 /**
  * Gives each request to the part that handles it and sends exactly one answer. Control thread only.
@@ -24,8 +25,12 @@ public final class RequestRouter {
 
     /** The serial tunnels, as far as requests need them. */
     public interface TunnelHandler {
-        /** Opens the tunnel. The reply comes when it is open or the first try has failed. */
-        void start(String requestId, String tunnelId, Consumer<Response> reply);
+        /**
+         * Opens the tunnel. The reply comes when it is open or the first try has failed.
+         *
+         * @param transport how the bytes shall travel; unspecified for the last choice
+         */
+        void start(String requestId, String tunnelId, TunnelTransport transport, Consumer<Response> reply);
 
         /** Closes the tunnel and then replies. */
         void stop(String requestId, String tunnelId, Consumer<Response> reply);
@@ -113,7 +118,8 @@ public final class RequestRouter {
                     media.handle(id, envelope.getPeerId(), request, reply::accept);
                     break;
                 case START_TUNNEL:
-                    tunnels.start(id, request.getStartTunnel().getTunnelId(), reply);
+                    tunnels.start(id, request.getStartTunnel().getTunnelId(),
+                            request.getStartTunnel().getTransport(), reply);
                     break;
                 case STOP_TUNNEL:
                     tunnels.stop(id, request.getStopTunnel().getTunnelId(), reply);

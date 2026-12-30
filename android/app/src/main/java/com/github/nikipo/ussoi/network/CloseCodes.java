@@ -4,7 +4,11 @@ package com.github.nikipo.ussoi.network;
 public final class CloseCodes {
 
     /** Not a real code: the connection broke without one. */
-    static final int LOST = 0;
+    public static final int LOST = 0;
+    /** Not a real code: there is no UDP path between phone and server. */
+    public static final int NO_UDP_PATH = -1;
+    /** Not a real code: the server cannot do what was asked, and another try does not help. */
+    public static final int REFUSED = -2;
     /** A normal end. The app uses it to close its own sockets. */
     static final int NORMAL = 1000;
     /** The device token is not valid. Log in again. */

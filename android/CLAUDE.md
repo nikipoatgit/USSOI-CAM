@@ -40,7 +40,7 @@ doxygen                        # website of the code comments, in build/docs/htm
 | `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |
 | `media/stream/` | `StreamFsm`, `StreamService`, `PeerSession`, one `VideoPath` per mode (`WebRtcPath`, `H264UdpPath`), encoder and packets |
 | `media/record/` | `RecordingFsm`, `RecordingService`, `Recorder` (MediaRecorder, MP4 parts) |
-| `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink` |
+| `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink`. `SwitchedConnection` carries the bytes over UDP and WebSocket, `SwitchedStream` decides between them, `WebRtcUdpPaths` makes the UDP ones |
 | `shell/` | Remote shell: `ShellManager` (one at a time, only if allowed), `ShellSession` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `LowPrioritySocketFactory` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
 | `browse/` | Files, messages, notifications and contacts for an admin: `BrowseManager` (the session and the downloads), `BrowseSession` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadSession`, `DownloadBody` (a file, or a folder as ZIP), `DownloadThrottle`, `NotificationListener` and `NotificationHistory` |
 | `system/` | telemetry readers, device details, runtime permissions |
@@ -77,7 +77,8 @@ any -> STOPPING -> STOPPED
 - `LoginClient` must not let OkHttp resend a request: a challenge works once, so a resent login gets a 503.
 - OkHttp also marks a call as cancelled when its time limit passes, so `isCanceled()` does not mean that the app cancelled it.
 - The token is kept between attempts and dropped when the server refuses it.
-- A change of the default network starts a new attempt at once, and restarts open tunnels.
+- A change of the default network starts a new attempt at once, and moves open tunnels to the new network.
+- Tunnels open only after the server's greeting, because it says whether the server can take UDP.
 - Backoff restarts from the beginning only after the server's greeting, not when the socket opens.
 
 **Stream** (`media/stream/StreamFsm`)
@@ -111,6 +112,7 @@ any -> CLOSED                                        stop
 
 - `start_tunnel` is answered when the tunnel is open or the first try failed, at the latest after 9 s (the server gives up after 10 s).
 - One `TunnelAttempt` is one try, used once. The next attempt waits until the previous one has let go of the device.
+- With the raw WebSocket a lost socket or a new network ends the attempt. `SwitchedConnection` instead opens its paths again while the attempt goes on, and ends it only after 15 s without any path (7.5 s for the first one with UDP only).
 - Bytes are never dropped silently: if 256 KiB wait on either side, the attempt ends with an error that says data was lost.
 - Two tunnels never open the same USB device. DTR is set only on devices with their own USB port (CDC ACM); on UART adapters it may be wired to a reset.
 
@@ -146,6 +148,7 @@ any -> CLOSED                                        stop
 | `ussoi-recorder` | MediaRecorder and its files |
 | `FrameRelay`'s GL thread | textures, `EncoderSink` |
 | `<tunnel id>-read`, `-write`, `tunnel-close` | blocking serial I/O of one attempt, and letting go of its device |
+| `<tunnel id>-link` | all state of one `SwitchedConnection`, and all calls to libwebrtc for it |
 | `tunnel-release` | waits until stopped tunnels have let go of their devices, then answers or ends the shutdown |
 | `shell`, `shell-write`, `shell-wait` | one remote shell: output and lifetime, input, waiting for its end |
 | `browse`, `download` | one session: reading and sending. One download |
@@ -195,9 +198,11 @@ Rules:
 
 - State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, link guard, outbox, request router, network errors, resolve queue, server list, camera plan, frame sender, packet layout, recording names, log rotation, byte queue, lost settings, switches, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
+- `SwitchedConnectionTest`: a real WebSocket and a fake UDP path.
 - `ShellManagerTest`: a real WebSocket against `mockwebserver3` with a fake `Terminal`.
 - `BrowseManagerTest`: sessions and downloads over real WebSockets with real files; the Android providers are a fake. `NotificationHistoryTest`, `DownloadThrottleTest`.
 
 **Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi. *Stay connected* (2026-12-24): kill, update and Stop on the same phone and the emulator, reboot on the emulator only. Files, downloads, messages and contacts (2026-12-24): on the same phone and an emulator with Android 17, with control over `adb reverse`; SMS pages and live notifications on the emulator only.
+ Tunnels over WebSocket, UDP and TURN, and changing between them while TURN was blocked (2026-12-25): on an emulator with Android 17 and a fake serial device.
 
 **Not tested on any device yet:** high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.

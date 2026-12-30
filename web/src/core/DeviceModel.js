@@ -30,6 +30,7 @@ export class DeviceModel {
       serverVersion: '',
       peerId: '', // this browser, as the owner of a stream
       turnServers: [], // [{ id, name }] to choose from
+      supportsUdpTunnels: false, // whether the server can take tunnels over UDP
       role: Role.UNSPECIFIED,
       online: false, // the phone, not this browser
       deviceHello: null, // the last DeviceHello
@@ -99,6 +100,7 @@ export class DeviceModel {
           peerId: value.peerId,
           role: value.role,
           turnServers: value.turnServers.map(({ id, name }) => ({ id, name })), // sent again when they change
+          supportsUdpTunnels: value.supportsUdpTunnels,
           online: value.deviceOnline,
           deviceHello: value.deviceHello ?? this.view.deviceHello,
           state: value.deviceState ?? null,

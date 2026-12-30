@@ -1,7 +1,7 @@
 package com.github.nikipo.ussoi.tunnel;
 
 import com.github.nikipo.ussoi.network.CloseCodes;
-import com.github.nikipo.ussoi.network.ServerSocket;
+import com.github.nikipo.ussoi.network.ServerConnection;
 
 import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
@@ -12,6 +12,7 @@ import java.util.function.Function;
 import okio.ByteString;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
+import ussoi.v1.TunnelPath;
 
 /**
  * One try to join a serial device to the server, with its own reader and writer thread.
@@ -29,6 +30,10 @@ final class TunnelAttempt {
     interface Listener {
         /** The device and the server connection are both open, and bytes flow. */
         void onOpen();
+
+        /** The way the bytes take now. May come before {@link #onOpen}. */
+        default void onPath(TunnelPath path) {
+        }
 
         /**
          * The attempt failed or lost one side. At most once, and not after {@link #close}.
@@ -48,8 +53,8 @@ final class TunnelAttempt {
     private static final long THREAD_END_LIMIT_MS = 3_000;
 
     private final SerialLink link;
-    /** Opens the socket to the server for this tunnel. */
-    private final Function<ServerSocket.Listener, ServerSocket> connector;
+    /** Opens the connection to the server for this tunnel. May return null if it reports the end at once. */
+    private final Function<SwitchedConnection.Listener, ServerConnection> connector;
     private final Listener listener;
     private final ByteQueue toDevice = new ByteQueue(MAX_WAITING_BYTES);
     /** True once the attempt ended or was closed. From then on nothing is reported. */
@@ -59,7 +64,7 @@ final class TunnelAttempt {
     private final CountDownLatch released = new CountDownLatch(1);
     private final Thread reader;
     private final Thread writer;
-    private volatile ServerSocket socket;
+    private volatile ServerConnection socket;
 
     /**
      * Prepares the attempt. Nothing happens before {@link #start}.
@@ -69,7 +74,7 @@ final class TunnelAttempt {
      * @param connector opens the socket to the server; called on the reader thread
      * @param previous  the attempt that may still hold the device, or null
      */
-    TunnelAttempt(String id, SerialLink link, Function<ServerSocket.Listener, ServerSocket> connector,
+    TunnelAttempt(String id, SerialLink link, Function<SwitchedConnection.Listener, ServerConnection> connector,
                   TunnelAttempt previous, Listener listener) {
         this.link = link;
         this.connector = connector;
@@ -92,6 +97,22 @@ final class TunnelAttempt {
     }
 
     /**
+     * The phone changed its network. Returns at once.
+     *
+     * @return false if this attempt cannot go on and must be replaced
+     */
+    boolean networkChanged() {
+        ServerConnection open = socket;
+        return open != null && open.networkChanged();
+    }
+
+    /** The control connection is up again. */
+    void serverReachable() {
+        ServerConnection open = socket;
+        if (open != null) open.serverReachable();
+    }
+
+    /**
      * Waits until {@link #close} has finished its work. Blocks, so never call it on the control thread.
      *
      * @return false if the device was not released in time
@@ -104,7 +125,7 @@ final class TunnelAttempt {
     private void release() {
         toDevice.close();
         link.close();
-        ServerSocket open = socket;
+        ServerConnection open = socket;
         if (open != null) open.close();
         reader.interrupt();
         try {
@@ -130,7 +151,7 @@ final class TunnelAttempt {
             if (over.get()) return;
             socket = connector.apply(new FromServer());
             if (over.get()) {
-                socket.abort();
+                if (socket != null) socket.abort();
                 return;
             }
             if (!socketOpen.await(SOCKET_OPEN_LIMIT_MS, TimeUnit.MILLISECONDS)) {
@@ -187,7 +208,12 @@ final class TunnelAttempt {
     }
 
     /** The server side. Its calls come from the thread of the socket. */
-    private final class FromServer implements ServerSocket.Listener {
+    private final class FromServer implements SwitchedConnection.Listener {
+        @Override
+        public void onPath(TunnelPath path) {
+            if (!over.get()) listener.onPath(path);
+        }
+
         @Override
         public void onOpen() {
             socketOpen.countDown();
@@ -206,6 +232,10 @@ final class TunnelAttempt {
         public void onEnd(int code, String reason) {
             if (code == CloseCodes.REPLACED) {
                 end(ErrorCode.ERROR_CODE_INVALID_STATE, "Another connection took over this tunnel.", false);
+            } else if (code == CloseCodes.NO_UDP_PATH) {
+                end(ErrorCode.ERROR_CODE_NO_UDP_PATH, reason, true);
+            } else if (code == CloseCodes.REFUSED) {
+                end(ErrorCode.ERROR_CODE_UNSUPPORTED, reason, false);
             } else {
                 end(ErrorCode.ERROR_CODE_DEVICE_OFFLINE, "The tunnel lost its connection to the server.", true);
             }

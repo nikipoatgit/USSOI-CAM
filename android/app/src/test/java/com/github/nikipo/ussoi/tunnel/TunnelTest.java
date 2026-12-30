@@ -38,6 +38,7 @@ import okio.ByteString;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.Response;
 import ussoi.v1.TunnelState;
+import ussoi.v1.TunnelTransport;
 import ussoi.v1.TunnelState.Phase;
 
 /** A real tunnel over a real WebSocket on this computer; only the serial device is a fake. */
@@ -54,6 +55,7 @@ public class TunnelTest {
     private final BlockingQueue<TunnelState> states = new LinkedBlockingQueue<>();
     private final BlockingQueue<Response> answers = new LinkedBlockingQueue<>();
     private final BlockingQueue<FakeLink> links = new LinkedBlockingQueue<>();
+    private final BlockingQueue<TunnelTransport> transports = new LinkedBlockingQueue<>();
     private Tunnel tunnel;
     private volatile boolean deviceOpens = true;
 
@@ -62,7 +64,8 @@ public class TunnelTest {
         server.start();
         ServerAddress address = ServerAddress.parse(server.url("/").toString());
         TunnelConfig config = TunnelConfig.bluetooth("00:11:22:33:44:55", "Autopilot");
-        tunnel = new Tunnel(config, new FastScheduler(), (previous, events) -> {
+        tunnel = new Tunnel(config, TunnelTransport.TUNNEL_TRANSPORT_WEBSOCKET, new FastScheduler(), (transport, previous, events) -> {
+            transports.add(transport);
             FakeLink link = new FakeLink(deviceOpens);
             links.add(link);
             return new TunnelAttempt(config.id, link,
@@ -161,6 +164,25 @@ public class TunnelTest {
     }
 
     @Test
+    public void connectsAgainWhenAnotherPathIsChosen() throws Exception {
+        expectSocket();
+        expectSocket();
+        FakeLink first = open();
+        assertEquals(TunnelTransport.TUNNEL_TRANSPORT_WEBSOCKET, transports.take());
+
+        control.execute(() -> tunnel.start("again", TunnelTransport.TUNNEL_TRANSPORT_WEBSOCKET, answers::add));
+        assertEquals(Response.ResultCase.OK, nextAnswer().getResultCase());
+        assertNull("the same choice changes nothing", states.poll(200, TimeUnit.MILLISECONDS));
+
+        control.execute(() -> tunnel.start("other", TunnelTransport.TUNNEL_TRANSPORT_AUTO, answers::add));
+        assertEquals(TunnelTransport.TUNNEL_TRANSPORT_AUTO, expectPhase(Phase.PHASE_OPENING).getTransport());
+        expectPhase(Phase.PHASE_OPEN);
+        assertEquals(Response.ResultCase.OK, nextAnswer().getResultCase());
+        assertTrue(first.closed.await(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(TunnelTransport.TUNNEL_TRANSPORT_AUTO, transports.take());
+    }
+
+    @Test
     public void doesNotFightAConnectionThatReplacedIt() throws Exception {
         ServerSide remote = expectSocket();
         open();
@@ -232,7 +254,7 @@ public class TunnelTest {
     }
 
     private void start() {
-        control.execute(() -> tunnel.start("start", answers::add));
+        control.execute(() -> tunnel.start("start", TunnelTransport.TUNNEL_TRANSPORT_UNSPECIFIED, answers::add));
     }
 
     private FakeLink open() throws InterruptedException {

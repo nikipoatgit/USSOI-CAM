@@ -153,6 +153,10 @@ public final class Database implements AutoCloseable {
             CREATE INDEX saved_items_showing ON saved_items (device_nr, kind, id) WHERE showing=1;
             """, """
             ALTER TABLE devices ADD COLUMN android_id TEXT;
+            """, """
+            ALTER TABLE tunnels ADD COLUMN port INTEGER;
+            ALTER TABLE tunnels ADD COLUMN port_open_to TEXT NOT NULL DEFAULT 'off';
+            CREATE UNIQUE INDEX tunnels_port ON tunnels (port);
             """);
 
     private static final String BACKUP = "ussoi-schema-";

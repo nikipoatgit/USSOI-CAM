@@ -63,7 +63,8 @@ The buttons beside them open more. Press the same button again to close it.
 
 1. Press **Tunnels**. Every serial device that is set up on the phone is listed.
 2. Press **Open** and wait until it says *Open*. *Retrying* means that the phone cannot reach the device and keeps trying.
-3. Copy the **Control address** or the **Listen-only address** into your program.
+3. Leave **Path** on *Automatic*, or [choose how the data travels](../../server/documentation/serial-tunnel.md#path-between-phone-and-server).
+4. Copy the **Control address** or the **Listen-only address** into your program.
 
 Treat these addresses like passwords. [Serial tunnel](../../server/documentation/serial-tunnel.md) says how they work.
 

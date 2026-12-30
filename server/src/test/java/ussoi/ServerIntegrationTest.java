@@ -1,5 +1,19 @@
 package ussoi;
 
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.nio.ByteBuffer;
+import org.junit.jupiter.api.Assumptions;
+import tel.schich.libdatachannel.SessionDescriptionType;
+import tel.schich.libdatachannel.PeerConnectionConfiguration;
+import tel.schich.libdatachannel.PeerConnection;
+import tel.schich.libdatachannel.DataChannelCallback;
+import tel.schich.libdatachannel.DataChannel;
+import ussoi.v1.IceCandidate;
+import ussoi.v1.TunnelUdpRequest;
+import ussoi.v1.TunnelTransport;
+import ussoi.v1.TunnelSignal;
+import ussoi.v1.TunnelLinkClosed;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.ByteString;
@@ -26,6 +40,10 @@ import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.URI;
@@ -940,6 +958,311 @@ class ServerIntegrationTest {
         assertEquals(4404, socket("/ws/device/tunnel?tunnelId=a.b", "Authorization", "Bearer " + token).closeCode());
     }
 
+    /** The only tunnel in the list, as soon as it has this many controllers. */
+    private JsonNode tunnelWith(int controllers) throws Exception {
+        JsonNode tunnel = null;
+        for (int i = 0; i < 100; i++) {
+            tunnel = post("/api/tunnels/list", admin, Map.of("deviceId", DEVICE)).body.path(0);
+            if (tunnel.path("phoneConnected").asBoolean() && tunnel.path("controllers").asInt() == controllers) return tunnel;
+            Thread.sleep(20);
+        }
+        return fail("not " + controllers + " controllers: " + tunnel);
+    }
+
+    private Http setPort(String cookie, String openTo) throws Exception {
+        return post("/api/tunnels/set-port", cookie, Map.of("deviceId", DEVICE, "tunnelId", "usb-0", "openTo", openTo));
+    }
+
+    private static Socket program(int port) throws Exception {
+        Socket socket = new Socket("127.0.0.1", port);
+        socket.setSoTimeout(5000);
+        return socket;
+    }
+
+    private static void sendDatagram(DatagramSocket from, int port, byte... data) throws Exception {
+        from.send(new DatagramPacket(data, data.length, InetAddress.getLoopbackAddress(), port));
+    }
+
+    /** Connects a phone with a serial tunnel, whose bytes the result carries. */
+    private TestSocket serialPhone(String token) throws Exception {
+        phone(token).send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().addTunnels(
+                TunnelState.newBuilder().setTunnelId("usb-0").setName("Pixhawk"))));
+        return socket("/ws/device/tunnel?tunnelId=usb-0", "Authorization", "Bearer " + token);
+    }
+
+    @Test
+    void aTcpProgramControlsOverThePort() throws Exception {
+        TestSocket serial = serialPhone(phoneToken());
+        JsonNode closed = tunnelWith(0);
+        assertEquals("off", closed.get("portOpenTo").asText());
+        assertEquals(0, closed.get("port").asInt());
+        assertEquals(403, setPort(addUser("op", "operator"), "server").status);
+        assertEquals(400, setPort(admin, "everybody").status);
+        int port = setPort(admin, "server").body.get("port").asInt();
+
+        try (Socket first = program(port)) {
+            tunnelWith(1);  // reads at once, without sending
+            serial.sendBytes(new byte[]{1, 2});
+            assertArrayEquals(new byte[]{1, 2}, first.getInputStream().readNBytes(2));
+            first.getOutputStream().write(new byte[]{3, 4});
+            assertArrayEquals(new byte[]{3, 4}, serial.nextBytes());
+
+            try (Socket scan = program(port); Socket page = program(port); Socket second = program(port)) {
+                page.getOutputStream().write("POST / HTTP/1.1\r\n\r\nevil".getBytes(StandardCharsets.UTF_8));
+                assertEquals(-1, page.getInputStream().read());
+                first.getOutputStream().write(5);  // neither the silent one nor the web page took over
+                assertArrayEquals(new byte[]{5}, serial.nextBytes());
+
+                second.getOutputStream().write(6);
+                assertArrayEquals(new byte[]{6}, serial.nextBytes());
+                assertEquals(-1, first.getInputStream().read());
+
+                byte[] sent = new byte[2 * 1024 * 1024];
+                new Random(1).nextBytes(sent);
+                Thread writer = Thread.ofVirtual().start(() -> {
+                    for (int at = 0; at < sent.length; at += 32 * 1024) serial.sendBytes(Arrays.copyOfRange(sent, at, at + 32 * 1024));
+                });
+                assertArrayEquals(sent, second.getInputStream().readNBytes(sent.length));
+                writer.join();
+
+                assertEquals(200, setPort(admin, "off").status);
+                assertEquals(-1, second.getInputStream().read());
+                assertEquals(-1, scan.getInputStream().read());
+            }
+        }
+        assertThrows(java.net.ConnectException.class, () -> program(port));
+        assertEquals(port, tunnelWith(0).get("port").asInt(), "the number stays");
+    }
+
+    @Test
+    void aUdpProgramControlsUntilAnotherConnects() throws Exception {
+        TestSocket serial = serialPhone(phoneToken());
+        tunnelWith(0);
+        int port = setPort(admin, "server").body.get("port").asInt();
+        try (DatagramSocket program = new DatagramSocket(); DatagramSocket other = new DatagramSocket()) {
+            program.setSoTimeout(5000);
+            sendDatagram(program, port, new byte[5000]);
+            assertEquals(5000, serial.nextBytes().length);
+            sendDatagram(other, port, (byte) 9);  // ignored while the first one is active
+            sendDatagram(program, port, (byte) 1);
+            assertArrayEquals(new byte[]{1}, serial.nextBytes());
+            tunnelWith(1);
+
+            byte[] sent = new byte[3000];
+            new Random(1).nextBytes(sent);
+            serial.sendBytes(sent);
+            ByteArrayOutputStream got = new ByteArrayOutputStream();
+            while (got.size() < sent.length) {
+                DatagramPacket packet = new DatagramPacket(new byte[2000], 2000);
+                program.receive(packet);
+                assertTrue(packet.getLength() <= 1400);
+                got.write(packet.getData(), 0, packet.getLength());
+            }
+            assertArrayEquals(sent, got.toByteArray());
+
+            try (Socket tcp = program(port)) {
+                tcp.getOutputStream().write(2);
+                assertArrayEquals(new byte[]{2}, serial.nextBytes());
+                sendDatagram(program, port, (byte) 3);
+                Thread.sleep(200);
+                tcp.getOutputStream().write(4);
+                assertArrayEquals(new byte[]{4}, serial.nextBytes());
+            }
+            tunnelWith(0);
+            sendDatagram(program, port, (byte) 5);
+            assertArrayEquals(new byte[]{5}, serial.nextBytes());
+        }
+    }
+
+    @Test
+    void thePortSurvivesARestartAndAnotherProgramOnIt() throws Exception {
+        String token = phoneToken();
+        serialPhone(token);
+        tunnelWith(0);
+        assertEquals(409, setPort(admin, "network").status, "http.bind is this computer only");
+        assertEquals("off", tunnelWith(0).get("portOpenTo").asText());
+        int port = setPort(admin, "server").body.get("port").asInt();
+
+        server.close();
+        try (ServerSocket squatter = new ServerSocket(port, 1, InetAddress.getLoopbackAddress())) {
+            startServer();
+            JsonNode tunnel = post("/api/tunnels/list", admin, Map.of("deviceId", DEVICE)).body.get(0);
+            assertEquals("server", tunnel.get("portOpenTo").asText());
+            assertTrue(tunnel.get("portError").asText().contains("Port " + port));
+            int another = setPort(admin, "server").body.get("port").asInt();
+            assertNotEquals(port, another);
+            program(another).close();
+        }
+        settings.put("http.bind", "0.0.0.0");
+        server.close();
+        startServer();
+        JsonNode tunnel = post("/api/tunnels/list", admin, Map.of("deviceId", DEVICE)).body.get(0);
+        assertTrue(tunnel.get("portError").isNull());
+        program(tunnel.get("port").asInt()).close();
+        assertEquals(tunnel.get("port"), setPort(admin, "network").body.get("port"));
+        program(tunnel.get("port").asInt()).close();
+
+        assertEquals(200, post("/api/admin/devices/delete", admin, Map.of("deviceId", DEVICE)).status);
+        boolean open = true;
+        for (int i = 0; i < 100 && open; i++) {
+            try (Socket ignored = program(tunnel.get("port").asInt())) {
+                Thread.sleep(20);
+            } catch (java.net.ConnectException e) {
+                open = false;
+            }
+        }
+        assertFalse(open, "the port closes with the phone");
+    }
+
+    /** The serial tool of the admin for the tunnel usb-0, once the server knows it. */
+    private TestSocket serialTool(TestSocket phone) throws Exception {
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().addTunnels(
+                TunnelState.newBuilder().setTunnelId("usb-0").setName("Pixhawk"))));
+        JsonNode list = post("/api/tunnels/list", admin, Map.of("deviceId", DEVICE)).body;
+        for (int i = 0; i < 50 && list.isEmpty(); i++) {
+            Thread.sleep(20);
+            list = post("/api/tunnels/list", admin, Map.of("deviceId", DEVICE)).body;
+        }
+        return socket("/ws/tunnel?mode=control&token=" + list.get(0).get("token").asText());
+    }
+
+    private static TunnelSignal.Builder signal(String linkId, int number) {
+        return TunnelSignal.newBuilder().setTunnelId("usb-0").setLinkId(linkId).setPathNumber(number);
+    }
+
+    private static Envelope.Builder askForUdp(String linkId, int number, TunnelTransport transport) {
+        return Envelope.newBuilder().setTunnelSignal(signal(linkId, number)
+                .setRequest(TunnelUdpRequest.newBuilder().setTransport(transport)));
+    }
+
+    @Test
+    void aTunnelRunsOverUdpAndGoesOnOverAWebSocket() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = socket("/ws/device/control?protocol=3", "Authorization", "Bearer " + token);
+        Assumptions.assumeTrue(phone.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getSupportsUdpTunnels(),
+                "the native library is missing");
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setIcePublicKey(bytes(phoneKey))));
+        TestSocket tool = serialTool(phone);
+
+        phone.send(askForUdp("link-1", 1, TunnelTransport.TUNNEL_TRANSPORT_UDP));
+        TunnelSignal offer = phone.await(e -> e.getTunnelSignal().hasOffer(), 5).getTunnelSignal();
+        assertEquals(1, offer.getPathNumber());
+        IceServers ice = open(phoneKey, "ice for tunnel link-1 1", offer.getOffer().getSealedIceServers());
+        assertTrue(ice.getServersList().stream().allMatch(s -> s.getUsername().isEmpty()), "direct only");
+
+        BlockingQueue<byte[]> packets = new LinkedBlockingQueue<>();
+        CompletableFuture<DataChannel> opened = new CompletableFuture<>();
+        try (PeerConnection peer = PeerConnection.createPeer(PeerConnectionConfiguration.DEFAULT)) {
+            peer.onLocalDescription.register((p, sdp, type) ->
+                    phone.send(Envelope.newBuilder().setTunnelSignal(signal("link-1", 1).setAnswerSdp(sdp))));
+            peer.onLocalCandidate.register((p, candidate, mid) -> phone.send(Envelope.newBuilder().setTunnelSignal(
+                    signal("link-1", 1).setIceCandidate(IceCandidate.newBuilder().setCandidate(candidate).setSdpMid(mid)))));
+            peer.onDataChannel.register((p, channel) -> {
+                channel.onMessage.register(DataChannelCallback.Message.handleBinary((c, buffer) -> {
+                    byte[] packet = new byte[buffer.remaining()];
+                    buffer.get(packet);
+                    packets.add(packet);
+                }));
+                opened.complete(channel);
+            });
+            peer.setRemoteDescription(offer.getOffer().getSdp(), SessionDescriptionType.OFFER);
+            Thread candidates = Thread.ofVirtual().start(() -> {
+                try {
+                    while (true) {
+                        IceCandidate c = phone.await(e -> e.getTunnelSignal().hasIceCandidate(), 60).getTunnelSignal().getIceCandidate();
+                        peer.addRemoteCandidate(c.getCandidate(), c.getSdpMid());
+                    }
+                } catch (Exception | AssertionError e) {
+                    // The test is over.
+                }
+            });
+            DataChannel channel = opened.get(10, TimeUnit.SECONDS);
+            send(channel, packet(5, 42));
+            assertEquals(5, awaitPacket(packets, 5).get(0), "hello");
+            send(channel, packet(4, awaitPacket(packets, 3).getLong(1)));  // answers the ping, so the path works
+            send(channel, packet(1, 0, 'h', 'i'));
+            assertArrayEquals(new byte[]{'h', 'i'}, tool.nextBytes());
+            tool.sendBytes(new byte[]{7});
+            ByteBuffer down = awaitPacket(packets, 1);
+            assertEquals(0, down.getLong(1));
+            assertEquals(7, down.get(9));
+            candidates.interrupt();
+        }
+
+        // UDP is gone. The WebSocket gets what was not confirmed, and the bytes go on where they stopped.
+        TestSocket web = socket("/ws/device/tunnel?tunnelId=usb-0&linkId=link-1", "Authorization", "Bearer " + token);
+        web.sendBytes(packet(5, 42));
+        ByteBuffer again = null;
+        while (again == null) {
+            ByteBuffer got = ByteBuffer.wrap(web.nextBytes());
+            if (got.get(0) == 3) web.sendBytes(packet(4, got.getLong(1)));
+            if (got.get(0) == 1) again = got;
+        }
+        assertEquals(7, again.get(9));
+        web.sendBytes(packet(1, 0, 'h', 'i', '!'));
+        assertArrayEquals(new byte[]{'!'}, tool.nextBytes(), "only what is new");
+
+        phone.send(Envelope.newBuilder().setTunnelSignal(signal("link-1", 1).setLinkClosed(TunnelLinkClosed.getDefaultInstance())));
+        assertEquals(4408, web.closeCode());
+    }
+
+    private static byte[] packet(int type, long number, int... data) {
+        ByteBuffer packet = ByteBuffer.allocate(9 + data.length).put((byte) type).putLong(number);
+        for (int b : data) packet.put((byte) b);
+        return packet.array();
+    }
+
+    private static void send(DataChannel channel, byte[] packet) {
+        channel.sendMessage(ByteBuffer.allocateDirect(packet.length).put(packet).flip());
+    }
+
+    private static ByteBuffer awaitPacket(BlockingQueue<byte[]> packets, int type) throws Exception {
+        while (true) {
+            byte[] packet = packets.poll(5, TimeUnit.SECONDS);
+            assertNotNull(packet, "no packet " + type);
+            if (packet[0] == type) return ByteBuffer.wrap(packet);
+        }
+    }
+
+    @Test
+    void aTunnelThroughTurnNeedsATurnServer() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        phone.send(askForUdp("link-1", 1, TunnelTransport.TUNNEL_TRANSPORT_UDP_TURN));
+        TunnelSignal answer = phone.await(Envelope.BodyCase.TUNNEL_SIGNAL).getTunnelSignal();
+        assertEquals("link-1", answer.getLinkId());
+        assertTrue(answer.hasError());
+    }
+
+    /** The next request may come as soon as the client has the answer, before the server has done anything else. */
+    @Test
+    void aConnectionTakesTheNextRequestRightAfterAnAnswer() throws Exception {
+        byte[] request = ("POST /api/auth/me HTTP/1.1\r\nHost: a\r\nCookie: " + admin + "\r\nContent-Length: 2\r\n\r\n{}")
+                .getBytes(StandardCharsets.UTF_8);
+        List<CompletableFuture<Void>> clients = new java.util.ArrayList<>();
+        for (int c = 0; c < 8; c++) {
+            clients.add(CompletableFuture.runAsync(() -> {
+                try (Socket socket = new Socket("127.0.0.1", server.httpPort())) {
+                    socket.setSoTimeout(5000);
+                    socket.setTcpNoDelay(true);
+                    byte[] buffer = new byte[4096];
+                    for (int i = 0; i < 2000; i++) {
+                        socket.getOutputStream().write(request);
+                        String answer = "";
+                        while (!answer.endsWith("}")) {
+                            int n = socket.getInputStream().read(buffer);
+                            if (n < 0) throw new AssertionError("closed at request " + i);
+                            answer += new String(buffer, 0, n, StandardCharsets.UTF_8);
+                        }
+                        assertTrue(answer.startsWith("HTTP/1.1 200"), answer);
+                    }
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }, task -> Thread.ofPlatform().start(task)));
+        }
+        for (CompletableFuture<Void> client : clients) client.get(60, TimeUnit.SECONDS);
+    }
+
     @Test
     void endingALoginClosesItsSockets() throws Exception {
         String operator = addUser("op", "operator");
@@ -1198,7 +1521,7 @@ class ServerIntegrationTest {
 
             assertEquals(4, startStream(page, phone, "1", "auto").size());
             assertEquals(1, startStream(page, phone, "2", "none").size());
-            assertEquals("turn:config.example.com", startStream(page, phone, "3", "config").get(1).getUrls(0));
+            assertEquals("turn:config.example.com?transport=udp", startStream(page, phone, "3", "config").get(1).getUrls(0));
             IceServer fixed = startStream(page, phone, "4", home).get(1);
             assertEquals("joe-user relay-password", fixed.getUsername() + " " + fixed.getCredential());
             IceServer timed = startStream(page, phone, "5", office).get(1);

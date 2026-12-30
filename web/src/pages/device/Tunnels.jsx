@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { TunnelState_Kind as Kind, TunnelState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
-import { socketUrl } from '../../api.js'
+import { TunnelPath as Path, TunnelState_Kind as Kind, TunnelState_Phase as Phase, TunnelTransport as Transport } from '../../gen/ussoi/v1/ussoi_pb.js'
+import { api, socketUrl } from '../../api.js'
 import { fromProtoError } from '../../core/errors.js'
-import { useApi } from '../../hooks.js'
+import { useApi, useUser } from '../../hooks.js'
 import { Button, ErrorText, Field, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
@@ -14,6 +14,8 @@ const PHASES = {
   [Phase.RETRYING]: ['warn', 'Retrying'],
   [Phase.FAILED]: ['bad', 'Failed'],
 }
+/** The way the bytes take now, in words. An open tunnel without one is looking for a way. */
+const PATHS = { [Path.WEBSOCKET]: 'over WebSocket', [Path.UDP]: 'over UDP', [Path.UDP_TURN]: 'over UDP/TCP (TURN)' }
 const KINDS = { [Kind.USB]: 'USB', [Kind.BLUETOOTH]: 'Bluetooth' }
 
 /** The Tunnels tab: the serial devices at the phone and the state of their tunnels. Viewers see only the state. */
@@ -21,14 +23,16 @@ export default function Tunnels({ model, view, reasons, deviceId }) {
   const tunnels = view.state?.tunnels ?? []
   if (!tunnels.length) return <p className={ui.muted}>No USB or Bluetooth serial device is attached to the phone.</p>
   if (reasons.viewer) return tunnels.map((tunnel) => <Tunnel key={tunnel.tunnelId} tunnel={tunnel} />)
-  return <TunnelsWithTools tunnels={tunnels} model={model} general={reasons.general} deviceId={deviceId} />
+  return <TunnelsWithTools tunnels={tunnels} model={model} view={view} general={reasons.general} deviceId={deviceId} />
 }
 
 /**
  * Adds the controls and the tool addresses, which only operators and admins may use. The addresses are read again every
  * 5 seconds, and at once when the phase of a tunnel changes.
  */
-function TunnelsWithTools({ tunnels, model, general, deviceId }) {
+function TunnelsWithTools({ tunnels, model, view, general, deviceId }) {
+  const { user } = useUser()
+  const [chosen, setChosen] = useState({}) // by tunnel id, until the tunnel is opened with it
   const { data: routes, error, reload } = useApi('/api/tunnels/list', { body: { deviceId }, everyMs: 5000 })
   const phases = tunnels.map((tunnel) => `${tunnel.tunnelId}:${tunnel.phase}`).join()
   const asked = useRef(phases) // useApi asks for the first ones
@@ -43,8 +47,14 @@ function TunnelsWithTools({ tunnels, model, general, deviceId }) {
       {tunnels.map((tunnel) => {
         const running = [Phase.OPENING, Phase.OPEN, Phase.RETRYING].includes(tunnel.phase)
         const route = routes?.find(({ tunnelId }) => tunnelId === tunnel.tunnelId)
-        const command = () =>
-          model.command(running ? 'Closing the tunnel' : 'Opening the tunnel', running ? 'stopTunnel' : 'startTunnel', { tunnelId: tunnel.tunnelId })
+        const { tunnelId } = tunnel
+        const transport = (!running && chosen[tunnelId]) || tunnel.transport
+        const open = (transport) => model.command('Opening the tunnel', 'startTunnel', { tunnelId, transport })
+        const command = () => (running ? model.command('Closing the tunnel', 'stopTunnel', { tunnelId }) : open(transport))
+        const choose = (next) => {
+          setChosen({ ...chosen, [tunnelId]: next })
+          return running && open(next)
+        }
         return (
           <Tunnel
             key={tunnel.tunnelId}
@@ -55,7 +65,12 @@ function TunnelsWithTools({ tunnels, model, general, deviceId }) {
               </Button>
             }
           >
+            {view.supportsUdpTunnels && tunnel.transport !== Transport.UNSPECIFIED && (
+              <TransportChoice value={transport} hasTurn={view.turnServers.length > 0} disabled={Boolean(general)} onChange={choose} />
+            )}
             {route && running && <Tools route={route} />}
+            {route && user.role === 'admin' && <PortChoice deviceId={deviceId} route={route} onDone={reload} />}
+            {route && <PortText route={route} />}
           </Tunnel>
         )
       })}
@@ -63,9 +78,38 @@ function TunnelsWithTools({ tunnels, model, general, deviceId }) {
   )
 }
 
+/**
+ * How the serial data travels between phone and server. An open tunnel connects again after a change.
+ *
+ * @param {object} props
+ * @param {number} props.value a `TunnelTransport`
+ * @param {boolean} props.hasTurn whether there is a TURN server
+ * @param {boolean} props.disabled
+ * @param {function(number): void} props.onChange
+ */
+export function TransportChoice({ value, hasTurn, disabled, onChange }) {
+  return (
+    <Field label="Path">
+      <select value={value} disabled={disabled} onChange={(event) => onChange(Number(event.target.value))}>
+        <option value={Transport.AUTO}>Automatic</option>
+        <option value={Transport.WEBSOCKET}>WebSocket</option>
+        <option value={Transport.UDP}>UDP</option>
+        <option value={Transport.UDP_TURN} disabled={!hasTurn && value !== Transport.UDP_TURN}>
+          {hasTurn ? 'UDP/TCP (TURN)' : 'UDP/TCP (TURN), no server added'}
+        </option>
+      </select>
+    </Field>
+  )
+}
+
 /** Name, state and error of one tunnel. `button` stands beside the name and `children` below. */
-function Tunnel({ tunnel, button, children }) {
-  const [tone, text] = PHASES[tunnel.phase] ?? ['muted', 'Closed']
+export function Tunnel({ tunnel, button, children }) {
+  let [tone, text] = PHASES[tunnel.phase] ?? ['muted', 'Closed']
+  // Phones that cannot choose do not report a path.
+  if (tunnel.phase === Phase.OPEN && tunnel.transport !== Transport.UNSPECIFIED) {
+    if (PATHS[tunnel.activePath]) text = `Open ${PATHS[tunnel.activePath]}`
+    else [tone, text] = ['warn', 'Reconnecting']
+  }
   return (
     <section className={css.group}>
       <div className={css.head}>
@@ -80,6 +124,53 @@ function Tunnel({ tunnel, button, children }) {
       {children}
     </section>
   )
+}
+
+/**
+ * Opens a plain TCP and UDP port on the server for programs without WebSocket. For admins. The server chooses the
+ * number.
+ *
+ * @param {object} props
+ * @param {string} props.deviceId
+ * @param {object} props.route the tunnel from `/api/tunnels/list`
+ * @param {function(): Promise<void>} props.onDone reads the list again
+ */
+function PortChoice({ deviceId, route, onDone }) {
+  const [wanted, setWanted] = useState(null) // while the server is asked
+  const [error, setError] = useState(null)
+  const choose = async (openTo) => {
+    const question = 'Open this port to the network? Everyone who can reach it controls the serial device, without a password.'
+    if (openTo === 'network' && !window.confirm(question)) return
+    setWanted(openTo)
+    try {
+      await api('/api/tunnels/set-port', { deviceId, tunnelId: route.tunnelId, openTo })
+      setError(null)
+    } catch (failure) {
+      setError(failure.message)
+    }
+    await onDone()
+    setWanted(null)
+  }
+  return (
+    <>
+      <Field label="TCP and UDP port">
+        <select value={wanted ?? route.portOpenTo} disabled={wanted !== null} onChange={(event) => choose(event.target.value)}>
+          <option value="off">Off</option>
+          <option value="server">This server only</option>
+          <option value="network">Network</option>
+        </select>
+      </Field>
+      <ErrorText>{error}</ErrorText>
+    </>
+  )
+}
+
+/** Says which port programs can use, or why it is not open. Nothing while it is off. */
+export function PortText({ route }) {
+  if (route.portError) return <ErrorText>{route.portError}</ErrorText>
+  if (route.portOpenTo === 'server') return <p>Port {route.port} at 127.0.0.1, on the server only</p>
+  if (route.portOpenTo === 'network') return <p>Port {route.port} at the address of the server, without a password</p>
+  return null
 }
 
 /** The addresses for serial tools and how many are connected. */

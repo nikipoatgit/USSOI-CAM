@@ -1,15 +1,16 @@
 /** @file Addresses of a STUN or TURN server as { host, kind }, where host may have a port. */
 
 /** The kinds of address an admin can choose, with their labels. */
-export const KINDS = { udp: 'TURN UDP', tcp: 'TURN TCP', tls: 'TURN TLS', stun: 'STUN' }
+export const KINDS = { any: 'TURN UDP/TCP', udp: 'TURN UDP', tcp: 'TURN TCP', tls: 'TURN TLS', stun: 'STUN' }
 /** The most addresses for one added server. */
 export const MAX_ADDRESSES = 10
 
-const URLS = { udp: (h) => `turn:${h}?transport=udp`, tcp: (h) => `turn:${h}?transport=tcp`, tls: (h) => `turns:${h}?transport=tcp`, stun: (h) => `stun:${h}` }
+/** Without a transport the server offers both, and WebRTC chooses. */
+const URLS = { any: (h) => `turn:${h}`, udp: (h) => `turn:${h}?transport=udp`, tcp: (h) => `turn:${h}?transport=tcp`, tls: (h) => `turns:${h}?transport=tcp`, stun: (h) => `stun:${h}` }
 /**
  * The STUN or TURN URL of an address.
  * @param {{host: string, kind: string}} address `kind` is a key of KINDS
- * @returns {string} for example `turn:example.org:3478?transport=udp`
+ * @returns {string} for example `turn:example.org:3478`
  */
 export const urlOf = ({ host, kind }) => URLS[kind](host.trim())
 
@@ -26,5 +27,6 @@ export function describe(url) {
   if (!match) return url // the config file is checked less strictly
   const [, scheme, host, transport] = match
   if (isStun(url)) return `${host} STUN`
-  return `${host} TURN ${scheme === 'turns' ? 'TLS' : (transport ?? 'udp').toUpperCase()}`
+  if (scheme === 'turns') return `${host} TURN TLS`
+  return `${host} TURN ${transport ? transport.toUpperCase() : 'UDP/TCP'}`
 }

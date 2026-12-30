@@ -28,7 +28,7 @@ http.port=8080
 #tls.key=/etc/letsencrypt/live/gs.example.com/privkey.pem
 #tls.redirectHttp=true
 # coturn on the same VPS, for networks where a direct path fails. Same value as coturn's static-auth-secret.
-#ice.turn.urls=turn:gs.example.com:3478?transport=udp
+#ice.turn.urls=turn:gs.example.com:3478
 #ice.turn.secret=
 
 # ---- Cloudflare tunnel, or another proxy on this machine ----

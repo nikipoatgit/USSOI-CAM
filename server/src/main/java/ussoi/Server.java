@@ -53,7 +53,10 @@ import ussoi.lan.LanAddresses;
 import ussoi.lan.LanAnnouncer;
 import ussoi.relay.RelayRegistry;
 import ussoi.shell.Shell;
+import ussoi.tunnel.ToolPorts;
 import ussoi.tunnel.TunnelRegistry;
+import ussoi.tunnel.UdpConnector;
+import ussoi.tunnel.WebRtcUdpConnector;
 import ussoi.ws.CloseCode;
 import ussoi.ws.LoginSocketRegistry;
 import ussoi.ws.SocketHandler;
@@ -95,6 +98,10 @@ public final class Server implements AutoCloseable {
     private final ChannelGroup connections = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
     /** Null when nothing is announced. */
     private LanAnnouncer lan;
+    /** Null before the start. */
+    private UdpConnector udp;
+    /** Null before the start. */
+    private ToolPorts toolPorts;
     private int httpPort;
     private boolean closed;
 
@@ -120,7 +127,9 @@ public final class Server implements AutoCloseable {
         TelemetryLog telemetry = new TelemetryLog(db, settings);
         createFirstAdmin(users);
 
-        TunnelRegistry tunnels = new TunnelRegistry(loops, store);
+        udp = new WebRtcUdpConnector();
+        TunnelRegistry tunnels = new TunnelRegistry(loops, store, udp);
+        toolPorts = new ToolPorts(acceptor, loops, bindAddress(0).getAddress(), limit::accept, connections, store, tunnels);
         LoginSocketRegistry logins = new LoginSocketRegistry();
         RelayRegistry<Shell> shells = new RelayRegistry<>(loops, "Another shell was opened on this phone.",
                 (owner, loop, onEnd) -> new Shell(owner, loop, events, onEnd));
@@ -138,7 +147,7 @@ public final class Server implements AutoCloseable {
         Routes routes = new Routes(users);
         SealedRequests sealed = new SealedRequests(passwords);
         sealed.register(routes);
-        new UserApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
+        new UserApi(users, store, devices, tunnels, toolPorts, logins, passwords, events, sealed).register(routes);
         new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
         new DeviceLoginApi(store, passwords, events, sealed).register(routes);
         new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
@@ -161,6 +170,7 @@ public final class Server implements AutoCloseable {
         }
         httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, downloads, site,
                 config.proxy(), config.tlsRedirectHttp() ? tlsPort : 0));
+        toolPorts.openSaved();
         if (!config.tlsRedirectHttp()) openToLan();
     }
 
@@ -196,6 +206,7 @@ public final class Server implements AutoCloseable {
         closed = true;
         log.info("stopping");
         if (lan != null) lan.stop();
+        if (toolPorts != null) toolPorts.close();
         for (Channel channel : connections) {
             if (channel.pipeline().get(HttpServerCodec.class) == null && channel.parent() != null) {
                 SocketHandler.close(channel, CloseCode.GOING_AWAY, "server is stopping");
@@ -206,6 +217,7 @@ public final class Server implements AutoCloseable {
         connections.newCloseFuture().awaitUninterruptibly(CLOSE_WAIT_S, TimeUnit.SECONDS);
         acceptor.shutdownGracefully(0, 2, TimeUnit.SECONDS).awaitUninterruptibly();
         loops.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
+        if (udp != null) udp.close();
         fileReader.shutdown();
         passwords.close();
         db.close();
@@ -221,8 +233,7 @@ public final class Server implements AutoCloseable {
      * @throws IOException with a message for the user
      */
     private int listen(String scheme, int port, SslContext tls, HttpHandler.Shared shared) throws IOException {
-        InetSocketAddress address = new InetSocketAddress(config.httpBind(), port);
-        if (address.isUnresolved()) throw new IOException("http.bind is not a known address: " + config.httpBind());
+        InetSocketAddress address = bindAddress(port);
         ServerBootstrap bootstrap = new ServerBootstrap()
                 .group(acceptor, loops)
                 .channel(NioServerSocketChannel.class)
@@ -251,6 +262,12 @@ public final class Server implements AutoCloseable {
         int actual = ((InetSocketAddress) bound.channel().localAddress()).getPort();
         log.info("listening on {}://{}:{}", scheme, config.httpBind(), actual);
         return actual;
+    }
+
+    private InetSocketAddress bindAddress(int port) throws IOException {
+        InetSocketAddress address = new InetSocketAddress(config.httpBind(), port);
+        if (address.isUnresolved()) throw new IOException("http.bind is not a known address: " + config.httpBind());
+        return address;
     }
 
     private SslContext loadCertificate() throws IOException {

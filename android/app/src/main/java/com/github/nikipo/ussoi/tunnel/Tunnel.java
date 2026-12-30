@@ -11,7 +11,9 @@ import java.util.function.Consumer;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.Response;
+import ussoi.v1.TunnelPath;
 import ussoi.v1.TunnelState;
+import ussoi.v1.TunnelTransport;
 
 /**
  * One selected serial device: runs its state machine and answers the requests about it. Control thread only.
@@ -22,13 +24,16 @@ final class Tunnel {
 
     /** Makes the attempts. Tests use it to put in a fake serial device. */
     interface AttemptFactory {
-        /** @param previous the attempt before, which may still hold the device, or null */
-        TunnelAttempt create(TunnelAttempt previous, TunnelAttempt.Listener listener);
+        /**
+         * @param transport how the bytes shall travel to the server
+         * @param previous  the attempt before, which may still hold the device, or null
+         */
+        TunnelAttempt create(TunnelTransport transport, TunnelAttempt previous, TunnelAttempt.Listener listener);
     }
 
     /** Hears every change of state. */
     interface Listener {
-        /** @param error why the tunnel is retrying or failed; otherwise null */
+        /** Also called when the bytes take another path. @param error why it is retrying or failed; otherwise null */
         void onChanged(Tunnel tunnel, Error error);
     }
 
@@ -49,9 +54,17 @@ final class Tunnel {
     private Scheduler.Task retryTimer;
     /** Why the tunnel is retrying or failed; otherwise null. */
     private Error error;
+    /** The choice of the operator. */
+    private TunnelTransport transport;
+    /** The way the bytes of the current attempt take. */
+    private TunnelPath path = TunnelPath.TUNNEL_PATH_UNSPECIFIED;
+    /** True from the start of an attempt until it is closed. */
+    private boolean attemptRunning;
 
-    Tunnel(TunnelConfig config, Scheduler scheduler, AttemptFactory attempts, Listener listener) {
+    /** @param transport the choice until {@link #start} brings another one */
+    Tunnel(TunnelConfig config, TunnelTransport transport, Scheduler scheduler, AttemptFactory attempts, Listener listener) {
         this.config = config;
+        this.transport = transport;
         this.scheduler = scheduler;
         this.attempts = attempts;
         this.listener = listener;
@@ -60,12 +73,16 @@ final class Tunnel {
 
     /**
      * Opens the tunnel. Answers when the tunnel is open or the first try has failed, at the latest after
-     * {@link #ANSWER_LIMIT_MS}. After an error the tunnel may still be trying.
+     * {@link #ANSWER_LIMIT_MS}. After an error the tunnel may still be trying. An open tunnel connects again if the
+     * choice is another one.
      *
-     * @param reply gets exactly one answer
+     * @param wanted how the bytes shall travel; unspecified or unknown to use the last choice
+     * @param reply  gets exactly one answer
      */
-    void start(String requestId, Consumer<Response> reply) {
-        if (fsm.state() == TunnelFsm.State.OPEN) {
+    void start(String requestId, TunnelTransport wanted, Consumer<Response> reply) {
+        boolean other = isChoice(wanted) && wanted != transport;
+        if (other) transport = wanted;
+        if (fsm.state() == TunnelFsm.State.OPEN && !other) {
             reply.accept(Protocol.ok());
             return;
         }
@@ -80,7 +97,13 @@ final class Tunnel {
                     config.name + " is still connecting. Its state shows when it opens."));
         });
         waiting.add(once);
-        fsm.start(requestId);
+        if (other) fsm.restart(requestId);
+        else fsm.start(requestId);
+    }
+
+    /** False for unspecified, and for a choice that only a newer app knows. */
+    static boolean isChoice(TunnelTransport transport) {
+        return transport != TunnelTransport.TUNNEL_TRANSPORT_UNSPECIFIED && transport != TunnelTransport.UNRECOGNIZED;
     }
 
     /** Closes the tunnel. The device is released later: wait for {@link #lastAttempt}. */
@@ -88,14 +111,16 @@ final class Tunnel {
         fsm.stop(requestId);
     }
 
-    /** Starts again over the new network, if the tunnel is open or opening. */
+    /** Goes on over the new network, if the tunnel is open or opening. A single raw socket has to start again. */
     void networkChanged() {
+        if (attemptRunning && attempt.networkChanged()) return;
         fsm.networkChanged(Error.newBuilder().setCode(ErrorCode.ERROR_CODE_DEVICE_OFFLINE)
                 .setMessage("The phone changed network, so the tunnel reconnects. Data on the way may be lost.").build());
     }
 
-    /** Tries again at once instead of waiting, if the tunnel is retrying. */
+    /** The server is reachable: tries again at once instead of waiting. */
     void retryNow() {
+        if (attemptRunning) attempt.serverReachable();
         fsm.retryNow();
     }
 
@@ -115,7 +140,9 @@ final class Tunnel {
                 .setTunnelId(config.id)
                 .setName(config.name)
                 .setKind(config.kind)
-                .setPhase(phase());
+                .setPhase(phase())
+                .setTransport(transport);
+        if (fsm.state() == TunnelFsm.State.OPEN) state.setActivePath(path);
         if (error != null) state.setError(error);
         return state.build();
     }
@@ -144,14 +171,18 @@ final class Tunnel {
 
     /** Does the work for the state machine and brings the results of the attempts back to the control thread. */
     private final class Effects implements TunnelFsm.Effects {
-        private boolean attemptRunning;
-
         @Override
         public void open(int generation) {
-            attempt = attempts.create(attempt, new TunnelAttempt.Listener() {
+            path = TunnelPath.TUNNEL_PATH_UNSPECIFIED;
+            attempt = attempts.create(transport, attempt, new TunnelAttempt.Listener() {
                 @Override
                 public void onOpen() {
                     scheduler.post(() -> fsm.opened(generation));
+                }
+
+                @Override
+                public void onPath(TunnelPath next) {
+                    scheduler.post(() -> pathChanged(generation, next));
                 }
 
                 @Override
@@ -164,6 +195,12 @@ final class Tunnel {
             });
             attemptRunning = true;
             attempt.start();
+        }
+
+        private void pathChanged(int generation, TunnelPath next) {
+            if (!fsm.isCurrent(generation) || path == next) return;
+            path = next;
+            if (fsm.state() == TunnelFsm.State.OPEN) listener.onChanged(Tunnel.this, null);
         }
 
         @Override

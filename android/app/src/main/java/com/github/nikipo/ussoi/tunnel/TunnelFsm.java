@@ -61,6 +61,11 @@ final class TunnelFsm {
         return state;
     }
 
+    /** Whether this is the generation of the newest attempt, and that one has not ended. */
+    boolean isCurrent(int from) {
+        return from == generation;
+    }
+
     /** The request that last started or stopped the tunnel. */
     String requestId() {
         return requestId;
@@ -79,6 +84,13 @@ final class TunnelFsm {
         requestId = rid;
         backoff.reset();
         attempt("start requested");
+    }
+
+    /** Opens the tunnel in another way: ends a running attempt and starts a new one at once, from any state. */
+    void restart(String rid) {
+        requestId = rid;
+        backoff.reset();
+        attempt("another path chosen");
     }
 
     /**

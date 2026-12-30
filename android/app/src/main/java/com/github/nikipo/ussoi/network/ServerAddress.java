@@ -64,7 +64,16 @@ public final class ServerAddress {
                 .addQueryParameter("protocol", String.valueOf(Protocol.VERSION)).build();
     }
 
-    /** The socket for the serial bytes of one tunnel. */
+    /**
+     * The socket that is one path of a tunnel and carries packets.
+     *
+     * @param linkId names the connection to the serial device, for all its paths
+     */
+    public HttpUrl tunnelUrl(String tunnelId, String linkId) {
+        return tunnelUrl(tunnelId).newBuilder().addQueryParameter("linkId", linkId).build();
+    }
+
+    /** The socket for the raw serial bytes of one tunnel. */
     public HttpUrl tunnelUrl(String tunnelId) {
         return base.newBuilder().addPathSegments("ws/device/tunnel").addQueryParameter("tunnelId", tunnelId).build();
     }

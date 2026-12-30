@@ -109,12 +109,12 @@ class DeviceLogicTest {
     void everyChoiceGivesItsOwnServersAndNoOther() {
         IceServerProvider ice = new IceServerProvider(List.of("stun:s"), List.of("turn:c1", "turn:c2"), "secret", () -> 0);
         ice.setAdded(List.of(new TurnServerConfig(3, "Home", List.of("turn:h"), "joe", "fixed"), new TurnServerConfig(12, "Office", List.of("turn:o"), "", "other")));
-        assertEquals(List.of("stun:s", "turn:c1", "turn:c2", "turn:h", "turn:o"), urls(ice, "auto"));
+        assertEquals(List.of("stun:s", "turn:c1?transport=udp", "turn:c1?transport=tcp", "turn:c2?transport=udp", "turn:c2?transport=tcp", "turn:h?transport=udp", "turn:h?transport=tcp", "turn:o?transport=udp", "turn:o?transport=tcp"), urls(ice, "auto"));
         assertEquals(List.of("stun:s"), urls(ice, "none"));
-        assertEquals(List.of("stun:s", "turn:c1", "turn:c2"), urls(ice, "config"));
-        assertEquals(List.of("stun:s", "turn:h"), urls(ice, "3"));
-        assertEquals(List.of("stun:s", "turn:o"), urls(ice, "12"));
-        assertEquals(List.of("stun:s", "turn:h", "turn:o"), urls(ice, "12,3"));
+        assertEquals(List.of("stun:s", "turn:c1?transport=udp", "turn:c1?transport=tcp", "turn:c2?transport=udp", "turn:c2?transport=tcp"), urls(ice, "config"));
+        assertEquals(List.of("stun:s", "turn:h?transport=udp", "turn:h?transport=tcp"), urls(ice, "3"));
+        assertEquals(List.of("stun:s", "turn:o?transport=udp", "turn:o?transport=tcp"), urls(ice, "12"));
+        assertEquals(List.of("stun:s", "turn:h?transport=udp", "turn:h?transport=tcp", "turn:o?transport=udp", "turn:o?transport=tcp"), urls(ice, "12,3"));
         assertEquals("Config file + Home", ice.choose("3,config", "p").orElseThrow().name());
         assertTrue(ice.choose("3,99", "p").isEmpty(), "one of them was removed");
         assertEquals("joe", ice.choose("3", "p").orElseThrow().servers().get(1).getUsername());
@@ -128,7 +128,7 @@ class DeviceLogicTest {
                 ice.choices().stream().map(c -> c.getId() + "=" + c.getName()).toList());
         ice.setAdded(List.of(new TurnServerConfig(4, "Stun", List.of("stun:x", "stun:y"), "", ""), new TurnServerConfig(5, "Both", List.of("stun:z", "turn:z"), "joe", "fixed")));
         assertEquals(List.of("stun:s", "stun:x", "stun:y"), urls(ice, "none"));
-        assertEquals(List.of("stun:s", "stun:x", "stun:y", "stun:z", "turn:z"), urls(ice, "5"));
+        assertEquals(List.of("stun:s", "stun:x", "stun:y", "stun:z", "turn:z?transport=udp", "turn:z?transport=tcp"), urls(ice, "5"));
         assertEquals("", ice.choose("none", "p").orElseThrow().servers().get(1).getCredential());
         assertTrue(ice.choose("4", "p").isEmpty());
         assertEquals(2, ice.choices().size(), "STUN is no choice");
@@ -141,6 +141,21 @@ class DeviceLogicTest {
 
     private static List<String> urls(IceServerProvider ice, String choice) {
         return ice.choose(choice, "p").orElseThrow().servers().stream().flatMap(s -> s.getUrlsList().stream()).toList();
+    }
+
+    @Test
+    void anAddressThatNamesItsTransportStaysAsItIs() {
+        IceServerProvider ice = new IceServerProvider(List.of(), List.of("turn:a", "turn:a?transport=udp", "turns:a", "turn:b?transport=tcp"), "s", () -> 0);
+        assertEquals(List.of("turn:a?transport=udp", "turn:a?transport=tcp", "turns:a", "turn:b?transport=tcp"), urls(ice, "auto"));
+    }
+
+    @Test
+    void theServersOwnEndGetsPlainUdpServersWithTheirLogin() {
+        IceServerProvider ice = new IceServerProvider(List.of("stun:s", "stuns:t"), List.of(), "", () -> 0);
+        ice.setAdded(List.of(new TurnServerConfig(3, "Home", List.of("turn:h:3478?transport=udp", "turn:h?transport=tcp", "turns:h"), "a:b", "p@ s/+")));
+        assertEquals(List.of("stun:s", "turn:a%3Ab:p%40%20s%2F%2B@h:3478?transport=udp"),
+                IceServerProvider.forServer(ice.choose("auto", "p").orElseThrow()));
+        assertEquals(List.of("stun:s"), IceServerProvider.forServer(ice.choose("none", "p").orElseThrow()));
     }
 
     @Test

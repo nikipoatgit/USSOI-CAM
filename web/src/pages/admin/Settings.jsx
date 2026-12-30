@@ -165,7 +165,7 @@ function TypedServer(form) {
 }
 
 /** A new line in the list of addresses. */
-const NEW_ADDRESS = { host: '', kind: 'udp' }
+const NEW_ADDRESS = { host: '', kind: 'any' }
 
 /**
  * The addresses of one server, all with the same login.

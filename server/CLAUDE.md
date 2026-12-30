@@ -44,7 +44,7 @@ Java root: `src/main/java/ussoi/`
 | `device/DeviceSession` | One phone and its browsers: requests, pushes, signalling, stream owner |
 | `device/DeviceRegistry`, `CommandFormatter` | The live sessions; what a command asked for, in words for the log |
 | `device/DeviceLink`, `PendingRequests`, `IceServerProvider` | Online state machine, unanswered requests, the STUN and TURN servers of one stream with 12 h credentials |
-| `tunnel/` | Raw serial relay with its state machine and backpressure |
+| `tunnel/` | Serial relay with its state machine and backpressure. The phone's side is one raw WebSocket or a `PhoneLink`, whose `SwitchedStream` changes between UDP and WebSocket. `WebRtcUdpConnector` is the only class that knows libdatachannel. `ToolPorts` opens the plain TCP and UDP ports for programs, `TcpTool` and `UdpTool` handle them |
 | `relay/` | `Relay` joins a socket of a phone to one of an admin, with backpressure; `RelayRegistry` keeps those of one kind, one per phone, ids used once; `RelaySocket` is an end of one, or of a download |
 | `shell/` | Remote shells: `Shell` (a relay), `ShellLineParser` (lines for the command log) |
 | `browse/` | Files, messages, notifications and contacts (the apps now have only files, the server still knows all): `BrowseSession` (a relay that saves what the phone answers), `BrowseGrantRegistry` (who gave the password), `Download` (from the socket of the phone to the HTTP answer), `DownloadRegistry` |
@@ -65,7 +65,8 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/rooms/list` | viewer | | Only rooms the user may enter: `[{roomKey, roomId, roomName, devices: [{deviceId, name, online, lastSeenAt, replacedByDeviceId?}]}]`. `replacedByDeviceId`, for admins only, is the newest entry of the same phone after the app was installed again |
 | `/api/rooms/create` * | admin | `roomId, roomName, password` | `{ok}`. ID and name must be new. |
 | `/api/rooms/delete` | admin | `roomKey` | `{ok}`, removes its devices too |
-| `/api/tunnels/list` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners}]`. The token is the caller's own |
+| `/api/tunnels/list` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners, portOpenTo, port, portError}]`. The token is the caller's own. `port` is 0 if there never was one |
+| `/api/tunnels/set-port` | admin | `deviceId, tunnelId, openTo` (`off`, `server`, `network`) | `{portOpenTo, port}`. The server chooses the number |
 | `/api/auth/device` * | open | see `../proto/README.md` | |
 | `/api/admin/users/list` | admin | | `[{userId, name, role, createdAt, allRooms, roomKeys}]` |
 | `/api/admin/users/create` * | admin | `userId, name, password, role, allRooms, roomKeys` | `{ok}`. The rooms must be given, except for admins, who always have all |
@@ -115,6 +116,8 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 - Each `DeviceSession`, `Tunnel`, `Relay` and `Download` belongs to one event loop. Their public methods only hand over to it with `loop.execute`, so their fields need no locks. Do not touch the fields from a callback of the database.
 - Peers live on other loops. `Peer.send`, `Peer.close` and `SocketHandler.close` may be called from any thread.
 - One thread `db` runs all SQL (`Database.call`). Two `crypto-` threads do PBKDF2 and decryption behind a queue of 64; when that is full the caller gets 503. Two `files-` threads read web files.
+- One thread `ports` opens and closes the TCP and UDP ports of tunnels, one after the other, because that blocks.
+- One thread `udp` creates and closes the UDP paths of tunnels. Sending happens on the loop of the tunnel; events of the native library come on its own threads and are handed to that loop.
 - One thread `lan` does all mDNS work, because JmDNS blocks for seconds. The goodbye runs while the server stops and may delay the exit by 3 s at most.
 - Payloads are reference counted: `Tunnel.received`, `Relay.toPhone`, `Relay.toBrowser` and `Download.Receiver.write` take over one reference.
 - Stopping: sockets first, so the sessions can save their state, then the loops, the database last.
@@ -131,6 +134,9 @@ flowchart LR
 ## State machines
 - `DeviceLink`: `OFFLINE -> GREETING -> READY`. Online means the socket is open. Anything the phone sends before `DeviceHello` is ignored.
 - `Tunnel`: `IDLE, PHONE_ONLY, CONTROLLER_ONLY, LINKED`. If one side is slow the other is not read, so no byte is lost between phone and controller. Bytes from a controller are thrown away while no phone is there: a flight controller must not get old commands later. A slow listener is disconnected.
+- **The port of a tunnel has no login**, so it is off until an admin opens it. `TcpTool` refuses HTTP requests, because any web page can make a browser on the same computer send one. A TCP connection replaces the controller only with its first bytes, so that a port scan does not interrupt anybody. `http.bind` limits the choice `network`.
+- A `PhoneLink` counts as a connected phone while one of its paths works. It outlives its paths by 20 s, so that the bytes go on when one comes back. `SwitchedStream` is the same in the app: change both, and `../proto/README.md`, together.
+- The native library for UDP is added for the build system only. If it cannot be loaded, the server runs without UDP and says so in `ServerHello`.
 - Stream and recording states belong to the phone. The server stores and forwards them and never invents one.
 
 ## LAN announcement
@@ -173,9 +179,10 @@ JUnit 5 in `src/test/java`, about 10 s, no network or fixed port needed.
 
 | Test | Covers |
 |---|---|
-| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, rooms of a user, logs, restart, tunnels, remote shell, browsing and downloads, ended logins, removed devices, foreign origins |
+| `ServerIntegrationTest` | A real server on a free port, not announced, with `TestSocket` clients: login rules, requests, signalling, TURN choice and its encryption, rooms of a user, logs, restart, tunnels and their TCP and UDP ports, remote shell, browsing and downloads, ended logins, removed devices, foreign origins |
 | `lan/LanTest` | Which addresses are announced, and when. It sends nothing |
 | `tunnel/TunnelTest` | Replacing, listeners, backpressure |
+| `tunnel/SwitchedStreamTest` | Changing paths without losing or doubling a byte |
 | `shell/ShellLineParserTest` | Typed keys to lines for the log |
 | `device/DeviceLogicTest`, `http/HttpLogicTest`, `auth/AuthTest`, `db/DatabaseTest`, `ConfigTest`, `InstalledAppTest` | One class at a time, without a server |
 

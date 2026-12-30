@@ -12,6 +12,8 @@ import com.github.nikipo.ussoi.BuildConfig;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.tunnel.TunnelConfig;
 
+import ussoi.v1.TunnelTransport;
+
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
@@ -41,6 +43,8 @@ public final class Settings {
     private static final String DEVICE_ID = "device_uuid";
     private static final String TUNNELS = "tunnels";
     private static final String OPEN_TUNNELS = "open_tunnels";
+    /** Followed by the id of a tunnel. The value is one of the words of {@link #transportName}. */
+    private static final String TUNNEL_TRANSPORT = "tunnel_transport_";
     private static final String KEEP_SCREEN_ON = "keep_screen_on";
     private static final String STAY_CONNECTED = "stay_connected";
     private static final String REMOTE_SHELL = "remote_shell";
@@ -310,6 +314,33 @@ public final class Settings {
 
     public void setOpenTunnels(Set<String> ids) {
         prefs.edit().putStringSet(OPEN_TUNNELS, new HashSet<>(ids)).apply();
+    }
+
+    /** How the bytes of a tunnel shall travel. Automatic until the operator chose something else. */
+    public TunnelTransport tunnelTransport(String tunnelId) {
+        String saved = prefs.getString(TUNNEL_TRANSPORT + tunnelId, "");
+        for (TunnelTransport transport : TunnelTransport.values()) {
+            if (transportName(transport).equals(saved)) return transport;
+        }
+        return TunnelTransport.TUNNEL_TRANSPORT_AUTO;
+    }
+
+    public void setTunnelTransport(String tunnelId, TunnelTransport transport) {
+        put(TUNNEL_TRANSPORT + tunnelId, transportName(transport));
+    }
+
+    /** Never change these words: phones have them stored. */
+    private static String transportName(TunnelTransport transport) {
+        switch (transport) {
+            case TUNNEL_TRANSPORT_WEBSOCKET:
+                return "websocket";
+            case TUNNEL_TRANSPORT_UDP:
+                return "udp";
+            case TUNNEL_TRANSPORT_UDP_TURN:
+                return "udp_turn";
+            default:
+                return "auto";
+        }
     }
 
     private void put(String key, String value) {

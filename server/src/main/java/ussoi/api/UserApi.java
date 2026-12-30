@@ -22,6 +22,7 @@ import ussoi.http.ClientInfo;
 import ussoi.http.Routes;
 import ussoi.http.SessionCookie;
 import ussoi.tunnel.Tunnel;
+import ussoi.tunnel.ToolPorts;
 import ussoi.tunnel.TunnelRegistry;
 import ussoi.ws.LoginSocketRegistry;
 
@@ -29,6 +30,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * Login, and what a logged-in user sees outside a device page: rooms, phones and serial tunnels. Admins also add and
@@ -46,6 +48,7 @@ public final class UserApi {
     private final DeviceStore store;
     private final DeviceRegistry devices;
     private final TunnelRegistry tunnels;
+    private final ToolPorts toolPorts;
     private final LoginSocketRegistry logins;
     private final Passwords passwords;
     private final EventLog events;
@@ -53,11 +56,12 @@ public final class UserApi {
     private final RateLimiter loginLimit = new RateLimiter(10, 5 * 60_000, System::currentTimeMillis);
 
     public UserApi(UserStore users, DeviceStore store, DeviceRegistry devices, TunnelRegistry tunnels,
-                   LoginSocketRegistry logins, Passwords passwords, EventLog events, SealedRequests sealed) {
+                   ToolPorts toolPorts, LoginSocketRegistry logins, Passwords passwords, EventLog events, SealedRequests sealed) {
         this.users = users;
         this.store = store;
         this.devices = devices;
         this.tunnels = tunnels;
+        this.toolPorts = toolPorts;
         this.logins = logins;
         this.passwords = passwords;
         this.events = events;
@@ -73,6 +77,7 @@ public final class UserApi {
         routes.secured("/api/rooms/create", Role.ADMIN, sealed.opened("/api/rooms/create", this::createRoom));
         routes.secured("/api/rooms/delete", Role.ADMIN, this::deleteRoom);
         routes.secured("/api/tunnels/list", Role.OPERATOR, this::listTunnels);
+        routes.secured("/api/tunnels/set-port", Role.ADMIN, this::setPort);
     }
 
     /**
@@ -201,11 +206,37 @@ public final class UserApi {
             for (DeviceStore.TunnelAccess access : rows) {
                 DeviceStore.TunnelRow row = access.tunnel();
                 Tunnel.Usage usage = tunnels.usage(row);
+                ToolPorts.State port = toolPorts.state(row);
                 result.addObject().put("tunnelId", row.tunnelId()).put("name", row.name()).put("token", access.token())
                         .put("phoneConnected", usage.phoneConnected()).put("controllers", usage.controllers())
-                        .put("listeners", usage.listeners());
+                        .put("listeners", usage.listeners()).put("portOpenTo", port.openTo().word())
+                        .put("port", port.number()).put("portError", port.error());
             }
             return ApiResponse.of(result);
+        });
+    }
+
+    /** Opens or closes the TCP and UDP port of a tunnel. The server chooses the number. */
+    private CompletableFuture<ApiResponse> setPort(ApiRequest request) {
+        String deviceId = request.text("deviceId", ApiRequest.MAX_NAME);
+        String tunnelId = request.text("tunnelId", ApiRequest.MAX_NAME);
+        ToolPorts.OpenTo openTo = ToolPorts.OpenTo.parse(request.text("openTo", 16))
+                .orElseThrow(() -> new ApiException(400, "A port can be open to off, server or network."));
+        return store.tunnels(deviceId, request.session().tokenHash()).thenCompose(rows -> {
+            DeviceStore.TunnelRow row = rows.stream().map(DeviceStore.TunnelAccess::tunnel)
+                    .filter(t -> t.tunnelId().equals(tunnelId)).findFirst()
+                    .orElseThrow(() -> new ApiException(404, "There is no such tunnel."));
+            return toolPorts.set(row, openTo);
+        }).handle((state, e) -> {
+            if (e != null) {
+                Throwable cause = e instanceof CompletionException ? e.getCause() : e;
+                if (cause instanceof ToolPorts.PortException) throw new ApiException(409, cause.getMessage());
+                throw e instanceof CompletionException c ? c : new CompletionException(e);
+            }
+            String what = "set the port of tunnel " + tunnelId + " to " + openTo.word();
+            log.info("user {} {} on {}", request.session().userId(), what, deviceId);
+            events.add(EventLog.Level.INFO, "tunnels", what, deviceId, request.session().userId(), null);
+            return ApiResponse.of(ApiResponse.object().put("portOpenTo", state.openTo().word()).put("port", state.number()));
         });
     }
 

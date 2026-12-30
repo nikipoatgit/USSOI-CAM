@@ -6,11 +6,14 @@ import org.slf4j.LoggerFactory;
 import ussoi.TextUtils;
 import ussoi.db.DeviceStore;
 import ussoi.db.DeviceStore.TunnelRow;
+import ussoi.v1.TunnelSignal;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -28,10 +31,44 @@ public final class TunnelRegistry {
     private final Map<Key, Tunnel> live = new ConcurrentHashMap<>();
     private final EventLoopGroup loops;
     private final DeviceStore store;
+    private final UdpConnector udp;
+    private volatile Consumer<String> onDeviceRemoved = deviceId -> { };
 
-    public TunnelRegistry(EventLoopGroup loops, DeviceStore store) {
+    /** @param udp stays open: the owner closes it after the sockets */
+    public TunnelRegistry(EventLoopGroup loops, DeviceStore store, UdpConnector udp) {
         this.loops = loops;
         this.store = store;
+        this.udp = udp;
+    }
+
+    /** True if the serial data of a phone can come over UDP. */
+    public boolean supportsUdp() {
+        return udp.available();
+    }
+
+    /**
+     * Opens a new UDP path for a tunnel. Does nothing if the tunnel is not valid.
+     *
+     * @param request the signal with which the phone asked
+     * @param iceServers for this side, see {@link UdpConnector#open}
+     * @param reply sends the offer, without ICE servers, and candidates to the phone. Called on any thread
+     */
+    public void openUdp(String deviceId, TunnelSignal request, List<String> iceServers, Consumer<TunnelSignal> reply) {
+        ensure(deviceId, request.getTunnelId()).whenComplete((row, e) -> {
+            if (e != null) log.warn("{}: cannot open a UDP path: {}", deviceId, e.getMessage());
+            else row.ifPresent(found -> tunnel(found).withLink(request.getLinkId(),
+                    link -> link.openUdp(request, udp, iceServers, reply)));
+        });
+    }
+
+    /** Passes an answer, a candidate or the end of a link to its tunnel. Ignored if there is no such link. */
+    public void signal(String deviceId, TunnelSignal signal) {
+        Tunnel tunnel = live.get(new Key(deviceId, signal.getTunnelId()));
+        if (tunnel == null) return;
+        tunnel.ifLink(signal.getLinkId(), link -> {
+            if (signal.hasLinkClosed()) link.end("closed by the phone");
+            else link.udpSignal(signal);
+        });
     }
 
     /** Gives the live tunnel and creates it if needed. A new one gets an event loop, which it keeps. */
@@ -75,8 +112,14 @@ public final class TunnelRegistry {
         for (Tunnel tunnel : live.values()) tunnel.closeUser(userId);
     }
 
+    /** Sets who else must know that a phone was removed. It gets the id of the phone, on any thread. */
+    void onDeviceRemoved(Consumer<String> listener) {
+        onDeviceRemoved = listener;
+    }
+
     /** Ends and forgets the tunnels of a phone that was removed. */
     public void removeDevice(String deviceId) {
+        onDeviceRemoved.accept(deviceId);
         live.forEach((key, tunnel) -> {
             if (key.deviceId.equals(deviceId) && live.remove(key, tunnel)) tunnel.deviceRemoved();
         });

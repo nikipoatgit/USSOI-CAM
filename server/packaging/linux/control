@@ -6,4 +6,5 @@ Priority: optional
 Architecture: APPLICATION_ARCH
 Description: APPLICATION_DESCRIPTION
 Depends: libc6, libgcc-s1, libstdc++6, zlib1g
+Recommends: libssl3, libzstd1
 Installed-Size: APPLICATION_INSTALLED_SIZE

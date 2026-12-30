@@ -30,7 +30,9 @@ import ussoi.v1.Response;
 import ussoi.v1.ServerHello;
 import ussoi.v1.StartStream;
 import ussoi.v1.StreamState;
+import ussoi.v1.TunnelSignal;
 import ussoi.v1.TunnelState;
+import ussoi.v1.TunnelTransport;
 import ussoi.ws.CloseCode;
 
 import java.security.GeneralSecurityException;
@@ -53,6 +55,8 @@ import java.util.concurrent.TimeUnit;
 public final class DeviceSession {
     /** How long the phone may take to answer a request. */
     private static final int REQUEST_TIMEOUT_S = 10;
+    /** Longest id of a tunnel link, in characters. */
+    private static final int MAX_LINK_ID = 64;
     /** Longest request id a browser may use, in characters. */
     private static final int MAX_REQUEST_ID = 64;
     /**
@@ -190,6 +194,7 @@ public final class DeviceSession {
                 case DEVICE_EVENT -> onEvent(envelope);
                 case SIGNAL -> onPhoneSignal(envelope);
                 case LINK_PROBE -> peer.send(envelope);
+                case TUNNEL_SIGNAL -> onTunnelSignal(peer, envelope.getTunnelSignal());
                 default -> log.warn("{}: phone may not send {}, ignored", deviceId, envelope.getBodyCase());
             }
         });
@@ -303,6 +308,42 @@ public final class DeviceSession {
                 asker.peer().send(answer.build());
             }
         }
+    }
+
+    /** Signals of a tunnel are for the server itself, which is the other end of its UDP path. */
+    private void onTunnelSignal(Peer peer, TunnelSignal signal) {
+        if (signal.getLinkId().isEmpty() || signal.getLinkId().length() > MAX_LINK_ID) return;
+        if (!signal.hasRequest()) {
+            tunnels.signal(deviceId, signal);
+            return;
+        }
+        try {
+            openUdpTunnel(peer, signal);
+        } catch (Refusal refusal) {
+            log.info("{}: no UDP path for tunnel {}: {}", deviceId, TextUtils.clean(signal.getTunnelId(), 64), refusal.code);
+            peer.send(envelope().setTunnelSignal(signal.toBuilder().setError(
+                    Error.newBuilder().setCode(refusal.code).setMessage(refusal.getMessage()))).build());
+        }
+    }
+
+    /** Chooses the ICE servers, lets the tunnel make an offer and sends both to the phone. */
+    private void openUdpTunnel(Peer peer, TunnelSignal request) throws Refusal {
+        TunnelTransport transport = request.getRequest().getTransport();
+        if (!tunnels.supportsUdp()) {
+            throw new Refusal(ErrorCode.ERROR_CODE_UNSUPPORTED, "This server cannot open tunnels over UDP.");
+        }
+        if (transport == TunnelTransport.TUNNEL_TRANSPORT_UDP_TURN && ice.choices().isEmpty()) {
+            throw new Refusal(ErrorCode.ERROR_CODE_NOT_FOUND, "There is no TURN server. An admin can add one.");
+        }
+        IceServerProvider.Choice choice = ice.choose(transport == TunnelTransport.TUNNEL_TRANSPORT_UDP
+                ? IceServerProvider.NONE : IceServerProvider.AUTO, "tunnel").orElseThrow();
+        ByteString sealed = seal(phoneKey, "ice for tunnel " + request.getLinkId() + " " + Integer.toUnsignedString(request.getPathNumber()),
+                choice, ErrorCode.ERROR_CODE_INTERNAL, "The phone sent no usable key. Restart the app on the phone.");
+        tunnels.openUdp(deviceId, request, IceServerProvider.forServer(choice), signal -> {
+            TunnelSignal.Builder forPhone = signal.toBuilder();
+            if (signal.hasOffer()) forPhone.getOfferBuilder().setSealedIceServers(sealed);
+            peer.send(envelope().setTunnelSignal(forPhone).build());
+        });
     }
 
     /** Passes signalling to the one browser it is meant for. */
@@ -548,13 +589,15 @@ public final class DeviceSession {
     }
 
     private void greetPhone() {
-        phone.send(envelope().setServerHello(ServerHello.newBuilder().setServerVersion(Version.SERVER)).build());
+        phone.send(envelope().setServerHello(ServerHello.newBuilder().setServerVersion(Version.SERVER)
+                .setSupportsUdpTunnels(tunnels.supportsUdp())).build());
     }
 
     /** Sends a full snapshot: role, peer id, TURN servers to choose from, and what is known of the phone. */
     private void greetBrowser(Browser browser) {
         ServerHello.Builder greeting = ServerHello.newBuilder()
                 .setServerVersion(Version.SERVER)
+                .setSupportsUdpTunnels(tunnels.supportsUdp())
                 // Viewers get no video, so they have nothing to choose.
                 .addAllTurnServers(browser.role().atLeast(Role.OPERATOR) ? ice.choices() : List.of())
                 .setPeerId(browser.peerId())
