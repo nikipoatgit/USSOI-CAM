@@ -20,7 +20,7 @@ import ussoi.v1.VideoConfig;
 /**
  * Takes camera frames through an off-screen texture and hands them on at the stream's size and rate, upright as the
  * sensor sees them. The sink runs on the relay's GL thread.
- * {@link WebRtcPath} always uses one. {@link H264UdpPath} needs it only when a recording shares the camera.
+ * For direct streams: {@link WebRtcPath} always uses one, {@link H264UdpPath} only when a recording shares the camera.
  */
 final class FrameRelay {
     private final CameraCatalog catalog;
@@ -58,13 +58,7 @@ final class FrameRelay {
      * Call it again for another camera. The surface stays the same, and the relay owns it.
      */
     Surface surfaceFor(CameraPlan plan) {
-        Matrix correction = new Matrix();
-        // The system turns texture frames to portrait and mirrors the front camera. Undo both.
-        correction.preTranslate(0.5f, 0.5f);
-        if (catalog.isFront(plan.cameraId)) correction.preScale(-1f, 1f);
-        correction.preRotate(-catalog.sensorOrientation(plan.cameraId));
-        correction.preTranslate(-0.5f, -0.5f);
-        sensorCorrection = correction;
+        sensorCorrection = SensorCorrection.of(catalog, plan.cameraId);
         texture.setTextureSize(plan.streamWidth, plan.streamHeight);
         texture.getSurfaceTexture().setDefaultBufferSize(plan.streamWidth, plan.streamHeight);
         return surface;

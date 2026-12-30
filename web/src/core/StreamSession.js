@@ -123,6 +123,7 @@ export class StreamSession {
    * @param {boolean} config.audio ignored in H264_UDP mode, which has no sound
    * @param {boolean} config.takeOver takes the stream from another operator. Admins only
    * @param {string} config.turnSelection the TURN choice, see proto/README.md
+   * @param {object} [config.view] cameras and layout of the picture, a `CameraView`. Only for a phone with several cameras
    */
   start(config) {
     if (this.#fire('START', `mode ${StreamMode[config.mode]}`)) this.#begin(config)
@@ -307,7 +308,7 @@ export class StreamSession {
   async #requestStart(attempt) {
     await this.cleanup
     if (!this.#current(attempt)) return
-    const { mode, video, audio, takeOver, turnSelection } = attempt.config
+    const { mode, video, audio, takeOver, turnSelection, view } = attempt.config
     const { publicKey, secretKey } = newKeyPair()
     let ok
     try {
@@ -318,6 +319,7 @@ export class StreamSession {
         takeOver,
         turnSelection,
         icePublicKey: publicKey,
+        ...(view && { view }),
       })
     } catch (error) {
       attempt.phoneActive = error.code === ErrorCode.TIMEOUT
@@ -466,7 +468,10 @@ export class StreamSession {
     if (!this.linkUp || !this.online || !attempt?.restart || !this.#in(Session.LIVE, Session.RECOVERING)) return
     if (!this.#phoneFree()) return
     this.#release(attempt)
-    if (this.#fire('RESTART', 'the phone is free again')) this.#begin({ ...attempt.config, video: attempt.live?.video ?? attempt.config.video, takeOver: false }, attempt.wanted ?? attempt.live, attempt.retryUntil || Date.now() + RETRY_LIMIT_MS)
+    if (!this.#fire('RESTART', 'the phone is free again')) return
+    const { config, live } = attempt
+    const next = { ...config, video: live?.video ?? config.video, view: live?.view ?? config.view, takeOver: false }
+    this.#begin(next, attempt.wanted ?? live, attempt.retryUntil || Date.now() + RETRY_LIMIT_MS)
   }
 
   // ---- Leaving ----

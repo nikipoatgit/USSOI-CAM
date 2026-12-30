@@ -68,12 +68,23 @@ public class CameraPlanTest {
     }
 
     @Test
+    public void aStreamThatTakesAnyRateNeverStopsARecording() throws MediaException {
+        VideoConfig stream = video("0", 720, 60);
+        assertEquals(stream, CameraPlan.streamBeside(stream, null, caps));
+        for (VideoConfig recording : List.of(video("0", 1080, 15), video("0", 720, 60), video("0", 1080, 240))) {
+            CameraPlan plan = CameraPlan.resolve(CameraPlan.streamBeside(stream, recording, caps), recording, caps);
+            assertEquals(recording.getFps(), plan.fps);
+        }
+    }
+
+    @Test
     public void camerasGetNamesForPeople() {
-        assertEquals(List.of("Back", "Front", "Back wide", "Back telephoto", "Back telephoto 2", "External"),
+        assertEquals(List.of("Back", "Front", "Back wide", "Back telephoto", "Back telephoto 2", "USB", "USB 2"),
                 CameraLabels.label(List.of(
                         new CameraLabels.Lens("Back", 1.2), new CameraLabels.Lens("Front", 1.3),
                         new CameraLabels.Lens("Back", 1.8), new CameraLabels.Lens("Back", 0.5),
-                        new CameraLabels.Lens("Back", 0.3), new CameraLabels.Lens("External", 0))));
+                        new CameraLabels.Lens("Back", 0.3), new CameraLabels.Lens("USB", 0),
+                        new CameraLabels.Lens("USB", 0))));
     }
 
     @Test

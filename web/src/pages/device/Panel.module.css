@@ -14,9 +14,24 @@
 .log { display: flex; flex-direction: column; gap: 8px; }
 .log small { display: block; color: var(--text-muted); font-size: 13px; }
 
+.advanced { padding-top: 6px; border-top: 1px solid var(--line); }
+.advanced summary { display: flex; align-items: center; min-height: var(--control-height); color: var(--text-muted); cursor: pointer; }
+.advanced summary::before { content: '›'; width: 16px; }
+.advanced[open] summary::before { content: '⌄'; }
+.advanced summary:hover { color: var(--text-strong); }
+.advanced > * + * { margin-top: 12px; }
+.camera { display: flex; flex-direction: column; gap: 8px; }
+
 .address { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 
 .map { flex: 1 0 260px; border-radius: var(--radius); isolation: isolate; }
+
+/* The tab Recording must not need a second line, which would cost the video its height. */
+@media (max-width: 480px) {
+  .tabs.tabs { flex-wrap: nowrap; max-width: calc(100% + 10px); margin: 0 -5px; overflow-x: auto; }
+  .tabs button { flex: none; padding: 0 5px; font-size: 13px; }
+  .tabs button:focus-visible { outline-offset: -2px; }
+}
 
 @media (max-width: 900px) {
   .panel { flex: 0 1 45dvh; width: auto; padding: 14px 12px; border-left: 0; border-top: 1px solid var(--line); }

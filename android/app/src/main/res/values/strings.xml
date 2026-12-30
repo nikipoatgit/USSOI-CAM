@@ -35,6 +35,8 @@
     <string name="show">Show</string>
     <string name="hide">Hide</string>
     <string name="recording">Recording</string>
+    <string name="recording_camera">Recording, %1$s</string>
+    <string name="activity_waiting_for_camera">Waiting for camera</string>
     <string name="recording_since">Recording %1$s</string>
     <string name="video">Video</string>
     <string name="activity_off">Off</string>

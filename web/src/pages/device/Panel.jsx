@@ -6,13 +6,14 @@ import Details from './Details.jsx'
 import EventLog from './EventLog.jsx'
 import css from './Panel.module.css'
 import Network from './Network.jsx'
+import Recordings from './Recordings.jsx'
 import Settings from './Settings.jsx'
 import Tunnels from './Tunnels.jsx'
 
 const MapView = lazyPart(() => import('./MapView.jsx'))
 
-/** The tabs in their order, each with its component. */
-const TABS = { Settings, Network, Details, Tunnels, Log: EventLog, Map: Location }
+/** The tabs in their order, each with its component. Recording is only for a phone with several cameras. */
+const TABS = { Settings, Recording: Recordings, Network, Details, Tunnels, Log: EventLog, Map: Location }
 
 /**
  * The buttons that open a tab of the panel; pressing one again closes the panel. Tunnels also shows how many failed or
@@ -22,14 +23,15 @@ const TABS = { Settings, Network, Details, Tunnels, Log: EventLog, Map: Location
  * @param {?string} props.open name of the open tab, or null when the panel is closed
  * @param {function(?string): void} props.onOpen
  * @param {object[]} props.tunnels the tunnels in the phone's state
+ * @param {boolean} props.several whether the phone uses several cameras at once
  */
-export function PanelTabs({ open, onOpen, tunnels }) {
+export function PanelTabs({ open, onOpen, tunnels, several }) {
   const count = (phase) => tunnels.filter((tunnel) => tunnel.phase === phase).length
   const failed = count(Phase.FAILED)
   const running = count(Phase.OPEN)
   return (
-    <nav className={ui.tabs} aria-label="More">
-      {Object.keys(TABS).map((name) => (
+    <nav className={several ? `${ui.tabs} ${css.tabs}` : ui.tabs} aria-label="More">
+      {Object.keys(TABS).filter((name) => several || name !== 'Recording').map((name) => (
         <button
           key={name}
           type="button"
@@ -54,9 +56,11 @@ export function PanelTabs({ open, onOpen, tunnels }) {
  * @param {string} props.tab a name that PanelTabs gave to `onOpen`
  */
 export function Panel({ tab, ...parts }) {
+  if (tab === 'Recording' && !parts.choices.several) return null
   const Tab = TABS[tab]
+  // Each tab opens at its top. Phones with one camera keep the place, as in 3.0.0.
   return (
-    <aside id="panel" className={tab === 'Map' ? `${css.panel} ${css.wide}` : css.panel} aria-label={tab}>
+    <aside key={parts.choices.several ? tab : 'panel'} id="panel" className={tab === 'Map' ? `${css.panel} ${css.wide}` : css.panel} aria-label={tab}>
       <Tab {...parts} />
     </aside>
   )

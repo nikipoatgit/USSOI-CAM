@@ -61,6 +61,22 @@ Close codes: `4401` token not valid, log in again. `1000` a shell has ended, wit
 
 Heartbeat: phone sends WebSocket pings every 10 s. The server closes a phone socket silent for 25 s. Online means the control socket is open; it does not depend on telemetry. Telemetry is sent every 2 s; the phone skips a reading while older messages still wait for the network, so that a slow link carries the newest one.
 
+## Several cameras
+
+Experimental. Only a phone that sends `DeviceHello.multi_camera` knows these fields. A page or phone without them works as before, with one camera.
+
+- **View:** `CameraView` names the cameras of the picture, by place, and the layout. One camera fills the picture; several are joined on the phone into one picture. So there is always one stream, one encoder and one owner.
+- **Limits change:** `multi_camera` counts the USB cameras seen so far. When one more is plugged in, the phone sends `DeviceHello` again on the same connection, with the same `ice_public_key`.
+- **Not all cameras go together.** Built-in cameras can be open at the same time only within one set of `combinations`; without any, one at a time. A USB camera may be tried beside all others. A view or recording that does not fit is refused: `UNSUPPORTED` when its own cameras do not go together, `INVALID_STATE` when one does not go with a camera that records.
+- The size of the picture is `StreamState.video` and does not change until the stream stops. `update_stream` with a `view` changes cameras and layout at once, in both modes and without a new negotiation. `video.camera_id` is the first camera of the view.
+- The phone decides where each camera is and reports it in `StreamState.tiles`. Pages draw from it and never work it out themselves. A picture keeps its shape inside its tile, with black beside it.
+- A view with an unknown or repeated camera, with none, or with more than `max_view_cameras` is refused with `INVALID_ARGUMENT`. A disconnected camera is allowed; its tile says so.
+- High-speed sizes work only with one camera that offers them.
+- **Recording** does not depend on the view or the stream. Each camera writes its own file, in the size of its `CameraRecording`, which stays until it stops. `start_recording` starts all its cameras or none: `UNSUPPORTED` when they are more than `max_recordings` with those that run, `INVALID_STATE` when one already records.
+- `DeviceState.recording` sums up `camera_recordings` for older pages: active while one is, with the video of the first and the earliest start.
+- **Cameras come and go.** `DeviceState.camera_list` always has all cameras that were connected since the app started, with `disconnected` for those that are gone.
+- A phone that is hot or too slow first slows down small tiles, then the large one, and recordings last. `reduced_by_phone` says so.
+
 ## Weak links
 
 Video goes another way than control, but both share the phone's radio. So video has to give way:

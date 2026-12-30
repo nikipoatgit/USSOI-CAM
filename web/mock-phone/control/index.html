@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Mock phone</title>
+    <link rel="stylesheet" href="/control/control.css" />
+    <script type="module" src="/control/control.js"></script>
+  </head>
+  <body>
+    <h1>Mock phone</h1>
+    <p id="connection" role="status">Loading</p>
+    <h2>Cameras</h2>
+    <ul id="cameras"></ul>
+    <h2>Phone</h2>
+    <ul>
+      <li><span>Temperature</span><span class="choices" id="hot"></span></li>
+      <li><span>Link</span><span class="choices" id="link"></span></li>
+      <li><span>Connection to the server</span><button id="offline">Go offline for 10 s</button></li>
+    </ul>
+  </body>
+</html>

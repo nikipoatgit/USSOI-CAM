@@ -109,6 +109,33 @@ describe('StreamSession', () => {
     expect(updates).toEqual([1, 2].map(() => ({ paused: true, audioMuted: true, rotationDegrees: 90 })))
   })
 
+  it('starts again by itself with the view that was last live', async () => {
+    const view = (...cameraIds) => ({ cameraIds, layout: 2 })
+    session.start({ mode: StreamMode.H264_UDP, video, audio: false, takeOver: false, turnSelection: '7', view: view('0', 'usb-1') })
+    await flush()
+    peers[0].channel.readyState = 'open'
+    peers[0].become('connected')
+    peers[0].channel.onopen()
+    expect(state()).toBe(Session.LIVE)
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me', video, view: view('0', 'usb-1') })
+    session.deviceState({ phase: Phase.LIVE, ownerPeerId: 'me', video: { ...video, cameraId: 'usb-1' }, view: view('usb-1', '0') })
+    session.linkLost()
+    session.linkReady({ peerId: 'me2' })
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    expect(starts().map((start) => start.view)).toEqual([view('0', 'usb-1'), view('usb-1', '0')])
+  })
+
+  it('names no view to a phone with one camera at a time', async () => {
+    await live()
+    session.linkLost()
+    session.linkReady({ peerId: 'me2' })
+    session.deviceState({ phase: Phase.OFF, ownerPeerId: '' })
+    await flush()
+    expect(starts()).toHaveLength(2)
+    expect(starts().some((start) => 'view' in start)).toBe(false)
+  })
+
   it('sends no update after a restart when nothing was changed', async () => {
     await live()
     session.linkLost()

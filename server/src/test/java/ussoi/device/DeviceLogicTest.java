@@ -6,12 +6,18 @@ import ussoi.db.SettingsStore.TurnServerConfig;
 import ussoi.device.DeviceLink.Event;
 import ussoi.device.DeviceLink.State;
 import ussoi.device.PendingRequests.Pending;
+import ussoi.v1.CameraRecording;
+import ussoi.v1.CameraView;
 import ussoi.v1.GetDeviceInfo;
 import ussoi.v1.IceServer;
 import ussoi.v1.Request;
+import ussoi.v1.StartRecording;
 import ussoi.v1.StartStream;
+import ussoi.v1.StopRecording;
 import ussoi.v1.StreamMode;
+import ussoi.v1.UpdateStream;
 import ussoi.v1.VideoConfig;
+import ussoi.v1.ViewLayout;
 
 import java.util.List;
 import java.util.Locale;
@@ -168,6 +174,58 @@ class DeviceLogicTest {
     private static String describe(String choice, String name) {
         return CommandFormatter.describe(Request.newBuilder().setStartStream(StartStream.newBuilder().setTurnSelection(choice)
                 .setMode(StreamMode.STREAM_MODE_WEBRTC).setVideo(VideoConfig.newBuilder().setCameraId("0"))).build(), name);
+    }
+
+    private static String describe(Request.Builder request) {
+        return CommandFormatter.describe(request.build(), "");
+    }
+
+    private static VideoConfig video(String camera, int width, int height) {
+        return VideoConfig.newBuilder().setCameraId(camera).setWidth(width).setHeight(height).setFps(30).build();
+    }
+
+    private static CameraView view(ViewLayout layout, String... cameras) {
+        return CameraView.newBuilder().addAllCameraIds(List.of(cameras)).setLayout(layout).build();
+    }
+
+    private static String describeStart(CameraView view) {
+        return describe(Request.newBuilder().setStartStream(StartStream.newBuilder().setTurnSelection("auto")
+                .setMode(StreamMode.STREAM_MODE_WEBRTC).setVideo(video("0", 1280, 720)).setView(view)));
+    }
+
+    private static String describeUpdate(UpdateStream.Builder update) {
+        return describe(Request.newBuilder().setUpdateStream(update));
+    }
+
+    @Test
+    void theLogNamesTheCamerasOfAView() {
+        assertEquals("WebRTC, cameras 0 + usb-1, equal, 1280x720, 30 fps", describeStart(view(ViewLayout.VIEW_LAYOUT_UNSPECIFIED, "0", "usb-1")));
+        assertEquals("WebRTC, cameras 0 + 1 + usb-1, side by side, 1280x720, 30 fps", describeStart(view(ViewLayout.VIEW_LAYOUT_SIDE_BY_SIDE, "0", "1", "usb-1")));
+        assertEquals("WebRTC, camera 0, 1280x720, 30 fps", describeStart(view(ViewLayout.VIEW_LAYOUT_ONE_LARGE, "0")), "one camera has no layout");
+        assertEquals("WebRTC, no camera, 1280x720, 30 fps", describeStart(view(ViewLayout.VIEW_LAYOUT_EQUAL)));
+
+        assertEquals("cameras usb-1 + 0, one large", describeUpdate(UpdateStream.newBuilder().setView(view(ViewLayout.VIEW_LAYOUT_ONE_LARGE, "usb-1", "0"))));
+        assertEquals("camera usb-1", describeUpdate(UpdateStream.newBuilder().setCameraId("0").setView(view(ViewLayout.VIEW_LAYOUT_EQUAL, "usb-1"))));
+        assertEquals("cameras 0 + 1, unknown layout", describeUpdate(UpdateStream.newBuilder()
+                .setView(CameraView.newBuilder().addCameraIds("0").addCameraIds("1").setLayoutValue(99))));
+        assertEquals("pause, camera 1", describeUpdate(UpdateStream.newBuilder().setCameraId("1").setPaused(true)));
+    }
+
+    @Test
+    void theLogNamesTheRecordedCameras() {
+        VideoConfig back = video("0", 1920, 1080), usb = video("usb-1", 1280, 720).toBuilder().setBitrateBps(4_000_000).build();
+        String alone = describe(Request.newBuilder().setStartRecording(StartRecording.newBuilder().setVideo(back).setAudio(true)));
+        assertEquals("camera 0, 1920x1080, 30 fps, with sound", alone);
+        assertEquals(alone, describe(Request.newBuilder().setStartRecording(StartRecording.newBuilder().setVideo(usb)
+                .addCameras(CameraRecording.newBuilder().setVideo(back).setAudio(true)))), "the phone ignores the single camera");
+        assertEquals("camera 0, 1920x1080, 30 fps, with sound; camera usb-1, 1280x720, 30 fps, 4000 kbit/s",
+                describe(Request.newBuilder().setStartRecording(StartRecording.newBuilder()
+                        .addCameras(CameraRecording.newBuilder().setVideo(back).setAudio(true))
+                        .addCameras(CameraRecording.newBuilder().setVideo(usb)))));
+
+        assertEquals("", describe(Request.newBuilder().setStopRecording(StopRecording.getDefaultInstance())));
+        assertEquals("camera usb-1", describe(Request.newBuilder().setStopRecording(StopRecording.newBuilder().addCameraIds("usb-1"))));
+        assertEquals("cameras 0 + usb-1", describe(Request.newBuilder().setStopRecording(StopRecording.newBuilder().addCameraIds("0").addCameraIds("usb-1"))));
     }
 
     @Test

@@ -8,13 +8,16 @@ import org.webrtc.PeerConnection;
 import ussoi.v1.VideoConfig;
 
 /**
- * How one stream mode gets frames from the camera to the peer connection. Media thread only.
+ * How one stream mode gets frames from the cameras to the peer connection. Media thread only.
  * {@link StreamService} creates one for each stream. At the end it calls {@link #disconnect} and then
  * {@link #release}. The methods with an empty default are for events and settings that a mode may not have.
  */
 interface VideoPath {
+    /** The picture that joins several cameras, with an output for each. {@code null} for a direct stream. */
+    PictureComposer picture();
+
     /**
-     * Returns the output to attach to the camera engine. It asks for its surface on the camera thread.
+     * For a direct stream: returns the output to attach to its camera. It asks for its surface on the camera thread.
      * @param video what the camera must deliver. Another camera needs a new output
      */
     CameraEngine.Output cameraOutput(VideoConfig video);
@@ -47,6 +50,6 @@ interface VideoPath {
     /** Lets go of the peer connection, which closes next. The camera may still deliver frames. */
     void disconnect();
 
-    /** Frees the encoder and textures. Call it after the peer connection is closed and the camera is detached. */
+    /** Frees the encoder and textures. Call it after the peer connection is closed and all cameras are detached. */
     void release();
 }

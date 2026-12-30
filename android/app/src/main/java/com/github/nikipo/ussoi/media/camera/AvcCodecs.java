@@ -48,6 +48,13 @@ public final class AvcCodecs {
         return null;
     }
 
+    /** How many of the preferred encoders Android can run at the same time at best. Large videos may allow fewer. */
+    static synchronized int maxInstances() {
+        if (encoders().isEmpty()) return 0;
+        return encoders().get(0).info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                .getMaxSupportedInstances();
+    }
+
     private static List<Encoder> encoders() {
         if (encoders != null) return encoders;
         List<Encoder> hardware = new ArrayList<>();

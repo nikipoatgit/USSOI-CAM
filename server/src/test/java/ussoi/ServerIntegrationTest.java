@@ -843,6 +843,60 @@ class ServerIntegrationTest {
         assertEquals(ErrorCode.ERROR_CODE_DEVICE_OFFLINE, a.await(Envelope.BodyCase.RESPONSE).getResponse().getError().getCode());
     }
 
+    /** A camera with as many sizes as a phone with a long list has. */
+    private static Camera camera(String id, Camera.Kind kind, boolean disconnected) {
+        Camera.Builder camera = Camera.newBuilder().setCameraId(id).setLabel("Camera " + id).setKind(kind).setDisconnected(disconnected);
+        for (int i = 1; i <= 100; i++) camera.addSizes(VideoSize.newBuilder().setWidth(16 * i).setHeight(9 * i).addFps(30));
+        return camera.build();
+    }
+
+    @Test
+    void severalCamerasPassBothWaysUnchangedAndAreRemembered() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = socket("/ws/device/control?protocol=3", "Authorization", "Bearer " + token);
+        phone.await(Envelope.BodyCase.SERVER_HELLO);
+        TestSocket page = browser(addUser("op", "operator"));
+        page.await(Envelope.BodyCase.SERVER_HELLO);
+        DeviceHello hello = DeviceHello.newBuilder().setAppVersion("3.1.0")
+                .setMultiCamera(MultiCamera.newBuilder().setMaxViewCameras(4).setMaxRecordings(3)).build();
+        phone.send(Envelope.newBuilder().setDeviceHello(hello.toBuilder().setIcePublicKey(bytes(phoneKey))));
+        assertEquals(hello, page.await(Envelope.BodyCase.DEVICE_HELLO).getDeviceHello());
+
+        CameraView view = CameraView.newBuilder().addCameraIds("usb-1").addCameraIds("0").setLayout(ViewLayout.VIEW_LAYOUT_ONE_LARGE).build();
+        CameraRecording recording = CameraRecording.newBuilder().setAudio(true)
+                .setVideo(VideoConfig.newBuilder().setCameraId("0").setWidth(1920).setHeight(1080).setFps(30)).build();
+        page.send(request("1", request(start("none").setView(view))));
+        assertEquals(view, phone.await(Envelope.BodyCase.REQUEST).getRequest().getStartStream().getView());
+        List<Request> commands = List.of(
+                Request.newBuilder().setUpdateStream(UpdateStream.newBuilder().setView(view)).build(),
+                Request.newBuilder().setStartRecording(StartRecording.newBuilder().addCameras(recording)
+                        .addCameras(recording.toBuilder().setAudio(false))).build(),
+                Request.newBuilder().setStopRecording(StopRecording.newBuilder().addCameraIds("usb-1")).build());
+        for (Request command : commands) {
+            page.send(request("c" + commands.indexOf(command), command.toBuilder()));
+            assertEquals(command, phone.await(Envelope.BodyCase.REQUEST).getRequest());
+        }
+
+        CameraList.Builder cameras = CameraList.newBuilder().addCameras(camera("0", Camera.Kind.KIND_BUILT_IN, false));
+        for (int i = 1; i <= 8; i++) cameras.addCameras(camera("usb-" + i, Camera.Kind.KIND_USB, i == 1));
+        DeviceState state = DeviceState.newBuilder().setCameraList(cameras)
+                .addCameraRecordings(CameraRecordingState.newBuilder().setCameraId("0").setState(RecordingState.newBuilder().setPhase(RecordingState.Phase.PHASE_ON)))
+                .addCameraRecordings(CameraRecordingState.newBuilder().setCameraId("usb-1").setWaitingForCamera(true))
+                .setStream(StreamState.newBuilder().setView(view).setReducedByPhone(true)
+                        .addTiles(CameraTile.newBuilder().setCameraId("usb-1").setWidth(960).setHeight(720))
+                        .addTiles(CameraTile.newBuilder().setCameraId("0").setX(960).setWidth(320).setHeight(180))).build();
+        phone.send(Envelope.newBuilder().setDeviceState(state));
+        assertEquals(state, page.await(Envelope.BodyCase.DEVICE_STATE).getDeviceState());
+
+        phone.close();
+        assertFalse(page.await(Envelope.BodyCase.DEVICE_PRESENCE).getDevicePresence().getOnline());
+        server.close();
+        startServer();
+        ServerHello offline = browser(admin).await(Envelope.BodyCase.SERVER_HELLO).getServerHello();
+        assertEquals(hello, offline.getDeviceHello());
+        assertEquals(state, offline.getDeviceState());
+    }
+
     @Test
     void signalsPushesAndPeerDisconnected() throws Exception {
         TestSocket phone = phone(phoneToken());

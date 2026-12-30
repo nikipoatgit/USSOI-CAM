@@ -1,0 +1,15 @@
+.view { display: flex; align-items: center; gap: 8px; margin-left: 16px; }
+.view button:disabled { cursor: not-allowed; opacity: 0.45; }
+
+.menu { position: fixed; inset: auto; width: 280px; max-width: calc(100vw - 24px); padding: 10px 12px; background: var(--control); border: 0; border-radius: var(--radius); color: var(--text); overflow-y: auto; }
+.layouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 6px; }
+.layouts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 60px; padding: 8px 2px; background: none; border: 0; border-radius: var(--radius); color: var(--text-muted); font-size: 13px; cursor: pointer; }
+.layouts button:hover:not(:disabled) { color: var(--text-strong); }
+.layouts button[aria-pressed='true'] { background: var(--control-pressed); color: var(--text-strong); }
+/* Two beside each other, because the menu covers the picture that it changes. */
+.cameras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; overflow-wrap: anywhere; }
+.layouts svg { width: 36px; fill: currentColor; }
+
+@media (max-width: 900px) {
+  .view { margin-left: 0; }
+}

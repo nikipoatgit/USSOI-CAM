@@ -86,7 +86,7 @@ function Device({ deviceId }) {
         <Controls {...parts} listening={listening} setListening={setListening} />
         <div className={css.status}>
           <KeyValues telemetry={view.telemetry} atMs={view.telemetryAtMs} online={online} />
-          <PanelTabs open={tab} onOpen={setTab} tunnels={state?.tunnels ?? []} />
+          <PanelTabs open={tab} onOpen={setTab} tunnels={state?.tunnels ?? []} several={Boolean(choices.several)} />
         </div>
         {tab && <Panel tab={tab} {...parts} />}
       </main>

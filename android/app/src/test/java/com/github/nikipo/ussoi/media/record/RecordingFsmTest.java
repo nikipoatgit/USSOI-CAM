@@ -110,12 +110,51 @@ public class RecordingFsmTest {
 
     @Test
     public void shutdownFinalises() {
-        fsm.shutdown();
+        fsm.cancel("shutdown");
         expect(State.OFF);
         start();
         fsm.opened();
-        fsm.shutdown();
+        fsm.cancel("shutdown");
         fsm.closed(null);
         expect(State.OFF, "open", "start ok", "close");
+    }
+
+    @Test
+    public void aLostCameraIsWaitedFor() {
+        start();
+        fsm.opened();
+        fsm.cameraLost(STORAGE);
+        expect(State.WAITING, "open", "start ok", "close");
+        fsm.resume();
+        expect(State.WAITING);
+        fsm.closed(null);
+        fsm.resume();
+        expect(State.STARTING, "open");
+        fsm.cameraLost(STORAGE);
+        fsm.closed(null);
+        expect(State.WAITING, "close");
+        start();
+        expect(State.WAITING, "start INVALID_STATE");
+        stop();
+        expect(State.OFF, "stop ok");
+    }
+
+    @Test
+    public void aStopWhileTheFileOfALostCameraClosesWaitsForIt() {
+        start();
+        fsm.opened();
+        fsm.cameraLost(STORAGE);
+        stop();
+        expect(State.STOPPING, "open", "start ok", "close");
+        fsm.closed(null);
+        expect(State.OFF, "stop ok");
+    }
+
+    @Test
+    public void aCameraLostDuringTheFirstStartIsAFailure() {
+        start();
+        fsm.cameraLost(STORAGE);
+        fsm.closed(null);
+        expect(State.FAILED, "open", "start STORAGE_ERROR", "close");
     }
 }

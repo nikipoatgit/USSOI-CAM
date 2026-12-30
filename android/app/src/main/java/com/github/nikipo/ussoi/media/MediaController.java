@@ -3,8 +3,11 @@ package com.github.nikipo.ussoi.media;
 import java.util.List;
 
 import ussoi.v1.Camera;
+import ussoi.v1.CameraList;
+import ussoi.v1.CameraRecordingState;
 import ussoi.v1.DeviceEvent;
 import ussoi.v1.IceServer;
+import ussoi.v1.MultiCamera;
 import ussoi.v1.RecordingState;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
@@ -24,8 +27,20 @@ public interface MediaController {
         /** The stream changed. The state is a complete snapshot, not a difference. */
         void onStreamState(StreamState state);
 
-        /** The recording changed. The state is a complete snapshot, not a difference. */
-        void onRecordingState(RecordingState state);
+        /**
+         * The recordings changed. Both are complete snapshots, not a difference.
+         * @param sum all recordings as one
+         * @param cameras one for each camera. Empty on a phone that never has several cameras
+         */
+        void onRecordingState(RecordingState sum, List<CameraRecordingState> cameras);
+
+        /**
+         * The cameras were read for the first time, or one was plugged in or out. Not called on a phone that never has
+         * several cameras.
+         * @param cameras also those that are gone
+         * @param limits what the phone can do with them, as {@link #multiCamera}
+         */
+        void onCameraList(CameraList cameras, MultiCamera limits);
 
         /**
          * An SDP answer or ICE candidate that must reach a browser.
@@ -43,8 +58,11 @@ public interface MediaController {
         void send(Response response);
     }
 
-    /** Returns the cameras of this phone with the sizes and frame rates they support. */
+    /** Returns the connected cameras with the sizes and frame rates they support. */
     List<Camera> cameras();
+
+    /** Returns what this phone can do with several cameras, or {@code null} if it uses one only. */
+    MultiCamera multiCamera();
 
     /**
      * Starts a stream, or takes it over from another owner if the command says so.
@@ -56,7 +74,7 @@ public interface MediaController {
     void startStream(String requestId, String peerId, StartStream command, List<IceServer> iceServers, Reply reply);
 
     /**
-     * Handles stop/update stream and start/stop recording. Any other command is answered with {@code UNSUPPORTED}.
+     * Handles stop/update stream and start/stop recording, also of several cameras. Any other command is answered with {@code UNSUPPORTED}.
      * @param peerId the browser that asks. Only the owner may change or stop a running stream
      */
     void handle(String requestId, String peerId, Request request, Reply reply);
@@ -75,6 +93,6 @@ public interface MediaController {
      */
     void setVideoShare(int percent);
 
-    /** Stops everything and finalises any recording, then runs {@code done} on the control thread. */
+    /** Stops everything and finalises all recordings, then runs {@code done} on the control thread. */
     void shutdown(Runnable done);
 }

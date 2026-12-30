@@ -13,6 +13,8 @@ Take the APK from the [Releases page](https://github.com/nikipoatgit/USSOI-CAM/r
 2. Enter the **room** and **room password** that the administrator of the ground station gave you.
 3. Press **Start** and allow what Android asks for. When the state is *Online*, the phone appears in the browser. The operator starts video, recording and tunnels from there.
 
+The app shows each camera that records. *Waiting for camera* means that a USB camera was unplugged: its file is saved, and recording goes on in a new file when it is plugged in again.
+
 If the screen says that something **needs attention**, tap it. Each entry says what does not work without it. Recording needs a folder; the app puts `videos` and `log` in it.
 
 **Settings** has the name of this phone, the folder for recordings and the serial devices: use **Add USB** (plug it in first) or **Add Bluetooth** (pair it in Android's settings first). Press **Stop** before you change the name or a serial device.

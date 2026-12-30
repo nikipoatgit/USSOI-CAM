@@ -39,12 +39,18 @@ Load a part of a page later with `lazyPart` from `src/ui/lazyPart.js`, never wit
 | `src/core/roomAccess.js` | Which rooms a user may enter: the admin's choice as request fields, and in words |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
 | `src/core/videoSettings.js` | Valid camera, size and fps choices, saved per phone in localStorage |
+| `src/core/cameraView.js` | Phones with several cameras: which are shown and how. The operator's choice, fitted to the phone, and each change of it (arrows, layout, ticks, swap) as pure functions |
+| `src/core/ViewChanger.js` | Sends changes of the view one at a time and of fast ones only the newest; `wanted` until the phone reports it |
+| `src/core/pictureGeometry.js` | Where the phone's tiles are on the page, with black bars and rotation |
+| `src/core/cameraRecordings.js` | The recordings of several cameras as rows, summary and requests, and the default size |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
 | `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useLocationTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
 | `src/core/features.js` | `PERSONAL_DATA`: messages, notifications and contacts, off. Keep their code |
 | `src/pages/admin/data/` | "Files" of a phone, or "Data" with `PERSONAL_DATA`, which also adds the other tabs. `DeviceData.jsx` asks for the password, then loads `BrowseSession.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu. Each tab shows what the server saved first (`savedData.js`, `useBrowseList.js`), then what the phone has new; without the phone, or with its switch off, only what is saved |
-| `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Network (TURN servers of the stream), Details, Tunnels (with the path of the bytes to the server, only if phone and server can choose, and for admins the TCP and UDP port for programs), Log, Map |
-| `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera and bitrate apply at once while live |
+| `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Recording (only with several cameras), Network (TURN servers of the stream), Details, Tunnels (with the path of the bytes to the server, only if phone and server can choose, and for admins the TCP and UDP port for programs), Log, Map |
+| `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera, view and bitrate apply at once while live. `several` is null for a phone or mode with one camera, and then nothing of the next two rows is drawn |
+| `src/pages/device/CameraOverlay.jsx`, `CameraTiles.jsx`, `ViewControls.jsx` | Over the picture: arrows and name, or the tiles that change places by dragging or selecting. Below it: Slide, Grid and the Layout menu |
+| `src/pages/device/Recordings.jsx`, `recordings.js`, `RecordingControls.jsx` | The Recording tab, what it shares with the main page, and Record and Stop below the video |
 | `src/ui/` | Shared Button, Field, Check, State, ErrorText, TopBar with the account menu; `ApiForm`, the add, password and rooms forms: posts named inputs and `fixed`, sealed unless `send` says otherwise |
 | `src/ui/map.js` | The Leaflet map with its tiles, for the device page and the map history |
 | `src/hooks.js`, `src/RequireUser.jsx` | API polling while the tab is in view, removing after a question, signed-in user, role guard |
@@ -57,7 +63,7 @@ Both use `StateMachine.js`: a transition table, illegal events ignored and logge
   - All resources of one try live in an `attempt`, closed by `#release()`. Its `MediaConnection` calls nobody after `close()`; code that awaited something must check `#current(attempt)`.
   - Each try makes a new key pair, sends the public key and the operator's TURN choice with `start_stream`, and opens the ICE servers in the `Ok`. An automatic restart keeps the choice and gets new credentials. A removed server is never replaced by another choice; the server's error says so.
   - Stop waits for a pending `start_stream` before sending `stop_stream`.
-  - An automatic restart keeps what was changed live: camera and bitrate go into the new `start_stream`, and mute, pause and rotation follow as an `update_stream` as soon as the phone is live.
+  - An automatic restart keeps what was changed live: camera, view and bitrate go into the new `start_stream`, and mute, pause and rotation follow as an `update_stream` as soon as the phone is live.
   - If only the control link drops, the picture stays as long as the phone sends. When the link is back and the phone reports `OFF`, the same stream is started again.
   - The phone's state counts only while it is online. Before that the server sends the last one it knows, which may be old.
   - Lost media goes to `RECOVERING`. For 10 s it may come back by itself. Then, or as soon as the phone reports that it lost the path, the browser stops the old stream and starts it again, for up to 5 minutes, also when the phone was offline meanwhile. It does not after Stop, when somebody else took the stream, for an error that a new network cannot cure, or for a first start that failed.
@@ -74,7 +80,11 @@ The owner's rules are in `../CLAUDE.md`, "Look and feel". How they are kept here
 
 ## Rules
 - A room is known by its `roomKey`. `roomId` is only what people type on the phone, so show it but never use it to tell rooms apart.
-- The phone opens one camera for stream and recording, so both use the same choice; it cannot change while recording. A recording has the stream's size unless the operator sets its own.
+- A phone without `DeviceHello.multi_camera` (3.0.0) opens one camera for stream and recording, so both use the same choice; it cannot change while recording. A recording has the stream's size unless the operator sets its own. For these phones nothing on the page may change.
+- With `multi_camera`, except at a high frame rate: the view and the recordings do not depend on each other. Size, rate and bitrate of the settings mean the whole picture and offer the sizes of all cameras, because the picture keeps its size when the cameras change. Take the cameras from `camerasOf`, which knows those that were plugged in later, and ask `togetherRule` which of them can run together. A phone that runs one at a time has the arrows but no Slide, Grid and Layout, and its Record button records the camera in the picture.
+- Tiles, names and layout are drawn from `StreamState.view` and `tiles`, never from the click. What was asked for shows only as "Changing". Change the view through `choices.several.change`, so that fast clicks add up and send only the newest. While the phone is offline but its picture goes on, names are those it reported last, and no tiles are drawn, because nothing can be changed.
+- With several cameras no button of the page may lie on a tile, because it would take its taps, so Full screen is below the video. The line about the stream and the text for changing places share `.top` of `CameraOverlay`, so that they never cover each other.
+- A camera is *Unplugged* everywhere the operator reads it; *Disconnected* is only the connection of the page. The fields in the contract stay `disconnected`.
 - At a high frame rate the phone streams or records, not both: `Controls` stops one before it starts the other, and a `Hint` says so on hover.
 - Draw from `DeviceState`, never from what was clicked. Disabled buttons carry a `reason`.
 - Plain HTTP on a LAN is supported: do not use `crypto.randomUUID`, `navigator.clipboard` or other secure-context APIs. Only H264_UDP may need HTTPS, and it says so.

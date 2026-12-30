@@ -72,7 +72,9 @@ export function controlReasons({ link, online, role, peerId, state, session }) {
     editStream: !idle ? 'Stop the video to change this.' : null,
     updateStream: liveChange,
     updateWebrtc: webrtcChange,
-    // The phone opens one camera, for the stream and the recording together.
+    // For a phone with several cameras: before the start it is only a choice, later the phone must take it.
+    changeView: viewer ? general : (!idle && liveChange) || null,
+    // Other phones open one camera, for the stream and the recording together.
     changeCamera: (!idle && webrtcChange) || (recActive && 'The recording is using this camera.') || null,
     recording: recActive,
     startRecording: general || recBusy || (recPhase === RecPhase.ON && 'Already recording.') || null,

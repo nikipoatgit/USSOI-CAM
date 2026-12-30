@@ -9,21 +9,30 @@ import androidx.documentfile.provider.DocumentFile;
 
 import com.github.nikipo.ussoi.media.camera.CameraCatalog;
 import com.github.nikipo.ussoi.media.camera.CameraEngine;
+import com.github.nikipo.ussoi.media.camera.Cameras;
 import com.github.nikipo.ussoi.media.record.RecordingService;
+import com.github.nikipo.ussoi.media.stream.PhoneHeat;
 import com.github.nikipo.ussoi.media.stream.RtcRuntime;
 import com.github.nikipo.ussoi.media.stream.StreamService;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import ussoi.v1.Camera;
+import ussoi.v1.CameraList;
+import ussoi.v1.CameraRecordingState;
 import ussoi.v1.DeviceEvent;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.IceServer;
+import ussoi.v1.MultiCamera;
 import ussoi.v1.Ok;
 import ussoi.v1.RecordingState;
 import ussoi.v1.Request;
@@ -45,16 +54,19 @@ public final class DefaultMediaController implements MediaController {
     private final HandlerThread mediaThread = new HandlerThread("ussoi-media");
     private final Handler media;
     private final CameraCatalog catalog;
-    private final CameraEngine camera;
+    private final Cameras cameras;
     private final RtcRuntime rtc;
     private final StreamService stream;
     private final RecordingService recording;
+    private final PhoneHeat heat;
 
     // Media thread only.
     /** Not empty from the first {@link #shutdown} on. New requests are refused then. */
     private final List<Runnable> shutdownCallbacks = new ArrayList<>();
     /** The camera and WebRTC are released, and the media thread is ending. */
     private boolean released;
+    /** The cameras that recorded at the last report. */
+    private Set<String> recordingCameras = Collections.emptySet();
 
     /**
      * Starts the media thread and reads the camera list in the background.
@@ -71,16 +83,26 @@ public final class DefaultMediaController implements MediaController {
         media = new Handler(mediaThread.getLooper());
         catalog = new CameraCatalog(appContext);
         rtc = new RtcRuntime(appContext);
-        camera = new CameraEngine(appContext, catalog, media, this::onCameraFault);
-        stream = new StreamService(appContext, media, catalog, camera, rtc, this::recordingVideo, new StreamEvents());
-        recording = new RecordingService(appContext, media, catalog, camera, videosFolder, stream::activeVideo,
+        cameras = new Cameras(appContext, catalog, media, this::onCameraFault);
+        stream = new StreamService(appContext, media, catalog, cameras, rtc, this::recordingVideos, new StreamEvents());
+        recording = new RecordingService(appContext, media, catalog, cameras, videosFolder, stream::videoBeside,
                 new RecordingEvents());
-        media.post(catalog::cameras); // fills the cache before anybody waits for it
+        heat = new PhoneHeat(appContext, media, stream);
+        media.post(() -> {
+            reportCameras(); // also fills the cache before anybody waits for it
+            // Not on the caller's thread, which would wait here until the list is read.
+            catalog.watch(media, this::onCamerasChanged, stream::onCameraFree);
+        });
     }
 
     @Override
     public List<Camera> cameras() {
         return catalog.cameras();
+    }
+
+    @Override
+    public MultiCamera multiCamera() {
+        return catalog.multiCamera();
     }
 
     @Override
@@ -166,7 +188,7 @@ public final class DefaultMediaController implements MediaController {
                 recording.start(requestId, request.getStartRecording(), completion);
                 break;
             case STOP_RECORDING:
-                recording.stop(requestId, completion);
+                recording.stop(requestId, request.getStopRecording().getCameraIdsList(), completion);
                 break;
             default:
                 completion.done(MediaException.error(ErrorCode.ERROR_CODE_UNSUPPORTED,
@@ -175,14 +197,33 @@ public final class DefaultMediaController implements MediaController {
     }
 
     /** A method, because the stream service is created before the recording service it asks. */
-    private VideoConfig recordingVideo() {
-        return recording.activeVideo();
+    private Map<String, VideoConfig> recordingVideos() {
+        return recording.activeVideos();
     }
 
-    /** Tells the stream or the recording that the camera no longer delivers its video. */
-    private void onCameraFault(CameraEngine.Role role, Error error) {
-        if (role == CameraEngine.Role.STREAM) stream.onCameraFault(error);
-        else recording.onCameraFault(error);
+    /** Sends the camera list. Media thread, because reading it for the first time is slow. */
+    private void reportCameras() {
+        CameraList list = CameraList.newBuilder().addAllCameras(catalog.allCameras()).build();
+        MultiCamera limits = catalog.multiCamera();
+        if (limits != null) control.post(() -> listener.onCameraList(list, limits));
+    }
+
+    /** A camera was plugged in or out. The view and the recordings that miss it go on by themselves. */
+    private void onCamerasChanged() {
+        if (released) return;
+        reportCameras();
+        stream.refreshCameras();
+        recording.onCamerasChanged();
+    }
+
+    /** Tells the stream or the recording that a camera no longer delivers its video. */
+    private void onCameraFault(CameraEngine.Output output, CameraEngine.Role role, Error error, boolean unplugged) {
+        if (role == CameraEngine.Role.RECORDING) {
+            recording.onCameraFault(output, error, unplugged);
+            return;
+        }
+        stream.onCameraFault(output, error);
+        if (unplugged) stream.refreshCameras(); // it may be back already
     }
 
     /** Posted, so the state machine that just became idle first finishes its own work. */
@@ -194,7 +235,9 @@ public final class DefaultMediaController implements MediaController {
     private void finishShutdownWhenIdle() {
         if (released || !stream.isIdle() || !recording.isIdle()) return;
         released = true;
-        camera.release();
+        heat.close();
+        catalog.close();
+        cameras.release();
         rtc.release();
         for (Runnable done : shutdownCallbacks) control.post(done);
         mediaThread.quitSafely();
@@ -236,13 +279,23 @@ public final class DefaultMediaController implements MediaController {
         public void onStreamFailed(Error error, String requestId) {
             emit(DeviceEvent.Level.LEVEL_ERROR, "stream", error.getMessage(), requestId);
         }
+
+        @Override
+        public void onCameraFailed(Error error, String requestId) {
+            emit(DeviceEvent.Level.LEVEL_WARN, "camera", error.getMessage(), requestId);
+        }
     }
 
     /** Passes what the recording reports to the control thread. */
     private final class RecordingEvents implements RecordingService.Listener {
         @Override
-        public void onRecordingState(RecordingState state) {
-            control.post(() -> listener.onRecordingState(state));
+        public void onRecordingState(RecordingState sum, List<CameraRecordingState> states) {
+            List<CameraRecordingState> shown = catalog.multiCamera() == null ? Collections.emptyList() : states;
+            control.post(() -> listener.onRecordingState(sum, shown));
+            Set<String> before = recordingCameras;
+            recordingCameras = new HashSet<>(recording.activeVideos().keySet());
+            if (!recordingCameras.containsAll(before)) stream.refreshCameras(); // a camera may be free again
+            else if (!before.containsAll(recordingCameras)) stream.renewCameraMessages();
             checkShutdown();
         }
 
@@ -252,8 +305,8 @@ public final class DefaultMediaController implements MediaController {
         }
 
         @Override
-        public void onRecordingSaved(String fileName, String requestId) {
-            emit(DeviceEvent.Level.LEVEL_INFO, "recording", "Saved " + fileName, requestId);
+        public void onRecordingNote(String message, String requestId) {
+            emit(DeviceEvent.Level.LEVEL_INFO, "recording", message, requestId);
         }
     }
 }

@@ -17,12 +17,15 @@ import com.github.nikipo.ussoi.storage.Settings;
 
 import java.util.Objects;
 
+import ussoi.v1.Camera;
+import ussoi.v1.CameraRecordingState;
+import ussoi.v1.DeviceState;
 import ussoi.v1.RecordingState;
 import ussoi.v1.StreamState;
 import ussoi.v1.TunnelState;
 
 /**
- * What the screen shows while the service runs: connection, server, recording, video, tunnels, and whether an admin
+ * What the screen shows while the service runs: connection, server, recordings, video, tunnels, and whether an admin
  * uses the remote shell or looks at files. {@link MainActivity} makes it and calls {@link #show} on every change.
  */
 final class StatusView {
@@ -53,7 +56,13 @@ final class StatusView {
         view.serverName.setText(named ? name : address);
         ScreenUtils.showOrHide(view.serverAddress, named ? address.replace("http://", "") : "");
         view.activities.removeAllViews();
-        addRecording(status.device.getRecording());
+        if (status.device.getCameraRecordingsCount() == 0) {
+            addRecording(context.getString(R.string.recording), status.device.getRecording(), false);
+        }
+        for (CameraRecordingState each : status.device.getCameraRecordingsList()) {
+            addRecording(context.getString(R.string.recording_camera, cameraName(status.device, each.getCameraId())),
+                    each.getState(), each.getWaitingForCamera());
+        }
         addVideo(status.device.getStream());
         for (TunnelState tunnel : status.device.getTunnelsList()) addTunnel(tunnel);
         if (status.device.getShellOpen()) add(context.getString(R.string.remote_shell), R.string.tunnel_open, R.color.attention, "");
@@ -74,7 +83,15 @@ final class StatusView {
         }
     }
 
-    private void addRecording(RecordingState recording) {
+    private static String cameraName(DeviceState device, String cameraId) {
+        for (Camera camera : device.getCameraList().getCamerasList()) {
+            if (camera.getCameraId().equals(cameraId)) return camera.getLabel();
+        }
+        return cameraId;
+    }
+
+    /** @param waiting the camera was unplugged, and the recording goes on when it is back */
+    private void addRecording(String name, RecordingState recording, boolean waiting) {
         int text = R.string.activity_off;
         int color = PLAIN;
         switch (recording.getPhase()) {
@@ -82,8 +99,8 @@ final class StatusView {
                 text = R.string.activity_starting;
                 break;
             case PHASE_ON:
-                text = R.string.recording;
-                color = R.color.error;
+                text = waiting ? R.string.activity_waiting_for_camera : R.string.recording;
+                color = waiting ? R.color.attention : R.color.error;
                 break;
             case PHASE_STOPPING:
                 text = R.string.activity_saving;
@@ -94,9 +111,8 @@ final class StatusView {
                 break;
             default:
         }
-        RowActivityBinding row = add(context.getString(R.string.recording), text, color,
-                recording.getError().getMessage());
-        if (recording.getPhase() == RecordingState.Phase.PHASE_ON) showDuration(row, recording.getStartedAtMs());
+        RowActivityBinding row = add(name, text, color, recording.getError().getMessage());
+        if (recording.getPhase() == RecordingState.Phase.PHASE_ON && !waiting) showDuration(row, recording.getStartedAtMs());
     }
 
     /**

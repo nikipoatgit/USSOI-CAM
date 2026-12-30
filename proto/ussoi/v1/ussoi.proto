@@ -34,7 +34,17 @@ message DeviceHello {
   DeviceIdentity identity = 2;
   repeated Camera cameras = 3;
   bytes ice_public_key = 4;  // X-Wing public key for StartStream.sealed_ice_servers, new for each connection. The server keeps it to itself
+  MultiCamera multi_camera = 5;  // absent: this app uses one camera at a time and ignores CameraView
 }
+
+// What a phone can do with several cameras at once, see "Several cameras" in proto/README.md.
+// The phone sends DeviceHello again, with the same key, when this changes.
+message MultiCamera {
+  uint32 max_view_cameras = 1;  // in one picture
+  uint32 max_recordings = 2;    // at the same time
+  repeated CameraSet combinations = 3;  // built-in cameras that can be open together, also parts of a set. USB cameras fit beside any
+}
+message CameraSet { repeated string camera_ids = 1; }
 
 message ServerHello {
   reserved 2;
@@ -116,6 +126,19 @@ message StartStream {
   string turn_selection = 5;  // "auto", "none" or one or more TurnServer.id with commas between. Required
   bytes ice_public_key = 6;       // the browser's X-Wing public key for Ok.sealed_ice_servers, new for each start_stream
   bytes sealed_ice_servers = 7;    // server -> phone: IceServers for this stream. The server clears 5 and 6 and always sets 7 itself
+  CameraView view = 8;  // only with DeviceHello.multi_camera. video then is the size of the whole picture
+}
+
+// Which cameras the picture shows, and how. One camera fills the picture, whatever the layout.
+message CameraView {
+  repeated string camera_ids = 1;  // each once, by place: the first gets the largest one
+  ViewLayout layout = 2;           // unspecified = EQUAL
+}
+enum ViewLayout {
+  VIEW_LAYOUT_UNSPECIFIED = 0;
+  VIEW_LAYOUT_EQUAL = 1;         // all of one size
+  VIEW_LAYOUT_ONE_LARGE = 2;     // the first large, the others small beside it
+  VIEW_LAYOUT_SIDE_BY_SIDE = 3;  // the first two large beside each other, the others small below
 }
 message StopStream {}
 
@@ -126,14 +149,23 @@ message UpdateStream {
   optional bool paused = 3;
   optional string camera_id = 4;          // WEBRTC only
   optional uint32 rotation_degrees = 5;   // WEBRTC only: 0, 90, 180, 270
+  CameraView view = 6;  // both modes, only with DeviceHello.multi_camera. Goes before camera_id
 }
 
 message StartRecording {
   VideoConfig video = 1;
   bool audio = 2;
   StreamMode mode = 3;  // the operator's choice, only for the file name
+  // Only with DeviceHello.multi_camera. If set, 1 and 2 are ignored. All of them start, or none.
+  repeated CameraRecording cameras = 4;
 }
-message StopRecording {}
+message CameraRecording {
+  VideoConfig video = 1;
+  bool audio = 2;  // sound of the phone's microphone. At most one at a time has it
+}
+message StopRecording {
+  repeated string camera_ids = 1;  // empty = all
+}
 
 message StartTunnel {
   string tunnel_id = 1;
@@ -198,6 +230,17 @@ message DeviceState {
   repeated TunnelState tunnels = 3;
   bool shell_open = 4;  // an admin has a remote shell open
   bool browse_session_open = 5;  // an admin looks at files, messages, notifications or contacts, or downloads
+  // Only with DeviceHello.multi_camera:
+  CameraList camera_list = 6;    // goes before DeviceHello.cameras, because cameras come and go
+  repeated CameraRecordingState camera_recordings = 7;  // one for each camera that records, waits or failed. "recording" sums them up
+}
+
+message CameraList { repeated Camera cameras = 1; }
+
+message CameraRecordingState {
+  string camera_id = 1;
+  RecordingState state = 2;
+  bool waiting_for_camera = 3;  // unplugged while recording. Its file is closed, a new one starts when it is back
 }
 
 message StreamState {
@@ -221,6 +264,19 @@ message StreamState {
   // Set by the phone on a weak link, so that video gives way to control, telemetry and tunnels:
   uint32 link_bitrate_limit_bps = 9;  // video is held to this, 0 = not limited
   bool paused_by_link = 10;      // no video is sent until the link is better
+  // Only with DeviceHello.multi_camera:
+  CameraView view = 11;
+  repeated CameraTile tiles = 12;     // where each camera of the view is now, in the same order
+  bool reduced_by_phone = 13;         // the phone is hot or too slow, so small tiles get fewer pictures
+}
+
+// The place of one camera, in pixels of the picture of StreamState.video, before rotation_degrees.
+message CameraTile {
+  string camera_id = 1;
+  uint32 x = 2;
+  uint32 y = 3;
+  uint32 width = 4;
+  uint32 height = 5;
 }
 
 message RecordingState {
@@ -501,6 +557,14 @@ message Camera {
   string label = 2;                    // "Back", "Front", "Back wide"
   repeated VideoSize sizes = 3;
   repeated VideoSize high_speed_sizes = 4;
+  Kind kind = 5;           // unspecified = built in
+  bool disconnected = 6;   // was unplugged. It keeps its place in a view, and comes back by itself
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_BUILT_IN = 1;
+    KIND_USB = 2;
+  }
 }
 message VideoSize {
   uint32 width = 1;

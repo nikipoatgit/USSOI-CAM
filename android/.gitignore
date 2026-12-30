@@ -7,6 +7,8 @@
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
+/.idea/deploymentTargetSelector.xml
+/.idea/.name
 .DS_Store
 /build
 /captures
@@ -14,4 +16,9 @@
 .cxx
 local.properties
 
+# Built apps, logs and memory dumps
 /app/release/
+*.apk
+*.aab
+*.log
+*.hprof

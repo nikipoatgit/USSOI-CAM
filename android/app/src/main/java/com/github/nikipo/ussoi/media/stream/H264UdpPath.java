@@ -21,8 +21,9 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.VideoConfig;
 
 /**
- * H264_UDP mode: our own encoder, sent over the data channel the browser created. The camera writes straight into the
- * encoder until a recording needs it too; from then on frames come through a texture.
+ * H264_UDP mode: our own encoder, sent over the data channel the browser created. In a direct stream the camera writes
+ * straight into the encoder until a recording needs it too; from then on frames come through a texture. A joined
+ * picture is always drawn into the encoder.
  * Frames go from {@link AvcEncoder} on its own thread to {@link FrameSender} on the media thread.
  */
 final class H264UdpPath implements VideoPath, AvcEncoder.Output {
@@ -35,7 +36,7 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     private final Handler media;
     /** Called on the media thread when the encoder fails. Not called after {@link #release}. */
     private final Consumer<Error> onError;
-    /** Replaced once at most, on the camera thread. */
+    /** Replaced once at most, on the camera thread, and only in a direct stream. */
     private volatile AvcEncoder encoder;
     /** How many encoded frames may wait for the media thread, about 100 ms of video and at least 4. */
     private final int maxFramesInFlight;
@@ -45,7 +46,9 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     /** Written on the encoder's thread only: a frame was dropped since the last one that was queued. */
     private volatile boolean frameLost;
 
-    // Created on the camera thread, released on the media thread after the camera is detached.
+    /** {@code null} for a direct stream. */
+    private final PictureComposer picture;
+    // In a direct stream created on the camera thread. Released on the media thread after the camera is detached.
     private volatile FrameRelay relay;
     private volatile EncoderSink sink;
 
@@ -59,11 +62,12 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     /**
      * Starts the encoder at once.
      * @param video what to encode; the bitrate must be set
-     * @param onError gets a failure of the encoder, on the media thread
+     * @param joined whether the picture is joined from several cameras
+     * @param onError gets a failure of the encoder or the joined picture, on the media thread
      * @throws MediaException if the phone has no encoder for this video, or if it does not start
      */
-    H264UdpPath(RtcRuntime rtc, CameraCatalog catalog, Handler media, VideoConfig video, Consumer<Error> onError)
-            throws MediaException {
+    H264UdpPath(RtcRuntime rtc, CameraCatalog catalog, Handler media, VideoConfig video, boolean joined,
+                Consumer<Error> onError) throws MediaException {
         this.rtc = rtc;
         this.catalog = catalog;
         this.media = media;
@@ -73,6 +77,22 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
         maxFramesInFlight = Math.max(4, video.getFps() / 10);
         rtc.egl(); // created here, so the camera thread only reads it
         encoder = new AvcEncoder(video, this);
+        if (!joined) {
+            picture = null;
+            return;
+        }
+        sink = encoderSink();
+        try {
+            picture = new PictureComposer(catalog, rtc.egl(), video, sink, () -> onFailure(PictureComposer.FAILURE));
+        } catch (MediaException e) {
+            encoder.release();
+            throw e;
+        }
+    }
+
+    @Override
+    public PictureComposer picture() {
+        return picture;
     }
 
     @Override
@@ -93,11 +113,15 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
             encoder.release();
             encoder = new AvcEncoder(video.toBuilder().setBitrateBps(bitrateBps).build(), this);
             media.post(() -> encoder.setBitrate(bitrateBps)); // it may have changed meanwhile
-            sink = new EncoderSink(rtc.egl(), encoder.inputSurface(),
-                    () -> onEncoderError("The video could not be passed to the encoder."));
+            sink = encoderSink();
             relay = new FrameRelay(catalog, rtc.egl(), video, sink);
         }
         return relay.surfaceFor(plan);
+    }
+
+    private EncoderSink encoderSink() {
+        return new EncoderSink(rtc.egl(), encoder.inputSurface(),
+                () -> onEncoderError("The video could not be passed to the encoder."));
     }
 
     @Override
@@ -153,8 +177,12 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
 
     @Override
     public void onEncoderError(String message) {
+        onFailure(MediaException.error(ErrorCode.ERROR_CODE_ENCODER_ERROR, message));
+    }
+
+    private void onFailure(Error error) {
         media.post(() -> {
-            if (!released) onError.accept(MediaException.error(ErrorCode.ERROR_CODE_ENCODER_ERROR, message));
+            if (!released) onError.accept(error);
         });
     }
 
@@ -183,9 +211,10 @@ final class H264UdpPath implements VideoPath, AvcEncoder.Output {
     @Override
     public void release() {
         released = true;
-        // First, because a dead encoder can block the relay's GL thread until its input surface is gone.
+        // First, because a dead encoder can block the GL thread until its input surface is gone.
         encoder.release();
         if (relay != null) relay.release(sink::release);
+        if (picture != null) picture.release(sink::release);
     }
 
     /** The browser's data channel, as {@link FrameSender} sees it. */

@@ -1,7 +1,6 @@
 package com.github.nikipo.ussoi.media.camera;
 
 import android.annotation.SuppressLint;
-import android.content.Context;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession;
@@ -9,7 +8,6 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.os.Handler;
-import android.os.HandlerThread;
 import android.util.Range;
 import android.view.Surface;
 
@@ -30,11 +28,10 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.VideoConfig;
 
 /**
- * The only class that opens or configures a camera. Callers say which outputs they want and the engine
- * reconfigures, one change at a time. A change that fails is reported at once, because the server waits only 10 s,
- * and then rolled back, so it does not cost the other output its video.
- * Public methods may be called on any thread; the work runs on the engine's own thread. The camera is open only while
- * there is an output.
+ * Runs one camera, and is the only class that opens or configures one. {@link Cameras} has an engine for each camera,
+ * says which outputs it wants, and the engine reconfigures, one change at a time. A change that fails is reported at
+ * once, because the server waits only 10 s, and then rolled back, so it does not cost the other output its video.
+ * Everything runs on the camera thread, which all engines share. The camera is open only while there is an output.
  */
 public final class CameraEngine {
     private static final String COMPONENT = "camera";
@@ -45,9 +42,9 @@ public final class CameraEngine {
     public enum Role {STREAM, RECORDING}
 
     /** Hears about video that ends without a request. */
-    public interface FaultListener {
+    interface FaultListener {
         /** The output's video has ended and it is no longer attached. */
-        void onCameraFault(Role role, Error error);
+        void onCameraFault(Output output, Role role, Error error);
     }
 
     /** One consumer of camera frames. The stream and the recording each make their own. Use it for one attach only. */
@@ -67,6 +64,20 @@ public final class CameraEngine {
             this.direct = directWhenAlone;
         }
 
+        /** The camera this output belongs to. */
+        public final String cameraId() {
+            return video.getCameraId();
+        }
+
+        /**
+         * What this output wants while the camera also records.
+         *
+         * @param recording size and rate of the file, or {@code null} without one
+         */
+        protected VideoConfig videoBeside(VideoConfig recording) {
+            return video;
+        }
+
         /**
          * Gives the surface the camera writes to.
          * Runs on the camera thread, when the camera no longer writes to a surface of the other kind.
@@ -77,7 +88,7 @@ public final class CameraEngine {
         protected abstract Surface surface(CameraPlan plan, boolean direct) throws MediaException;
     }
 
-    /** One request to attach or detach. {@code output} is {@code null} for a detach. */
+    /** One request. {@code output} is {@code null} for a detach, and {@code role} too if the camera only opens. */
     private static final class Change {
         final Role role;
         final Output output;
@@ -94,6 +105,7 @@ public final class CameraEngine {
 
     /** One run of open, configure, start. Late camera callbacks of an older attempt are ignored. */
     private final class Attempt {
+        /** {@code null} to open the camera and no more. */
         final CameraPlan plan;
         final Map<Role, Output> outputs;
         final Completion completion;
@@ -129,14 +141,11 @@ public final class CameraEngine {
         }
     }
 
+    private final String cameraId;
     private final CameraManager manager;
     private final CameraCatalog catalog;
-    private final Handler callbackHandler;
-    private final FaultListener faults;
-    private final HandlerThread thread = new HandlerThread("ussoi-camera");
     private final Handler handler;
-
-    // Everything below belongs to the camera thread.
+    private final FaultListener faults;
     private final ArrayDeque<Change> changes = new ArrayDeque<>();
     /** The outputs of the last change that worked. */
     private Map<Role, Output> active = new EnumMap<>(Role.class);
@@ -148,14 +157,22 @@ public final class CameraEngine {
     private CameraCaptureSession session;
     private String requestId = "";
 
-    /** Completions and faults arrive on {@code callbackHandler}. */
-    public CameraEngine(Context context, CameraCatalog catalog, Handler callbackHandler, FaultListener faults) {
-        this.manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
+    /** @param handler of the camera thread, where completions and faults arrive too */
+    CameraEngine(String cameraId, CameraManager manager, CameraCatalog catalog, Handler handler,
+                 FaultListener faults) {
+        this.cameraId = cameraId;
+        this.manager = manager;
         this.catalog = catalog;
-        this.callbackHandler = callbackHandler;
+        this.handler = handler;
         this.faults = faults;
-        thread.start();
-        handler = new Handler(thread.getLooper());
+    }
+
+    /**
+     * Opens the camera without using it yet. An attach must follow, because nothing else closes it.
+     * Does nothing if it is open.
+     */
+    void open(String requestId, Completion completion) {
+        enqueue(new Change(null, null, requestId, completion));
     }
 
     /**
@@ -164,19 +181,13 @@ public final class CameraEngine {
      *
      * @param requestId the request behind it, for the log
      */
-    public void attach(Role role, Output output, String requestId, Completion completion) {
+    void attach(Role role, Output output, String requestId, Completion completion) {
         enqueue(new Change(role, output, requestId, completion));
     }
 
     /** Never fails: after completion the camera no longer uses the output's surface. */
-    public void detach(Role role, String requestId, Runnable done) {
+    void detach(Role role, String requestId, Runnable done) {
         enqueue(new Change(role, null, requestId, error -> done.run()));
-    }
-
-    /** Closes the camera and ends the thread. Nothing may be attached or detached afterwards. */
-    public void release() {
-        handler.post(this::closeDevice);
-        thread.quitSafely();
     }
 
     private void enqueue(Change change) {
@@ -192,6 +203,10 @@ public final class CameraEngine {
         changing = true;
         Change change = changes.remove();
         requestId = change.requestId;
+        if (change.role == null) {
+            openOnly(change);
+            return;
+        }
         Map<Role, Output> before = active;
         Map<Role, Output> after = new EnumMap<>(before);
         if (change.output != null) after.put(change.role, change.output);
@@ -206,6 +221,7 @@ public final class CameraEngine {
             plan = plan(after);
         } catch (MediaException e) {
             if (change.output == null) endAll(after, e.toProto());
+            else if (before.isEmpty()) closeDevice(); // it may have been opened for this output
             finishChange(change, e.toProto());
             return;
         }
@@ -217,10 +233,19 @@ public final class CameraEngine {
                 endAll(after, error);
                 finishChange(change, null);
             } else {
-                report(change, error);
+                change.completion.done(error);
                 rollBack(before);
             }
         });
+    }
+
+    private void openOnly(Change change) {
+        if (device != null) {
+            finishChange(change, null);
+            return;
+        }
+        begin(new Attempt(null, active, error -> finishChange(change, error)));
+        open(attempt);
     }
 
     /** Restores the outputs from before a failed attach. If that fails too, their owners get a fault. */
@@ -241,12 +266,8 @@ public final class CameraEngine {
     }
 
     private void finishChange(Change change, Error error) {
-        report(change, error);
+        change.completion.done(error);
         continueWithNext();
-    }
-
-    private void report(Change change, Error error) {
-        callbackHandler.post(() -> change.completion.done(error));
     }
 
     /** Every change must end here once, or all later ones wait forever. */
@@ -259,18 +280,16 @@ public final class CameraEngine {
     private void endAll(Map<Role, Output> outputs, Error error) {
         closeDevice();
         active = new EnumMap<>(Role.class);
-        for (Role role : outputs.keySet()) callbackHandler.post(() -> faults.onCameraFault(role, error));
+        outputs.forEach((role, output) -> faults.onCameraFault(output, role, error));
     }
 
     /** Null when nothing wants the camera. */
     private CameraPlan plan(Map<Role, Output> outputs) throws MediaException {
-        return outputs.isEmpty() ? null : CameraPlan.resolve(
-                video(outputs, Role.STREAM), video(outputs, Role.RECORDING), catalog);
-    }
-
-    private static VideoConfig video(Map<Role, Output> outputs, Role role) {
-        Output output = outputs.get(role);
-        return output == null ? null : output.video;
+        if (outputs.isEmpty()) return null;
+        Output stream = outputs.get(Role.STREAM);
+        Output file = outputs.get(Role.RECORDING);
+        VideoConfig recording = file == null ? null : file.video;
+        return CameraPlan.resolve(stream == null ? null : stream.videoBeside(recording), recording, catalog);
     }
 
     /**
@@ -291,18 +310,21 @@ public final class CameraEngine {
             if (stream.cameraHoldsEncoder) closeDevice();
             stream.direct = false;
         }
-        if (device != null && !device.getId().equals(plan.cameraId)) closeDevice();
 
-        attempt = new Attempt(plan, outputs, completion);
-        handler.postDelayed(attempt.timeout, CONFIGURE_TIMEOUT_MS);
+        begin(new Attempt(plan, outputs, completion));
         if (device != null) configure(attempt);
         else open(attempt);
+    }
+
+    private void begin(Attempt next) {
+        attempt = next;
+        handler.postDelayed(next.timeout, CONFIGURE_TIMEOUT_MS);
     }
 
     @SuppressLint("MissingPermission") // checked before a stream or recording starts
     private void open(Attempt opening) {
         try {
-            manager.openCamera(opening.plan.cameraId, new CameraDevice.StateCallback() {
+            manager.openCamera(cameraId, new CameraDevice.StateCallback() {
                 @Override
                 public void onOpened(@NonNull CameraDevice camera) {
                     if (!opening.isCurrent()) {
@@ -310,7 +332,8 @@ public final class CameraEngine {
                         return;
                     }
                     device = camera;
-                    configure(opening);
+                    if (opening.plan == null) opening.succeed();
+                    else configure(opening);
                 }
 
                 @Override
@@ -413,7 +436,8 @@ public final class CameraEngine {
         session = null;
     }
 
-    private void closeDevice() {
+    /** Closes the camera without telling the outputs. Outside of this class only for the end of everything. */
+    void closeDevice() {
         closeSession();
         if (device == null) return;
         device.close();
@@ -424,8 +448,9 @@ public final class CameraEngine {
     private static String openError(int error) {
         switch (error) {
             case CameraDevice.StateCallback.ERROR_CAMERA_IN_USE:
-            case CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE:
                 return "Another app is using the camera.";
+            case CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE:
+                return "Too many cameras are in use on this phone.";
             case CameraDevice.StateCallback.ERROR_CAMERA_DISABLED:
                 return "Android blocks the camera. Open the app on the phone once; if that does not help, "
                         + "check the camera setting of the phone.";

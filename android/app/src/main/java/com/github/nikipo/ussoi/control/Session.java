@@ -29,6 +29,8 @@ import java.util.function.Consumer;
 
 import okhttp3.OkHttpClient;
 import okio.ByteString;
+import ussoi.v1.CameraList;
+import ussoi.v1.CameraRecordingState;
 import ussoi.v1.DeviceEvent;
 import ussoi.v1.DeviceHello;
 import ussoi.v1.DeviceState;
@@ -36,6 +38,7 @@ import ussoi.v1.Envelope;
 import ussoi.v1.IceServer;
 import ussoi.v1.IceServers;
 import ussoi.v1.LinkProbe;
+import ussoi.v1.MultiCamera;
 import ussoi.v1.RecordingState;
 import ussoi.v1.Response;
 import ussoi.v1.Signal;
@@ -55,7 +58,7 @@ public final class Session {
         /** Called on the control thread. After STOPPED there are no more calls. */
         void onState(ConnectionFsm.State state, String reason);
 
-        /** Called on the control thread at the start and on every change of stream, recording or tunnels. */
+        /** Called on the control thread at the start and on every change of stream, recordings, cameras or tunnels. */
         void onDeviceState(DeviceState state);
     }
 
@@ -100,6 +103,8 @@ public final class Session {
     private ServerSocket socket;
     /** Opens the ICE servers that come over this connection. {@code null} while there is none. */
     private SealedBox.Key iceKeyPair;
+    /** What the last greeting said about several cameras. {@code null} if nothing. */
+    private MultiCamera sentLimits;
     private Scheduler.Task retryTimer;
     private Scheduler.Task telemetryTimer;
     private Scheduler.Task linkTimer;
@@ -276,11 +281,7 @@ public final class Session {
      */
     private void greetServer() {
         iceKeyPair = new SealedBox.Key();
-        outbox.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder()
-                .setAppVersion(BuildConfig.VERSION_NAME)
-                .setIdentity(DeviceDetails.identity(context))
-                .addAllCameras(media.cameras())
-                .setIcePublicKey(com.google.protobuf.ByteString.copyFrom(iceKeyPair.publicKey()))));
+        sendHello();
         outbox.send(Envelope.newBuilder().setDeviceState(state));
         outbox.sendKept();
         // The first reading always goes out, although the greeting may still be in the queue.
@@ -288,6 +289,18 @@ public final class Session {
         telemetryTimer = control.after(TELEMETRY_MS, this::sendTelemetry);
         congestion.connected();
         watchLink();
+    }
+
+    /** Says what this phone is and can do, with the key of this connection. Again when its limits for cameras change. */
+    private void sendHello() {
+        DeviceHello.Builder hello = DeviceHello.newBuilder()
+                .setAppVersion(BuildConfig.VERSION_NAME)
+                .setIdentity(DeviceDetails.identity(context))
+                .addAllCameras(media.cameras())
+                .setIcePublicKey(com.google.protobuf.ByteString.copyFrom(iceKeyPair.publicKey()));
+        sentLimits = media.multiCamera();
+        if (sentLimits != null) hello.setMultiCamera(sentLimits);
+        outbox.send(Envelope.newBuilder().setDeviceHello(hello));
     }
 
     /** Runs after the greeting of the server, which says what kind of tunnels it can take. */
@@ -381,7 +394,7 @@ public final class Session {
         });
     }
 
-    /** Whether a recording file is open or about to be. */
+    /** Whether a recording file is open or about to be, or waits for its camera. */
     private boolean isRecording() {
         RecordingState.Phase phase = state.getRecording().getPhase();
         return phase == RecordingState.Phase.PHASE_STARTING || phase == RecordingState.Phase.PHASE_ON
@@ -421,8 +434,15 @@ public final class Session {
         }
 
         @Override
-        public void onRecordingState(RecordingState recording) {
-            updateState(state.toBuilder().setRecording(recording).build());
+        public void onRecordingState(RecordingState sum, List<CameraRecordingState> cameras) {
+            updateState(state.toBuilder().setRecording(sum)
+                    .clearCameraRecordings().addAllCameraRecordings(cameras).build());
+        }
+
+        @Override
+        public void onCameraList(CameraList cameras, MultiCamera limits) {
+            if (iceKeyPair != null && !limits.equals(sentLimits)) sendHello();
+            updateState(state.toBuilder().setCameraList(cameras).build());
         }
 
         @Override

@@ -1,8 +1,9 @@
-import { DeviceEvent_Level as Level, Role } from '../gen/ussoi/v1/ussoi_pb.js'
+import { DeviceEvent_Level as Level, Role, StreamState_Phase as Phase } from '../gen/ussoi/v1/ussoi_pb.js'
 import { ControlClient, Link } from './ControlClient.js'
 import { log } from './log.js'
 import { noteServerVersion } from './release.js'
 import { StreamSession } from './StreamSession.js'
+import { ViewChanger } from './ViewChanger.js'
 
 /** Older events are dropped from the log. */
 const MAX_EVENTS = 300
@@ -39,6 +40,7 @@ export class DeviceModel {
       telemetryAtMs: 0, // when it arrived, by this computer's clock
       events: [], // the oldest first
       session: null, // StreamSession.snapshot()
+      wantedView: null, // the CameraView that was asked for and that the phone does not show yet
     }
     this.client = new ControlClient({
       url,
@@ -48,6 +50,10 @@ export class DeviceModel {
     })
     this.session = new StreamSession({ control: this.client, onChange: () => this.#sessionChanged() })
     this.view.session = this.session.snapshot()
+    this.viewChanger = new ViewChanger({
+      send: async (view) => (await this.command('Changing the cameras', 'updateStream', { view })) !== undefined,
+      onChange: () => this.#set({ wantedView: this.viewChanger.wanted }),
+    })
   }
 
   /**
@@ -91,6 +97,27 @@ export class DeviceModel {
     }
   }
 
+  /**
+   * Shows other cameras or another layout in the running stream. Fast calls send only the newest one. Until the phone
+   * shows it, it is `wantedView` in the snapshot. A failure is logged like that of a command.
+   * @param {{cameraIds: string[], layout: number}} view the fields of a `CameraView`
+   */
+  changeView(view) {
+    this.viewChanger.want(view)
+  }
+
+  /**
+   * Asks for memory, storage and cells without a word in the log, for a page that asks again and again.
+   * @returns {Promise<object | undefined>} the `DeviceInfo`, or undefined if it failed. Never rejects
+   */
+  async readDeviceInfo() {
+    try {
+      return await this.client.request('getDeviceInfo')
+    } catch {
+      return undefined
+    }
+  }
+
   #receive({ case: kind, value }) {
     switch (kind) {
       case 'serverHello':
@@ -107,14 +134,14 @@ export class DeviceModel {
         })
         this.session.phoneOnline(value.deviceOnline)
         // Without the phone this is only what the server remembers.
-        if (value.deviceOnline) this.session.deviceState(value.deviceState?.stream)
+        if (value.deviceOnline) this.#streamChanged(value.deviceState?.stream)
         break
       case 'deviceHello':
         this.#set({ deviceHello: value })
         break
       case 'deviceState':
         this.#set({ state: value })
-        this.session.deviceState(value.stream)
+        this.#streamChanged(value.stream)
         break
       case 'telemetry':
         this.#set({ telemetry: value, telemetryAtMs: Date.now() })
@@ -128,11 +155,19 @@ export class DeviceModel {
       case 'devicePresence':
         this.#set({ online: value.online })
         this.session.phoneOnline(value.online)
+        if (!value.online) this.viewChanger.clear()
         this.#note(value.online ? Level.INFO : Level.WARN, 'phone', value.online ? 'The phone is online.' : 'The phone went offline.')
         break
       default:
         log('warn', 'device', `unexpected message ${kind}`)
     }
+  }
+
+  /** Passes on the stream part of a phone that is online. */
+  #streamChanged(stream) {
+    this.session.deviceState(stream)
+    if (stream?.phase === Phase.LIVE) this.viewChanger.reported(stream.view)
+    else this.viewChanger.clear()
   }
 
   #linkChanged(link) {
@@ -142,7 +177,10 @@ export class DeviceModel {
       this.session.linkReady(this.view)
     }
     if (link === Link.ENDED) this.#note(Level.ERROR, 'control', this.client.endReason)
-    if (link === Link.WAITING_RETRY || link === Link.ENDED || link === Link.STOPPED) this.session.linkLost()
+    if (link === Link.WAITING_RETRY || link === Link.ENDED || link === Link.STOPPED) {
+      this.session.linkLost()
+      this.viewChanger.clear()
+    }
   }
 
   #sessionChanged() {

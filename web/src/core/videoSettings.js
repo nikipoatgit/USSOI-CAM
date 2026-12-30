@@ -84,7 +84,8 @@ export function fitVideo(cameras, wanted, rates) {
 
 /**
  * What a recording uses: the size of the stream, unless the operator chose its own.
- * The camera is always the stream's, because the phone opens only one.
+ * The camera is always the stream's, because the phone opens only one. Not for a phone with several cameras, see
+ * recordingVideoOf().
  * @param {object[]} cameras
  * @param {object} choices from loadChoices()
  * @param {object | null} stream the result of fitVideo() for the stream
@@ -120,7 +121,9 @@ const storageKey = (deviceId) => `ussoi.v3.video.${deviceId}`
  * The operator's choices for one phone, from localStorage. Defaults fill in what is missing or unreadable.
  * @param {string} deviceId
  * @returns {{mode: string, audio: boolean, turnSelection: string, stream: object, recordOwn: boolean, record: object,
- *   recordAudio: boolean}} not yet fitted to the phone, see fitMode() and fitVideo()
+ *   recordAudio: boolean, view?: object, recordings?: Object<string, object>, soundCamera?: string}} not yet fitted to
+ *   the phone, see fitMode() and fitVideo(). The last three are only there once they were chosen on a phone with several
+ *   cameras: for fitChoice(), recordingRows() and soundCameraOf()
  */
 export function loadChoices(deviceId) {
   const fallback = { mode: 'webrtc', audio: false, turnSelection: 'auto', stream: {}, recordOwn: false, record: {}, recordAudio: false }

@@ -26,29 +26,9 @@ import ussoi.v1.VideoConfig;
 /**
  * Writes one recording. Files can be slow, so everything runs on the recorder's own thread and results
  * go to the media thread. Long recordings continue in a new file before the 4 GB limit of MP4.
- * {@link RecordingService} makes one for each recording and calls {@link #prepare}, {@link #start} and {@link #finish}
- * in this order. {@code finish} must always be called, because it ends the thread.
+ * {@link RecordingService} makes one for each recording of a camera. {@link #finish} ends the thread.
  */
-final class Recorder {
-    /** What happens without a request. Called on the media thread. */
-    interface Listener {
-        /** The recorder stopped by itself. The caller must still call {@link #finish}. */
-        void onRecorderFault(Error error);
-
-        /**
-         * A file is complete. Long recordings report several.
-         *
-         * @param name the name asked for, without a folder
-         */
-        void onFileSaved(String name);
-    }
-
-    /** Receives the result of {@link #prepare} on the media thread. */
-    interface Prepared {
-        /** Exactly one argument is null. */
-        void done(Surface surface, Error error);
-    }
-
+final class Recorder implements RecordingFile {
     /** One file of the recording, open for writing. */
     private static final class Part {
         final DocumentFile document;
@@ -76,7 +56,7 @@ final class Recorder {
 
     private final Context context;
     private final Supplier<DocumentFile> folder;
-    private final String mode;
+    private final RecordingFileName name;
     private final VideoConfig video;
     private final boolean audio;
     private final Handler media;
@@ -98,14 +78,14 @@ final class Recorder {
      * Starts the thread, but opens nothing yet.
      *
      * @param folder the videos folder, or {@code null} from it if there is none; asked on the recorder thread
-     * @param mode   first word of the file name, from {@link RecordingFileName#mode}
+     * @param name   how the files are called
      * @param media  handler of the media thread, where all results go
      */
-    Recorder(Context context, Supplier<DocumentFile> folder, String mode, VideoConfig video, boolean audio,
+    Recorder(Context context, Supplier<DocumentFile> folder, RecordingFileName name, VideoConfig video, boolean audio,
              Handler media, Listener listener) {
         this.context = context;
         this.folder = folder;
-        this.mode = mode;
+        this.name = name;
         this.video = video;
         this.audio = audio;
         this.media = media;
@@ -114,8 +94,8 @@ final class Recorder {
         handler = new Handler(thread.getLooper());
     }
 
-    /** Creates the first file and sets up the encoder. The camera then writes to the surface in the result. */
-    void prepare(Prepared result) {
+    @Override
+    public void prepare(Prepared result) {
         handler.post(() -> {
             try {
                 part = createPart();
@@ -133,8 +113,8 @@ final class Recorder {
         });
     }
 
-    /** Starts writing. Call once the camera runs with the surface of {@link #prepare}. */
-    void start(Completion result) {
+    @Override
+    public void start(Completion result) {
         handler.post(() -> {
             Error error = null;
             try {
@@ -151,13 +131,8 @@ final class Recorder {
         });
     }
 
-    /**
-     * Completes the file and releases everything. Works in every state, also after a failed {@link #prepare}.
-     * Call once the camera no longer writes to the surface. The recorder cannot be used afterwards.
-     *
-     * @param result gets an error if the last file may be missing or damaged
-     */
-    void finish(Completion result) {
+    @Override
+    public void finish(Completion result) {
         handler.post(() -> {
             Error error = null;
             boolean complete = false;
@@ -254,12 +229,12 @@ final class Recorder {
             throw new MediaException(ErrorCode.ERROR_CODE_STORAGE_ERROR,
                     "The videos folder is not available. Choose the storage folder in the app again.");
         }
-        String name = RecordingFileName.of(mode, new Date(), video, ++partNumber);
+        String fileName = name.of(new Date(), video, ++partNumber);
         DocumentFile document = null;
         ParcelFileDescriptor descriptor = null;
         Exception cause = null;
         try {
-            document = parent.createFile("video/mp4", name);
+            document = parent.createFile("video/mp4", fileName);
             if (document != null) descriptor = context.getContentResolver().openFileDescriptor(document.getUri(), "rw");
         } catch (IOException | RuntimeException e) { // storage providers also throw SecurityException and others
             cause = e;
@@ -268,7 +243,7 @@ final class Recorder {
             if (document != null) document.delete();
             throw new MediaException(ErrorCode.ERROR_CODE_STORAGE_ERROR, "The video file could not be created.", cause);
         }
-        return new Part(document, descriptor, name);
+        return new Part(document, descriptor, fileName);
     }
 
     /**

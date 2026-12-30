@@ -21,6 +21,7 @@ import ussoi.v1.Envelope;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.GetDeviceInfo;
 import ussoi.v1.IceServer;
+import ussoi.v1.MultiCamera;
 import ussoi.v1.OpenBrowseSession;
 import ussoi.v1.OpenDownload;
 import ussoi.v1.OpenShell;
@@ -154,6 +155,11 @@ public class RequestRouterTest {
         @Override
         public List<Camera> cameras() {
             return Collections.emptyList();
+        }
+
+        @Override
+        public MultiCamera multiCamera() {
+            return null;
         }
 
         @Override

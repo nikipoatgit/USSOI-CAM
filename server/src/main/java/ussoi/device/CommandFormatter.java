@@ -1,13 +1,17 @@
 package ussoi.device;
 
+import ussoi.v1.CameraView;
 import ussoi.v1.Request;
+import ussoi.v1.StartRecording;
 import ussoi.v1.StreamMode;
 import ussoi.v1.TunnelTransport;
 import ussoi.v1.UpdateStream;
 import ussoi.v1.VideoConfig;
+import ussoi.v1.ViewLayout;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * What a command asked for, in a few words for the command log. {@link DeviceSession} uses it for every request it
@@ -26,16 +30,19 @@ final class CommandFormatter {
             case START_STREAM -> {
                 var start = request.getStartStream();
                 parts.add(mode(start.getMode()));
-                video(parts, start.getVideo());
+                if (start.hasView()) view(parts, start.getView());
+                else parts.add("camera " + start.getVideo().getCameraId());
+                quality(parts, start.getVideo());
                 if (start.getAudio()) parts.add("with sound");
                 if (start.getTakeOver()) parts.add("take over");
                 if (start.getTurnSelection().equals(IceServerProvider.NONE)) parts.add("no TURN");
                 else if (!turnName.isEmpty()) parts.add("TURN " + turnName);
             }
             case UPDATE_STREAM -> update(parts, request.getUpdateStream());
-            case START_RECORDING -> {
-                video(parts, request.getStartRecording().getVideo());
-                if (request.getStartRecording().getAudio()) parts.add("with sound");
+            case START_RECORDING -> parts.add(recordings(request.getStartRecording()));
+            case STOP_RECORDING -> {
+                List<String> ids = request.getStopRecording().getCameraIdsList();
+                if (!ids.isEmpty()) parts.add(cameras(ids));
             }
             case START_TUNNEL -> {
                 parts.add(request.getStartTunnel().getTunnelId());
@@ -62,9 +69,44 @@ final class CommandFormatter {
         return mode == StreamMode.STREAM_MODE_WEBRTC ? "WebRTC" : mode == StreamMode.STREAM_MODE_H264_UDP ? "H.264" : "unknown mode";
     }
 
-    /** Adds camera, size, frame rate and, unless it is automatic (0), the bitrate. */
-    private static void video(List<String> parts, VideoConfig video) {
+    /** Adds the cameras of a picture and, if there are several, how they are arranged. */
+    private static void view(List<String> parts, CameraView view) {
+        parts.add(cameras(view.getCameraIdsList()));
+        if (view.getCameraIdsCount() > 1) parts.add(layout(view.getLayout()));
+    }
+
+    /** Keeps the order, because the first camera of a view has the largest place. */
+    private static String cameras(List<String> ids) {
+        if (ids.isEmpty()) return "no camera";
+        return (ids.size() == 1 ? "camera " : "cameras ") + String.join(" + ", ids);
+    }
+
+    private static String layout(ViewLayout layout) {
+        return switch (layout) {
+            case VIEW_LAYOUT_UNSPECIFIED, VIEW_LAYOUT_EQUAL -> "equal";
+            case VIEW_LAYOUT_ONE_LARGE -> "one large";
+            case VIEW_LAYOUT_SIDE_BY_SIDE -> "side by side";
+            case UNRECOGNIZED -> "unknown layout";
+        };
+    }
+
+    /** Gives every camera with its own settings, with semicolons between the cameras. */
+    private static String recordings(StartRecording start) {
+        if (start.getCamerasCount() == 0) return recording(start.getVideo(), start.getAudio());
+        return start.getCamerasList().stream().map(c -> recording(c.getVideo(), c.getAudio()))
+                .collect(Collectors.joining("; "));
+    }
+
+    private static String recording(VideoConfig video, boolean audio) {
+        List<String> parts = new ArrayList<>();
         parts.add("camera " + video.getCameraId());
+        quality(parts, video);
+        if (audio) parts.add("with sound");
+        return String.join(", ", parts);
+    }
+
+    /** Adds size, frame rate and, unless it is automatic (0), the bitrate. */
+    private static void quality(List<String> parts, VideoConfig video) {
         parts.add(video.getWidth() + "x" + video.getHeight());
         parts.add(video.getFps() + " fps");
         if (video.getBitrateBps() != 0) parts.add(kbps(video.getBitrateBps()));
@@ -75,7 +117,8 @@ final class CommandFormatter {
         if (update.hasPaused()) parts.add(update.getPaused() ? "pause" : "resume");
         if (update.hasAudioMuted()) parts.add(update.getAudioMuted() ? "mute" : "unmute");
         if (update.hasRotationDegrees()) parts.add("rotate to " + update.getRotationDegrees());
-        if (update.hasCameraId()) parts.add("camera " + update.getCameraId());
+        if (update.hasView()) view(parts, update.getView());  // the phone then ignores camera_id
+        else if (update.hasCameraId()) parts.add("camera " + update.getCameraId());
         if (update.hasBitrateBps()) parts.add(update.getBitrateBps() == 0 ? "automatic bitrate" : kbps(update.getBitrateBps()));
     }
 

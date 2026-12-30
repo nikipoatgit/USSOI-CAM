@@ -1,5 +1,6 @@
 package com.github.nikipo.ussoi.media.stream;
 
+import android.os.Handler;
 import android.view.Surface;
 
 import com.github.nikipo.ussoi.media.MediaException;
@@ -17,18 +18,21 @@ import org.webrtc.RtpCapabilities;
 import org.webrtc.RtpParameters;
 import org.webrtc.RtpSender;
 import org.webrtc.RtpTransceiver;
+import org.webrtc.VideoSink;
 import org.webrtc.VideoSource;
 import org.webrtc.VideoTrack;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 
+import ussoi.v1.Error;
 import ussoi.v1.VideoConfig;
 
 /**
  * WEBRTC mode: media tracks with the library's own encoder and congestion control.
- * Frames come from the camera through a {@link FrameRelay}. This is the only mode with sound, rotation and a change of
- * camera.
+ * Frames come from one camera through a {@link FrameRelay}, or from several through a {@link PictureComposer}. This is
+ * the only mode with sound and rotation, and with a change of camera in a direct stream.
  */
 final class WebRtcPath implements VideoPath {
     private static final List<String> STREAM_ID = Collections.singletonList("ussoi");
@@ -39,7 +43,9 @@ final class WebRtcPath implements VideoPath {
     private static final int MAX_START_BITRATE = 1_500_000;
 
     private final PeerConnectionFactory factory;
+    /** One of the two is {@code null}. */
     private final FrameRelay relay;
+    private final PictureComposer picture;
     private final VideoSource videoSource;
     private final VideoTrack videoTrack;
     private final AudioSource audioSource;
@@ -51,20 +57,28 @@ final class WebRtcPath implements VideoPath {
     private int bitrateBps;
     private boolean paused;
     private boolean audioMuted;
+    private boolean released;
 
     /**
      * Creates the tracks. They are added to the connection when the offer is applied.
      * @param video what to send; the bitrate must be set
      * @param audio whether to send sound from the microphone
+     * @param joined whether the picture is joined from several cameras
+     * @param onError gets a failure of the joined picture, on the media thread
      * @throws MediaException if the phone's graphics system does not start
      */
-    WebRtcPath(RtcRuntime rtc, CameraCatalog catalog, VideoConfig video, boolean audio) throws MediaException {
+    WebRtcPath(RtcRuntime rtc, CameraCatalog catalog, Handler media, VideoConfig video, boolean audio, boolean joined,
+               Consumer<Error> onError) throws MediaException {
         factory = rtc.factory();
         fps = video.getFps();
         bitrateBps = video.getBitrateBps();
         VideoSource source = factory.createVideoSource(false);
         try {
-            relay = new FrameRelay(catalog, rtc.egl(), video, source.getCapturerObserver()::onFrameCaptured);
+            VideoSink sink = source.getCapturerObserver()::onFrameCaptured;
+            relay = joined ? null : new FrameRelay(catalog, rtc.egl(), video, sink);
+            picture = !joined ? null : new PictureComposer(catalog, rtc.egl(), video, sink, () -> media.post(() -> {
+                if (!released) onError.accept(PictureComposer.FAILURE);
+            }));
         } catch (MediaException e) {
             source.dispose();
             throw e;
@@ -74,6 +88,11 @@ final class WebRtcPath implements VideoPath {
         videoTrack = factory.createVideoTrack("video", videoSource);
         audioSource = audio ? factory.createAudioSource(new MediaConstraints()) : null;
         audioTrack = audio ? factory.createAudioTrack("audio", audioSource) : null;
+    }
+
+    @Override
+    public PictureComposer picture() {
+        return picture;
     }
 
     @Override
@@ -122,7 +141,8 @@ final class WebRtcPath implements VideoPath {
 
     @Override
     public void setRotation(int degrees) {
-        relay.setRotation(degrees);
+        if (picture != null) picture.setRotation(degrees);
+        else relay.setRotation(degrees);
     }
 
     @Override
@@ -133,7 +153,9 @@ final class WebRtcPath implements VideoPath {
 
     @Override
     public void release() {
-        relay.release(() -> { });
+        released = true;
+        if (picture != null) picture.release(() -> { });
+        else relay.release(() -> { });
         videoSource.getCapturerObserver().onCapturerStopped();
         videoTrack.dispose();
         videoSource.dispose();

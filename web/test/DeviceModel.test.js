@@ -1,4 +1,4 @@
-import { create, toBinary } from '@bufbuild/protobuf'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { DeviceModel } from '../src/core/DeviceModel.js'
 import { Session } from '../src/core/StreamSession.js'
@@ -45,5 +45,38 @@ describe('DeviceModel', () => {
     await model.command('Pausing', 'getDeviceInfo')
     await model.command('Reading', 'getDeviceInfo')
     expect(model.getView().events.map((event) => [event.command, Boolean(event.retried)])).toEqual([['Reading', true], ['Pausing', false], ['Reading', false]])
+  })
+  it('shows a view as wanted until the phone reports it, and sends only the newest of fast ones', async () => {
+    const requests = []
+    const socket = {
+      send(data) {
+        const { requestId, body } = fromBinary(EnvelopeSchema, data)
+        requests.push({ requestId, view: body.value.command.value.view.cameraIds })
+      },
+      close() {},
+    }
+    const model = new DeviceModel({ url: 'ws://x', createSocket: () => socket })
+    const push = (body, requestId = '') => socket.onmessage({ data: toBinary(EnvelopeSchema, create(EnvelopeSchema, { protocolVersion: 3, requestId, body })) })
+    const shows = (phase, ...cameraIds) => push({ case: 'deviceState', value: { stream: { phase, ownerPeerId: 'me', view: { cameraIds } } } })
+    const answer = async () => {
+      push({ case: 'response', value: { result: { case: 'ok', value: {} } } }, requests.at(-1).requestId)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+    }
+    model.start()
+    push({ case: 'serverHello', value: { peerId: 'me', deviceOnline: true } })
+    shows(Phase.LIVE, 'a')
+    for (const id of ['b', 'c', 'd']) model.changeView({ cameraIds: [id], layout: 1 })
+    await answer()
+    shows(Phase.LIVE, 'b')
+    expect(model.getView().wantedView.cameraIds).toEqual(['d'])
+    await answer()
+    expect(model.getView().wantedView.cameraIds).toEqual(['d'])
+    shows(Phase.LIVE, 'd')
+    expect(model.getView().wantedView).toBeNull()
+    expect(requests.map((request) => request.view)).toEqual([['b'], ['d']])
+    model.changeView({ cameraIds: ['a'], layout: 1 })
+    shows(Phase.OFF)
+    expect(model.getView().wantedView).toBeNull()
+    model.stop()
   })
 })

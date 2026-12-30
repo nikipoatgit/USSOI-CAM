@@ -37,9 +37,9 @@ doxygen                        # website of the code comments, in build/docs/htm
 | `control/` | `Session` joins everything of one start-to-stop run. `ConnectionFsm`, `LoginClient`, `SealedBox` (encrypts the login, opens the ICE servers of a stream), `RequestRouter`, `Outbox` (sends, and keeps what must survive a lost connection), `SignalReplayBuffer` (ICE candidates to send again), `LinkCongestionController` (makes video give way on a weak link), `Backoff`, `ControlThread` |
 | `network/` | `ServerDiscovery` (servers on the Wi-Fi, over mDNS), `ServerListItem` (the list the user sees), `ServerSocket`, `ServerAddress`, close codes, network change watcher, version check |
 | `media/` | `MediaController` is all the rest of the app knows about video; `DefaultMediaController` implements it |
-| `media/camera/` | `CameraEngine` (the only class that opens a camera), `CameraPlan` (how stream and recording share it), `CameraCatalog` |
-| `media/stream/` | `StreamFsm`, `StreamService`, `PeerSession`, one `VideoPath` per mode (`WebRtcPath`, `H264UdpPath`), encoder and packets |
-| `media/record/` | `RecordingFsm`, `RecordingService`, `Recorder` (MediaRecorder, MP4 parts) |
+| `media/camera/` | `Cameras` (all cameras in use), one `CameraEngine` for each (the only class that opens one), `CameraScheduler` (which camera closes for another), `CameraPlan` (how stream and recording share one), `CameraCatalog` (the list, also of USB cameras that come and go; the rest asks it through `CameraInfo`) |
+| `media/stream/` | `StreamFsm`, `StreamService`, `PeerSession`, one `VideoPath` per mode (`WebRtcPath`, `H264UdpPath`), encoder and packets. For several cameras: `StreamRules` (what is allowed), `ViewCameras` (which run), `PictureComposer` with `PictureLayout` (one picture of all), `PhoneHeat` |
+| `media/record/` | `RecordingService` (all recordings), and for each camera a `RecordingFsm` and a `Recorder` (MediaRecorder, MP4 parts) |
 | `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink`. `SwitchedConnection` carries the bytes over UDP and WebSocket, `SwitchedStream` decides between them, `WebRtcUdpPaths` makes the UDP ones |
 | `shell/` | Remote shell: `ShellManager` (one at a time, only if allowed), `ShellSession` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `LowPrioritySocketFactory` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
 | `browse/` | Files, messages, notifications and contacts for an admin: `BrowseManager` (the session and the downloads), `BrowseSession` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadSession`, `DownloadBody` (a file, or a folder as ZIP), `DownloadThrottle`, `NotificationListener` and `NotificationHistory` |
@@ -92,13 +92,16 @@ STARTING, WAITING_FOR_PEER, LIVE -> STOPPING -> OFF or FAILED
 - One owner (peer id). Others get `BUSY`; `take_over` tears down first and then starts the new owner's stream.
 - `OFF` and `FAILED` mean that nothing is left open.
 
-**Recording** (`media/record/RecordingFsm`)
+**Recording** (`media/record/RecordingFsm`, one per camera that records)
 
 ```
 OFF -> STARTING -> ON -> STOPPING -> OFF or FAILED
+ON -> WAITING -> STARTING                            the camera was unplugged, and is back
 ```
 
 - It knows nothing about the stream or the network. `stop_recording` is answered when the file is closed.
+- A request for several cameras starts all or none. `DeviceState.recording` sums up all recordings, for clients that know only one.
+- `WAITING` is sent as `PHASE_ON` with `waiting_for_camera`. The file is closed at once, and a new one starts when the camera is back. A camera that stops but was not unplugged ends in `FAILED`.
 
 **Tunnel** (`tunnel/TunnelFsm`, one per selected device)
 
@@ -142,10 +145,11 @@ any -> CLOSED                                        stop
 |---|---|
 | main | UI, `UssoiService`, notification |
 | `control` | `Session` and its state, `ConnectionFsm`, `RequestRouter`, `Tunnel*` decisions, telemetry |
-| `ussoi-media` | `StreamService`, `RecordingService`, `PeerSession`, video paths |
-| `ussoi-camera` | everything in `CameraEngine` |
+| `ussoi-media` | `StreamService`, `ViewCameras`, `RecordingService`, `PeerSession`, video paths |
+| `ussoi-camera` | everything in `CameraEngine` and `CameraScheduler`, for all cameras |
 | `ussoi-encoder` | MediaCodec callbacks of `AvcEncoder` |
-| `ussoi-recorder` | MediaRecorder and its files |
+| `ussoi-recorder` | MediaRecorder and its files, one thread for each recording |
+| `ussoi-picture` | textures and drawing of `PictureComposer` |
 | `FrameRelay`'s GL thread | textures, `EncoderSink` |
 | `<tunnel id>-read`, `-write`, `tunnel-close` | blocking serial I/O of one attempt, and letting go of its device |
 | `<tunnel id>-link` | all state of one `SwitchedConnection`, and all calls to libwebrtc for it |
@@ -167,7 +171,16 @@ Rules:
 
 - Both modes use the same `PeerSession`: the browser offers, the phone answers. ICE servers come encrypted in each `start_stream` and travel in `StreamFsm.Start`, because during a take-over there are two starts. They are for that stream only.
 - `WEBRTC`: library encoder and congestion control, optional audio, at most 60 fps, camera and rotation can change while live.
-- `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio, camera change or rotation. `FrameSender.Channel.send` must not keep the packet, whose buffer is used again. When the channel fills up, `FrameSender` skips to the next keyframe: at most 150 ms of video may wait, plus one keyframe while it drains.
+- `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio or rotation, and another camera only through a new view of a joined stream. `FrameSender.Channel.send` must not keep the packet, whose buffer is used again. When the channel fills up, `FrameSender` skips to the next keyframe: at most 150 ms of video may wait, plus one keyframe while it drains.
+- **Direct or joined** (`StreamRules.isJoined`): a stream without a view, or above 60 fps, takes frames straight from one camera, as in 3.0.0. A stream with a view goes through `PictureComposer`, also with one camera. Several cameras are still one stream with one encoder; only cameras in the view run for it.
+- A new view keeps the encoder, the picture size and the connection, in both modes. A camera's own size depends only on the picture size, so a new layout never disturbs a camera.
+- A camera that records is never closed for a view, and stays connected to the picture when it leaves the view: changing the outputs of a running camera costs its file some frames. A start of a recording may close a camera of the view that cannot run beside it; that camera is back after the recording.
+- A camera of the view that is missing or fails has a message in its tile. The others go on.
+- `MultiCamera` in `DeviceHello` is missing on a phone with one camera and no USB; the phone then sends none of the new fields. Its limits come from the encoders, the cameras Android says may run together, and the USB cameras seen so far. When they change, `Session` sends `DeviceHello` again with the same key.
+- Android wants all built-in cameras of a combination open before the first one is set up. So `CameraScheduler` closes one that streams for a moment when another joins it. One that records is never closed, so there the second camera is only tried; a phone may refuse it.
+- A camera of the view that failed runs again when Android reports it free, but not within 1 s of a failed try, because that report comes from the try itself.
+- When the phone is hot (Android 10 and later) the tiles get fewer pictures, the small ones first, and `reduced_by_phone` is set. Recordings are never changed.
+- USB cameras are only those that Android itself lists (`LENS_FACING_EXTERNAL`). Many phones list none; nothing here reads a webcam over USB directly. Their frames are decoded by Android, so stream and recording each need an encoder, as with a built-in camera.
 - Stream and recording may run together on one camera. The camera runs at the recording's rate, which must be at least the stream's; the stream drops frames through `FrameRelay`. High-speed sessions use one size for all outputs and give the stream at most 30 fps, so a faster stream is refused then.
 - Recordings continue in a new file before the 4 GB limit of MP4 on Android 8 and later. On Android 7 the recording stops there with an error.
 
@@ -196,7 +209,7 @@ Rules:
 
 `app/src/test` runs on the JVM with stubbed Android classes (`isReturnDefaultValues`), so stubs return null or 0 and `org.json` does nothing there.
 
-- State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, link guard, outbox, request router, network errors, resolve queue, server list, camera plan, frame sender, packet layout, recording names, log rotation, byte queue, lost settings, switches, addresses, versions, power values.
+- State machines: connection, stream, recording. Also the sealed box, against the shared messages in `../proto`, backoff, kept signals, link guard, outbox, request router, network errors, resolve queue, server list, camera plan, order and limits of several cameras, rules and cameras of a view, picture layout, recordings of several cameras (`FakeCameras` is their phone), frame sender, packet layout, recording names, log rotation, byte queue, lost settings, switches, addresses, versions, power values.
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
 - `SwitchedConnectionTest`: a real WebSocket and a fake UDP path.
 - `ShellManagerTest`: a real WebSocket against `mockwebserver3` with a fake `Terminal`.
@@ -205,4 +218,6 @@ Rules:
 **Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi. *Stay connected* (2026-12-24): kill, update and Stop on the same phone and the emulator, reboot on the emulator only. Files, downloads, messages and contacts (2026-12-24): on the same phone and an emulator with Android 17, with control over `adb reverse`; SMS pages and live notifications on the emulator only.
  Tunnels over WebSocket, UDP and TURN, and changing between them while TURN was blocked (2026-12-25): on an emulator with Android 17 and a fake serial device.
 
-**Not tested on any device yet:** high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.
+Several cameras (2026-12-30): on an emulator with Android 17 only, whose two cameras were allowed to run together by a changed copy of the app. Both modes, new views, recording both, a camera taken away and given back in software, and forced heat. Later the same day with the unchanged app, on an emulator that declares both cameras as a combination: from Slide to Grid while live (WebRTC), recording both, and another app that takes the cameras. One camera at a time, with a changed copy: recording the camera in the picture.
+
+**Not tested on any device yet:** several cameras on a real phone, any USB camera, high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.

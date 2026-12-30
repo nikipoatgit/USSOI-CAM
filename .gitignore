@@ -1,4 +1,4 @@
-# Each part has its own .gitignore. This one covers the root only.
+# Each part has its own .gitignore. This one covers the root, and what no part may commit.
 /.idea/
 /.gradle/
 .DS_Store
@@ -7,7 +7,16 @@ Thumbs.db
 # Never commit data, keys or private notes: this repo is public
 *.db
 *.db-*
+*.sqlite
+*.sqlite3
 *.pem
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.key
+keystore.properties
+.env
+.env.*
+!.env.example
 *.local.md

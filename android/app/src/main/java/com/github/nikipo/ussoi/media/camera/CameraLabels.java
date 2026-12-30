@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Names cameras for people, such as "Back", "Back wide" and "Front".
+ * Names cameras for people, such as "Back", "Back wide", "Front" and "USB".
  * The first camera on a side is the main one; the others are compared with it. {@link CameraCatalog} uses it.
  */
 final class CameraLabels {

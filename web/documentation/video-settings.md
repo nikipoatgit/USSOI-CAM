@@ -16,7 +16,7 @@ The two H.264 modes need a current Chrome or Edge, and a page opened over HTTPS 
 
 ## Picture and sound
 
-- **Camera**, **Size** and **Frames per second** offer only what the phone can do.
+- **Camera**, **Size** and **Frames per second** offer only what the phone can do. With [several cameras](watch.md#several-cameras) there is no *Camera* here, and size, rate and bitrate are those of the whole picture.
 - **Bitrate**: leave it on *Automatic* unless you have a reason. Higher is sharper, but needs a better network.
 - **Sound** is for WebRTC only. Turn it on before you press Start, then press **Listen**.
 

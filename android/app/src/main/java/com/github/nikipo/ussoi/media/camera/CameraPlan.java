@@ -82,6 +82,19 @@ public final class CameraPlan {
         return new CameraPlan(lead, highSpeed, shared, source.getWidth(), source.getHeight());
     }
 
+    /**
+     * Lowers the rate of a stream to what the camera can give beside a recording. For streams that take any rate, so
+     * that they never stand in the way of a recording.
+     *
+     * @param recording {@code null} without one
+     */
+    public static VideoConfig streamBeside(VideoConfig stream, VideoConfig recording, Capabilities caps) {
+        if (recording == null) return stream;
+        int limit = supports(caps, recording, recording.getFps(), false) ? recording.getFps()
+                : Math.min(recording.getFps(), HIGH_SPEED_STREAM_FPS);
+        return stream.toBuilder().setFps(Math.min(stream.getFps(), limit)).build();
+    }
+
     private static boolean supports(Capabilities caps, VideoConfig v, int fps, boolean highSpeed) {
         return caps.supports(v.getCameraId(), v.getWidth(), v.getHeight(), fps, highSpeed);
     }
