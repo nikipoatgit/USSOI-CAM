@@ -36,6 +36,7 @@ import java.util.TreeSet;
  * @param lanAnnounce tells phones on the local network about this server with mDNS
  * @param lanName the name phones show for this server
  * @param logLevel TRACE, DEBUG, INFO, WARN or ERROR
+ * @param twoStepOff a user whose two-step login is switched off at the start, or empty. For an admin who lost the phone
  */
 public record Config(
         int httpPort, String httpBind,
@@ -43,7 +44,7 @@ public record Config(
         Proxy proxy, Path webRoot, Path dataDir,
         List<String> stunUrls, List<String> turnUrls, String turnSecret,
         boolean lanAnnounce, String lanName,
-        String logLevel) {
+        String logLevel, String twoStepOff) {
 
     /** Whose word is taken for a visitor's address: nobody's, cloudflared's, or that of a proxy like nginx or Caddy. */
     public enum Proxy { NONE, CLOUDFLARE, FORWARDED }
@@ -52,7 +53,7 @@ public record Config(
     private static final Set<String> KEYS = Set.of(
             "http.port", "http.bind", "tls.enabled", "tls.port", "tls.cert", "tls.key", "tls.redirectHttp",
             "trustProxy", "web.root", "data.dir", "ice.stun", "ice.turn.urls", "ice.turn.secret",
-            "lan.announce", "lan.name", "log.level");
+            "lan.announce", "lan.name", "log.level", "login.twoStepOff");
     private static final Set<String> LOG_LEVELS = Set.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
     private static final String DEFAULT_STUN = "stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478";
 
@@ -120,7 +121,8 @@ public record Config(
                 p.urls("ice.stun", DEFAULT_STUN, "stun:", "stuns:"), p.urls("ice.turn.urls", "", "turn:", "turns:"),
                 p.text("ice.turn.secret", ""),
                 p.bool("lan.announce", true), p.required("lan.name", computerName()),
-                p.text("log.level", "INFO").toUpperCase(Locale.ROOT));
+                p.text("log.level", "INFO").toUpperCase(Locale.ROOT),
+                p.text("login.twoStepOff", ""));
 
         config.check(p);
         if (!p.problems.isEmpty()) throw new InvalidConfig(p.problems);

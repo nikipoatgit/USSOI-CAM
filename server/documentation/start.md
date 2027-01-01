@@ -63,3 +63,13 @@ Then:
 | admin | Also manage rooms, users, devices and TURN servers, choose which rooms each user may enter, take over a stream, open a shell on a phone, and see its files, messages, calls, notifications and contacts |
 
 One operator at a time can stream from a phone.
+
+## Two-step login
+
+An admin can protect the own login with a code from an authenticator app on a phone. Press **Two-step** beside your name under **Admin > Users**, scan the picture, and enter the code and your password. Your other logins end. From then on a login needs the password and a code.
+
+Lost the phone? Another admin can switch it off in the same place. If you are the only admin, write `login.twoStepOff=admin` (your user ID) into `server.properties`, start the server again, log in, and remove the line.
+
+## Who did what
+
+**Admin > Activity** lists logins, also failed ones, changes by admins, and every command to a phone with its user, as long as logs are kept (14 days, see **Settings** there).

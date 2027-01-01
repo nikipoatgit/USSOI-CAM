@@ -9,10 +9,12 @@ import ussoi.auth.Passwords;
 import ussoi.auth.RateLimiter;
 import ussoi.auth.Role;
 import ussoi.auth.Tokens;
+import ussoi.auth.Totp;
 import ussoi.db.DeviceStore;
 import ussoi.db.DeviceStore.Device;
 import ussoi.db.DeviceStore.Room;
 import ussoi.db.EventLog;
+import ussoi.db.TwoStepStore;
 import ussoi.db.UserStore;
 import ussoi.device.DeviceRegistry;
 import ussoi.http.ApiException;
@@ -29,6 +31,7 @@ import ussoi.ws.LoginSocketRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
@@ -53,10 +56,13 @@ public final class UserApi {
     private final Passwords passwords;
     private final EventLog events;
     private final SealedRequests sealed;
+    private final TwoStepStore twoStep;
     private final RateLimiter loginLimit = new RateLimiter(10, 5 * 60_000, System::currentTimeMillis);
+    private final RateLimiter codeLimit = new RateLimiter(10, 5 * 60_000, System::currentTimeMillis);
 
     public UserApi(UserStore users, DeviceStore store, DeviceRegistry devices, TunnelRegistry tunnels,
-                   ToolPorts toolPorts, LoginSocketRegistry logins, Passwords passwords, EventLog events, SealedRequests sealed) {
+                   ToolPorts toolPorts, LoginSocketRegistry logins, Passwords passwords, EventLog events, SealedRequests sealed,
+                   TwoStepStore twoStep) {
         this.users = users;
         this.store = store;
         this.devices = devices;
@@ -66,6 +72,7 @@ public final class UserApi {
         this.passwords = passwords;
         this.events = events;
         this.sealed = sealed;
+        this.twoStep = twoStep;
     }
 
     /** Adds the paths of this class to the table. Called once at the start. */
@@ -96,9 +103,43 @@ public final class UserApi {
             UserStore.User user = found.orElse(null);
             return passwords.verify(password, user == null ? null : user.passwordHash()).thenCompose(correct -> {
                 if (!correct) throw wrongLogin(userId, address);
-                loginLimit.release(address);
-                return openSession(user, request.client());
+                return twoStep.secret(user.userId()).thenCompose(secret -> secret.isEmpty()
+                        ? welcome(user, request.client()) : checkCode(user, secret.get(), request));
             });
+        });
+    }
+
+    private CompletableFuture<ApiResponse> welcome(UserStore.User user, ClientInfo client) {
+        loginLimit.release(client.address());
+        return openSession(user, client);
+    }
+
+    /**
+     * The second step. Without a code the answer is {@code needsCode}, so that the page asks for it and sends everything
+     * again. At most 10 wrong codes in 5 minutes for each user, from wherever they come.
+     */
+    private CompletableFuture<ApiResponse> checkCode(UserStore.User user, byte[] secret, ApiRequest request) {
+        String address = request.client().address();
+        String code = request.body().path("code").asText("").replace(" ", "");
+        if (code.isEmpty()) {
+            loginLimit.release(address);
+            return CompletableFuture.completedFuture(ApiResponse.of(ApiResponse.object().put("needsCode", true)));
+        }
+        String account = Tokens.hash(user.userId());  // the limiter would take an id with a colon for an address
+        if (!codeLimit.tryAcquire(account)) {
+            throw new ApiException(429, "Too many attempts. Wait 5 minutes and try again.");
+        }
+        OptionalLong step = Totp.verify(secret, code, System.currentTimeMillis());
+        CompletableFuture<Boolean> fresh = step.isEmpty() ? CompletableFuture.completedFuture(false)
+                : twoStep.use(user.userId(), step.getAsLong());
+        return fresh.thenCompose(right -> {
+            if (!right) {
+                log.warn("wrong code for \"{}\" from {}", user.userId(), address);
+                events.add(EventLog.Level.WARN, "login", "wrong two-step code from " + address, null, user.userId(), null);
+                throw new ApiException(401, "Wrong or used code. Enter the one that the app shows now.");
+            }
+            codeLimit.release(account);
+            return welcome(user, request.client());
         });
     }
 
@@ -133,6 +174,7 @@ public final class UserApi {
         return users.removeSession(tokenHash).thenApply(done -> {
             logins.closeSession(tokenHash);
             log.info("user {} logged out", request.session().userId());
+            events.add(EventLog.Level.INFO, "login", "logged out", null, request.session().userId(), null);
             return ApiResponse.ok().withCookie(SessionCookie.clear(request.client().secure()));
         });
     }

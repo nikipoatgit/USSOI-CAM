@@ -13,6 +13,7 @@ import ussoi.db.DeviceStore;
 import ussoi.db.DeviceStore.Device;
 import ussoi.db.DeviceStore.Room;
 import ussoi.db.EventLog;
+import ussoi.db.TwoStepStore;
 import ussoi.db.UserStore;
 import ussoi.db.UserStore.Rooms;
 import ussoi.db.UserStore.User;
@@ -48,10 +49,11 @@ public final class AdminApi {
     private final EventLog events;
     private final SealedRequests sealed;
     private final UpdateChecker updates;
+    private final TwoStepStore twoStep;
 
     public AdminApi(UserStore users, DeviceStore store, DeviceRegistry devices, TunnelRegistry tunnels,
                     LoginSocketRegistry logins, Passwords passwords, EventLog events, SealedRequests sealed,
-                    UpdateChecker updates) {
+                    UpdateChecker updates, TwoStepStore twoStep) {
         this.users = users;
         this.store = store;
         this.devices = devices;
@@ -61,6 +63,7 @@ public final class AdminApi {
         this.events = events;
         this.sealed = sealed;
         this.updates = updates;
+        this.twoStep = twoStep;
     }
 
     /** Adds the paths of this class to the table. Called once at the start. */
@@ -85,17 +88,18 @@ public final class AdminApi {
 
     /** Answers with all users and the rooms they may enter. */
     private CompletableFuture<ApiResponse> listUsers(ApiRequest request) {
-        return users.list().thenCombine(users.selectedRooms(), (all, selected) -> {
+        return users.list().thenCombine(users.selectedRooms(), (all, selected) -> twoStep.users().thenApply(needCode -> {
             ArrayNode result = ApiResponse.array();
             for (User u : all) {
                 List<String> rooms = u.role() == Role.ADMIN ? null : selected.get(u.userId());
                 ObjectNode node = result.addObject().put("userId", u.userId()).put("name", u.name())
-                        .put("role", u.role().json()).put("createdAt", u.createdAt()).put("allRooms", rooms == null);
+                        .put("role", u.role().json()).put("createdAt", u.createdAt()).put("allRooms", rooms == null)
+                        .put("twoStep", needCode.contains(u.userId()));
                 ArrayNode keys = node.putArray("roomKeys");
                 if (rooms != null) rooms.forEach(keys::add);
             }
             return ApiResponse.of(result);
-        });
+        })).thenCompose(response -> response);
     }
 
     /** Adds a user. An admin always gets all rooms, for others the request must name them. */

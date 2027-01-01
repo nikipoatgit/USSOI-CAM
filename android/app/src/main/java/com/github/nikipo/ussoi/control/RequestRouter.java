@@ -65,6 +65,12 @@ public final class RequestRouter {
         void download(String downloadId, String path, Consumer<Response> reply);
     }
 
+    /** The rules for events and the alarm, as far as requests need them. */
+    public interface EventHandler {
+        /** Handles save_event_rule, remove_event_rule or set_alarm, then replies. */
+        void handle(Request request, Consumer<Response> reply);
+    }
+
     /** Reads the details of the phone for {@code get_device_info}. */
     interface DeviceInfoReader {
         void read(Consumer<Response> reply);
@@ -80,18 +86,20 @@ public final class RequestRouter {
     private final TunnelHandler tunnels;
     private final ShellHandler shell;
     private final BrowseHandler browse;
+    private final EventHandler events;
     private final DeviceInfoReader info;
     private final IceServerDecryptor iceServerDecryptor;
     /** Sends an answer to the server. */
     private final Consumer<Envelope.Builder> sender;
 
     RequestRouter(MediaController media, TunnelHandler tunnels, ShellHandler shell, BrowseHandler browse,
-                  DeviceInfoReader info, IceServerDecryptor iceServerDecryptor,
+                  EventHandler events, DeviceInfoReader info, IceServerDecryptor iceServerDecryptor,
                   Consumer<Envelope.Builder> sender) {
         this.media = media;
         this.tunnels = tunnels;
         this.shell = shell;
         this.browse = browse;
+        this.events = events;
         this.info = info;
         this.iceServerDecryptor = iceServerDecryptor;
         this.sender = sender;
@@ -134,6 +142,11 @@ public final class RequestRouter {
                     break;
                 case OPEN_DOWNLOAD:
                     browse.download(request.getOpenDownload().getDownloadId(), request.getOpenDownload().getPath(), reply);
+                    break;
+                case SAVE_EVENT_RULE:
+                case REMOVE_EVENT_RULE:
+                case SET_ALARM:
+                    events.handle(request, reply);
                     break;
                 case GET_DEVICE_INFO:
                     info.read(reply);

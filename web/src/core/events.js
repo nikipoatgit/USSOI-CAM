@@ -1,0 +1,88 @@
+/** @file The events of a phone in words: what its rules watch for, and the values a new rule begins with. */
+
+import { EventTrigger as Trigger } from '../gen/ussoi/v1/ussoi_pb.js'
+
+/** Sizes that are offered for an area: the radius in metres. */
+export const RADII = [50, 100, 500, 1000, 5000, 20_000]
+
+/** A distance for people, for example `320 m` or `1.4 km`. */
+export const distanceText = (m) => (m < 1000 ? `${Math.round(m)} m` : `${Number((m / 1000).toFixed(1))} km`)
+
+/**
+ * What can be watched, in the order of the list. `unit` is that of the limit, and `limit` its first value. `noAlarm`:
+ * the phone cannot give an alarm for it.
+ */
+const KINDS = [
+  { trigger: Trigger.PHONE_OFFLINE, label: 'Phone goes offline', noAlarm: true },
+  { trigger: Trigger.BATTERY_LOW, label: 'Battery is low', unit: '%', limit: 20 },
+  { trigger: Trigger.BATTERY_HOT, label: 'Battery is hot', unit: '°C', limit: 45 },
+  { trigger: Trigger.CHARGER_UNPLUGGED, label: 'Charger is unplugged' },
+  { trigger: Trigger.CHARGER_PLUGGED_IN, label: 'Charger is plugged in' },
+  { trigger: Trigger.AREA_LEFT, label: 'Phone leaves an area', hasArea: true },
+  { trigger: Trigger.AREA_ENTERED, label: 'Phone enters an area', hasArea: true },
+  { trigger: Trigger.MOVED, label: 'Phone is moved' },
+  { trigger: Trigger.SCREEN_ON, label: 'Screen is turned on' },
+  { trigger: Trigger.PHONE_RESTARTED, label: 'Phone is restarted' },
+]
+
+/** One that a newer app knows and this page does not. */
+const UNKNOWN = { label: 'Other event' }
+
+/** How a trigger is called and what it needs. */
+export const kindOf = (trigger) => KINDS.find((kind) => kind.trigger === trigger) ?? UNKNOWN
+
+/**
+ * The kinds that can be added on this phone. Those without a choice are left out when they are in the list already.
+ * @param {?object} support `DeviceHello.event_support`
+ * @param {object[]} rules
+ */
+export const addableKinds = (support, rules) =>
+  KINDS.filter(
+    (kind) =>
+      support?.triggers.includes(kind.trigger) && (kind.hasArea || kind.limit || !rules.some((rule) => rule.trigger === kind.trigger)),
+  )
+
+/** What a rule adds to its kind, in words: its limit or area, and the alarm. Empty for a plain one. */
+export function ruleDetail({ trigger, threshold, area, alarmSound, alarmLight }) {
+  const { unit, hasArea } = kindOf(trigger)
+  const alarm = [alarmSound && 'sound', alarmLight && 'light'].filter(Boolean).join(' and ')
+  return [
+    unit && (trigger === Trigger.BATTERY_LOW ? `At ${threshold} ${unit} or less` : `At ${threshold} ${unit} or more`),
+    hasArea && area && [area.name, `${distanceText(area.radiusM)} around ${area.latitude.toFixed(4)}, ${area.longitude.toFixed(4)}`].filter(Boolean).join(', '),
+    alarm && `SOS ${alarm}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/**
+ * A new rule, switched on.
+ * @param {number} trigger
+ * @param {{latitude: number, longitude: number}} [location] where the phone is, for the middle of an area
+ */
+export function newRule(trigger, location) {
+  const kind = kindOf(trigger)
+  // Not randomUUID(), which plain HTTP does not have.
+  const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  const area = location && { latitude: location.latitude, longitude: location.longitude, radiusM: 500, name: '' }
+  return {
+    ruleId: `user-${id}`,
+    trigger,
+    enabled: true,
+    threshold: kind.limit ?? 0,
+    alarmSound: false,
+    alarmLight: false,
+    ...(kind.hasArea && { area }),
+  }
+}
+
+/** Why a rule cannot be saved yet, or null. */
+export function ruleProblem({ trigger, threshold, area }) {
+  const { limit, hasArea } = kindOf(trigger)
+  if (limit && !(Number.isInteger(threshold) && threshold >= 1 && threshold <= 100)) return 'The limit must be a whole number from 1 to 100.'
+  if (hasArea && !area) return 'Press on the map to choose the area.'
+  return null
+}
+
+/** The areas of the rules that are on, each once, for the map. */
+export const watchedAreas = (rules = []) => rules.filter((rule) => rule.enabled && rule.area).map((rule) => rule.area)

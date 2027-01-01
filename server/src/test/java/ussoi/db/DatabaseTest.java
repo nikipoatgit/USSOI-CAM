@@ -260,7 +260,7 @@ class DatabaseTest {
     @Test
     void migrationsThatWereUsedAreNeverChanged() {
         assertEquals(List.of("fa3ebf85d411", "490dd4395d20", "1c84f62dd59e", "477eda751f9b", 
-                "5740ba0db33b", "95f9cde81a54", "58f1f161b494", "594aacb2f932", "b07fee707845", "e3b0c44298fc"), Database.MIGRATIONS.stream().map(sql -> Tokens.hash(sql).substring(0, 12)).toList());
+                "5740ba0db33b", "95f9cde81a54", "58f1f161b494", "594aacb2f932", "b07fee707845", "e3b0c44298fc", "6a9703a561bb"), Database.MIGRATIONS.stream().map(sql -> Tokens.hash(sql).substring(0, 12)).toList());
     }
 
     @Test
@@ -468,5 +468,25 @@ class DatabaseTest {
 
     private static long count(Database db, String sql) {
         return db.call(c -> Sql.one(c, rs -> rs.getLong(1), sql)).join().orElseThrow();
+    }
+
+    @Test
+    void alertsGoOnlyToUsersWhoMaySeeThePhone(@TempDir Path dir) throws Exception {
+        try (Database db = new Database()) {
+            db.open(dir);
+            UserStore users = new UserStore(db);
+            PushStore push = new PushStore(db);
+            DeviceStore devices = new DeviceStore(db);
+            devices.addRoom("r", "Room", "h").join();
+            String room = devices.rooms().join().get(0).roomKey();
+            devices.enroll("phone", room, "Phone", "t", null).join();
+            for (String id : List.of("in", "out")) {
+                users.add(new UserStore.User(id, id, Role.VIEWER, 0, "h"), new UserStore.Rooms(false, id.equals("in") ? List.of(room) : List.of())).join();
+                push.add(id, new PushStore.Subscription("https://" + id, "k", "a")).join();
+            }
+            assertEquals(List.of(new PushStore.Target(new PushStore.Subscription("https://in", "k", "a"), "Phone")), push.forDevice("phone").join());
+            users.setPassword("in", "h2", "").join();
+            assertEquals(List.of(), push.forDevice("phone").join(), "a new password ends them");
+        }
     }
 }

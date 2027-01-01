@@ -95,11 +95,8 @@ The buttons beside them open more. Press the same button again to close it.
 | Details | All telemetry, the running video, and the model, memory and storage of the phone |
 | Tunnels | The serial devices of the phone |
 | Log | What happened, newest first |
-| Map | Where the phone is, and [a warning when it goes away](#warn-when-the-phone-leaves-an-area) |
-
-## Warn when the phone leaves an area
-
-Press **Map** and choose a distance under *Warn when it leaves this area*. The area is a circle around the place where the phone is at that moment. When the phone leaves it, the page says so and how far it is outside. The area is kept in this browser, and watched only while the page of the phone is open.
+| Map | Where the phone is, and the areas that events watch |
+| Events | [What the phone watches for, SOS and alerts](events.md). It covers the page |
 
 ## See where the phone was
 

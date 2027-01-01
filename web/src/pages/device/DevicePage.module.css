@@ -1,6 +1,7 @@
 /* The video takes all the space that is left. The controls stay in place when the panel opens. */
 .layout { min-height: 100dvh; height: 100dvh; display: flex; flex-direction: column; }
 .main { flex: 1; min-height: 0; display: grid; grid-template: 'stage panel' minmax(200px, 1fr) 'notices notices' auto 'controls controls' auto 'status status' auto / minmax(0, 1fr) auto; }
+.main[hidden] { display: none; }
 .status { grid-area: status; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 24px; padding: 4px 16px 8px; }
 
 @media (max-width: 900px) {

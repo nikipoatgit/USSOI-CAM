@@ -197,9 +197,9 @@ export class DeviceModel {
     this.#addEvent({ timestampMs: BigInt(Date.now()), level, component, message, requestId, command })
   }
 
-  #addEvent({ timestampMs, level, component, message, requestId, command }) {
+  #addEvent({ timestampMs, level, component, message, requestId, command, trigger = 0 }) {
     const id = this.nextEventId++
-    const event = { id, timestampMs: Number(timestampMs), level, component, message, requestId, command }
+    const event = { id, timestampMs: Number(timestampMs), level, component, message, requestId, command, trigger }
     this.#set({ events: [...this.view.events.slice(1 - MAX_EVENTS), event] })
   }
 

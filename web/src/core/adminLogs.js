@@ -38,11 +38,20 @@ const COMMANDS = {
   adjust_camera: 'Light or zoom',
   start_tunnel: 'Open tunnel',
   stop_tunnel: 'Close tunnel',
+  save_event_rule: 'Save event',
+  remove_event_rule: 'Remove event',
+  set_alarm: 'SOS',
   open_shell: 'Open shell',
   shell: 'Shell',
 }
 /** A command in words, or its own name when it is not known here. */
 export const commandName = (command) => COMMANDS[command] ?? command
+
+/** An entry of the activity log as one line. The server writes all but commands as words already. */
+export function activityText({ component, message, detail }) {
+  if (component === 'request') return [commandName(message), detail].filter(Boolean).join(': ')
+  return message.charAt(0).toUpperCase() + message.slice(1)
+}
 
 /**
  * The result of a command in words. A command without a result got no answer that the server saw. What was typed in a

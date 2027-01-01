@@ -1,8 +1,7 @@
-import { Suspense } from 'react'
+import { Suspense, useMemo } from 'react'
 import { TunnelState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
-import { RADII, distanceText } from '../../core/area.js'
+import { watchedAreas } from '../../core/events.js'
 import { lazyPart } from '../../ui/lazyPart.js'
-import { Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import Details from './Details.jsx'
 import EventLog from './EventLog.jsx'
@@ -26,8 +25,10 @@ const TABS = { Settings, Recording: Recordings, Network, Details, Tunnels, Log: 
  * @param {function(?string): void} props.onOpen
  * @param {object[]} props.tunnels the tunnels in the phone's state
  * @param {boolean} props.several whether the phone uses several cameras at once
+ * @param {boolean} props.alarm whether the phone gives an SOS alarm
+ * @param {function(): void} props.onEvents opens the events, which cover the page
  */
-export function PanelTabs({ open, onOpen, tunnels, several }) {
+export function PanelTabs({ open, onOpen, tunnels, several, alarm, onEvents }) {
   const count = (phase) => tunnels.filter((tunnel) => tunnel.phase === phase).length
   const failed = count(Phase.FAILED)
   const running = count(Phase.OPEN)
@@ -47,6 +48,10 @@ export function PanelTabs({ open, onOpen, tunnels, several }) {
           {name === 'Tunnels' && !failed && running > 0 && <span className={ui.good}> {running} open</span>}
         </button>
       ))}
+      <button type="button" className={ui.tab} onClick={onEvents}>
+        Events
+        {alarm && <span className={ui.bad}> SOS is on</span>}
+      </button>
     </nav>
   )
 }
@@ -71,36 +76,22 @@ export function Panel({ tab, ...parts }) {
   )
 }
 
-/**
- * The Map tab, with the area that the phone should not leave: a circle around where it is when the size is chosen. The map
- * loads only when the tab is open and there is a location.
- */
-function Location({ view, area, changeArea }) {
+/** The Map tab, with the areas that events watch. The map loads only when the tab is open and there is a location. */
+function Location({ view }) {
+  const rules = view.state?.eventRules?.rules
+  const areas = useMemo(() => watchedAreas(rules), [rules])
   const location = view.telemetry?.location
   if (!location) return <p className={ui.muted}>The phone has not reported a location.</p>
   const { latitude, longitude, accuracyM } = location
   return (
     <>
       <Suspense fallback={<p className={ui.muted}>Loading map…</p>}>
-        <MapView latitude={latitude} longitude={longitude} accuracyM={accuracyM} area={area} />
+        <MapView latitude={latitude} longitude={longitude} accuracyM={accuracyM} areas={areas} />
       </Suspense>
       <p>
         {latitude.toFixed(6)}, {longitude.toFixed(6)}
         {accuracyM !== undefined && <span className={ui.muted}> within {Math.round(accuracyM)} m</span>}
       </p>
-      <Field label="Warn when it leaves this area">
-        <select
-          value={area?.radiusM ?? ''}
-          onChange={(event) => changeArea(event.target.value ? { latitude, longitude, radiusM: Number(event.target.value) } : null)}
-        >
-          <option value="">Off</option>
-          {RADII.map((radius) => (
-            <option key={radius} value={radius}>
-              {distanceText(radius)}
-            </option>
-          ))}
-        </select>
-      </Field>
     </>
   )
 }

@@ -1,0 +1,321 @@
+import { Suspense, useEffect, useRef, useState } from 'react'
+import { api } from '../../api.js'
+import { RADII, addableKinds, distanceText, kindOf, newRule, ruleDetail, ruleProblem } from '../../core/events.js'
+import { dateTime } from '../../core/format.js'
+import { Push, disablePush, enablePush, pushState } from '../../core/push.js'
+import { useApi } from '../../hooks.js'
+import { lazyPart } from '../../ui/lazyPart.js'
+import { Button, Check, ErrorText, Field, State } from '../../ui/ui.jsx'
+import ui from '../../ui/ui.module.css'
+import css from './Events.module.css'
+
+const AreaMap = lazyPart(() => import('./AreaMap.jsx'))
+
+/**
+ * The events of a phone, in place of the video: SOS, what the phone watches for, and what happened. The rules are kept
+ * by the phone. Viewers only read.
+ *
+ * @param {object} props
+ * @param {string} props.deviceId
+ * @param {import('../../core/DeviceModel.js').DeviceModel} props.model takes the commands
+ * @param {object} props.view snapshot of the model
+ * @param {object} props.reasons from `controlReasons`
+ * @param {function(): void} props.onClose back to the video
+ */
+export default function Events({ deviceId, model, view, reasons, onClose }) {
+  const support = view.deviceHello?.eventSupport
+  return (
+    <main className={css.cover}>
+      <div className={ui.page}>
+        <div className={ui.pageHead}>
+          <h1>Events</h1>
+          <Button onClick={onClose}>Back to video</Button>
+        </div>
+        {support ? (
+          <>
+            {!reasons.viewer && <Sos model={model} alarm={view.state?.alarm} support={support} reason={reasons.general} />}
+            <Rules model={model} view={view} support={support} reasons={reasons} />
+          </>
+        ) : (
+          <p className={ui.muted}>{view.deviceHello ? 'Update the app on the phone to use events.' : 'This phone has not connected yet.'}</p>
+        )}
+        <Alerts />
+        <History deviceId={deviceId} events={view.events} />
+      </div>
+    </main>
+  )
+}
+
+/** Starts SOS at once, as sound or light, and stops it, also one that an event started. */
+function Sos({ model, alarm, support, reason }) {
+  const set = (label, next) => model.command(label, 'setAlarm', { sound: false, light: false, ...next })
+  const runs = alarm?.sound || alarm?.light
+  const what = [alarm?.sound && 'sound', alarm?.light && 'light'].filter(Boolean).join(' and ')
+  return (
+    <section className={ui.section} aria-label="SOS">
+      <div className={css.head}>
+        <h2>SOS</h2>
+        {runs && <State tone="bad">SOS {what} is on</State>}
+      </div>
+      <div className={ui.actions}>
+        {support.alarmSound && !alarm?.sound && (
+          <Button reason={reason} onClick={() => set('Starting SOS', { ...alarm, sound: true })}>
+            Sound SOS
+          </Button>
+        )}
+        {support.alarmLight && !alarm?.light && (
+          <Button reason={reason} onClick={() => set('Starting SOS', { ...alarm, light: true })}>
+            Blink SOS
+          </Button>
+        )}
+        {runs && (
+          <Button kind="primary" reason={reason} onClick={() => set('Stopping SOS')}>
+            Stop SOS
+          </Button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** What the phone watches for, with one form open at a time. */
+function Rules({ model, view, support, reasons }) {
+  const [editing, setEditing] = useState(null) // the rule as it was when the form opened
+  const rules = view.state?.eventRules?.rules ?? []
+  const kinds = addableKinds(support, rules)
+  const location = view.telemetry?.location
+  const save = async (rule) => (await model.command('Saving the event', 'saveEventRule', { rule })) !== undefined
+  const form = editing && (
+    <RuleForm
+      key={editing.ruleId}
+      first={editing}
+      kinds={rules.some((rule) => rule.ruleId === editing.ruleId) ? null : kinds}
+      support={support}
+      location={location}
+      reason={reasons.general}
+      onSave={save}
+      onClose={() => setEditing(null)}
+    />
+  )
+  return (
+    <section className={ui.section} aria-label="Watched events">
+      <h2>Tell me when</h2>
+      <ul className={ui.list}>
+        {rules.map((rule) => {
+          const { label, limit, hasArea, noAlarm } = kindOf(rule.trigger)
+          return (
+            <li key={rule.ruleId}>
+              <div className={ui.row}>
+                <span className={ui.rowMain}>
+                  <strong>{label}</strong>
+                  <small>{ruleDetail(rule)}</small>
+                </span>
+                {reasons.viewer ? (
+                  <span className={ui.muted}>{rule.enabled ? 'On' : 'Off'}</span>
+                ) : (
+                  <span className={ui.rowActions}>
+                    {!rule.builtIn && (
+                      <Button kind="plain" reason={reasons.general} aria-label={`Remove: ${label}`} onClick={() => model.command('Removing the event', 'removeEventRule', { ruleId: rule.ruleId })}>
+                        Remove
+                      </Button>
+                    )}
+                    {(limit || hasArea || !noAlarm) && (
+                      <Button kind="plain" reason={reasons.general} aria-label={`Change: ${label}`} onClick={() => setEditing(rule)}>
+                        Change
+                      </Button>
+                    )}
+                    <span className={css.toggle} title={reasons.general || undefined}>
+                      <Check label={rule.enabled ? 'On' : 'Off'} checked={rule.enabled} disabled={Boolean(reasons.general)} onChange={(enabled) => save({ ...rule, enabled })} />
+                    </span>
+                  </span>
+                )}
+              </div>
+              {editing?.ruleId === rule.ruleId && form}
+            </li>
+          )
+        })}
+      </ul>
+      {editing && !rules.some((rule) => rule.ruleId === editing.ruleId) && form}
+      {!editing && !reasons.viewer && kinds.length > 0 && (
+        <div>
+          <Button reason={reasons.general} onClick={() => setEditing(newRule(kinds[0].trigger, location))}>
+            Add event
+          </Button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/**
+ * The form for a new rule or a change.
+ *
+ * @param {object} props
+ * @param {object} props.first the rule to begin with
+ * @param {?object[]} props.kinds to choose from, null when the kind is fixed
+ * @param {function(object): Promise<boolean>} props.onSave false if the phone refused; the page then shows why
+ */
+function RuleForm({ first, kinds, support, location, reason, onSave, onClose }) {
+  const [rule, setRule] = useState(first)
+  const [error, setError] = useState(null)
+  const change = (fields) => setRule((old) => ({ ...old, ...fields }))
+  const moveArea = (fields) => change({ area: { radiusM: 500, name: '', ...rule.area, ...fields } })
+  const { label, unit, limit, hasArea, noAlarm } = kindOf(rule.trigger)
+  const radii = RADII.includes(rule.area?.radiusM ?? 500) ? RADII : [...RADII, rule.area.radiusM].sort((a, b) => a - b)
+
+  const save = async () => {
+    const problem = ruleProblem(rule)
+    setError(problem)
+    if (problem) return
+    if (await onSave(rule)) onClose()
+    else setError('The phone did not take it. The log says why.')
+  }
+
+  return (
+    <div className={`${ui.section} ${css.form}`} role="group" aria-label={kinds ? 'New event' : `Change: ${label}`}>
+      {kinds && (
+        <Field label="Event">
+          <select value={rule.trigger} onChange={(event) => setRule({ ...newRule(Number(event.target.value), location), ruleId: rule.ruleId })} autoFocus>
+            {kinds.map((kind) => (
+              <option key={kind.trigger} value={kind.trigger}>
+                {kind.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {limit && (
+        <Field label={`Limit in ${unit}`}>
+          <input type="number" min="1" max="100" value={rule.threshold || ''} onChange={(event) => change({ threshold: Number(event.target.value) })} />
+        </Field>
+      )}
+      {hasArea && (
+        <>
+          <Suspense fallback={<p className={ui.muted}>Loading map…</p>}>
+            <AreaMap area={rule.area} location={location} onPick={moveArea} />
+          </Suspense>
+          <p className={ui.muted}>Press on the map to move the area.</p>
+          <Field label="Distance from the middle">
+            <select value={rule.area?.radiusM ?? 500} onChange={(event) => moveArea({ radiusM: Number(event.target.value) })} disabled={!rule.area}>
+              {radii.map((radius) => (
+                <option key={radius} value={radius}>
+                  {distanceText(radius)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Name, if you like">
+            <input maxLength={40} value={rule.area?.name ?? ''} disabled={!rule.area} onChange={(event) => moveArea({ name: event.target.value })} />
+          </Field>
+        </>
+      )}
+      {!noAlarm && (
+        <div>
+          {support.alarmSound && <Check label="The phone sounds SOS for a minute" checked={rule.alarmSound} onChange={(alarmSound) => change({ alarmSound })} />}
+          {support.alarmLight && <Check label="The phone blinks SOS for a minute" checked={rule.alarmLight} onChange={(alarmLight) => change({ alarmLight })} />}
+        </div>
+      )}
+      <ErrorText>{error}</ErrorText>
+      <div className={ui.actions}>
+        <Button kind="primary" reason={reason} onClick={save}>
+          Save
+        </Button>
+        <Button kind="plain" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+const PUSH_TEXT = {
+  [Push.INSECURE]: 'Open this page over HTTPS to get alerts while it is closed.',
+  [Push.UNSUPPORTED]: 'This browser cannot show alerts while the page is closed.',
+  [Push.BLOCKED]: 'Notifications of this page are blocked. Allow them in the settings of the browser.',
+}
+
+/** The switch for alerts of this browser. They are for all phones, and come also while no page is open. */
+function Alerts() {
+  const [state, setState] = useState(null)
+  const [error, setError] = useState(null)
+  const run = (work) =>
+    work().then(
+      (next) => {
+        setState(next)
+        setError(null)
+      },
+      (failure) => setError(`Not changed. ${failure.message}`),
+    )
+  useEffect(() => {
+    pushState().then(setState, (failure) => {
+      setState(Push.OFF)
+      setError(failure.message)
+    })
+  }, [])
+  return (
+    <section className={ui.section} aria-label="Alerts">
+      <h2>Alerts in this browser</h2>
+      {PUSH_TEXT[state] ? (
+        <p className={ui.muted}>{PUSH_TEXT[state]}</p>
+      ) : (
+        <Check
+          label="Show a notification for every phone, also when this page is closed"
+          checked={state === Push.ON}
+          disabled={state === null}
+          onChange={(on) => run(on ? enablePush : disablePush)}
+        />
+      )}
+      <ErrorText>{error}</ErrorText>
+    </section>
+  )
+}
+
+/** What happened, newest first, from the server. It is read again when the phone reports something. */
+function History({ deviceId, events }) {
+  const { data, error, reload } = useApi('/api/alerts/list', { body: { deviceId } })
+  const [older, setOlder] = useState([])
+  const [moreError, setMoreError] = useState(null)
+  const newest = events.findLast((event) => event.trigger)?.id
+  const seen = useRef(newest)
+  useEffect(() => {
+    if (seen.current === newest) return
+    seen.current = newest
+    reload()
+  }, [newest, reload])
+
+  const all = [...(data ?? []), ...older.filter((old) => !data?.some(({ id }) => id === old.id))]
+  const last = older.at(-1) ?? data?.at(-1)
+  const [ended, setEnded] = useState(false)
+  const more = async () => {
+    try {
+      const next = await api('/api/alerts/list', { deviceId, beforeId: last.id })
+      setOlder([...older, ...next])
+      setEnded(next.length < 100)
+      setMoreError(null)
+    } catch (failure) {
+      setMoreError(failure.message)
+    }
+  }
+  return (
+    <section className={ui.section} aria-label="What happened">
+      <h2>What happened</h2>
+      <ErrorText>{error ?? moreError}</ErrorText>
+      {data && all.length === 0 && <p className={ui.muted}>Nothing yet.</p>}
+      <ul className={ui.list}>
+        {all.map(({ id, timestamp, message }) => (
+          <li key={id} className={ui.row}>
+            <span className={ui.rowMain}>
+              {message}
+              <small>{dateTime(timestamp)}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {data?.length === 100 && !ended && (
+        <div>
+          <Button onClick={more}>Show more</Button>
+        </div>
+      )}
+    </section>
+  )
+}

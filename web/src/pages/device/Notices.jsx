@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { DeviceEvent_Level as Level } from '../../gen/ussoi/v1/ussoi_pb.js'
-import { distanceText, metersOutside } from '../../core/area.js'
 import { recordingErrors } from '../../core/cameraRecordings.js'
 import { camerasOf } from '../../core/cameraView.js'
 import { Link } from '../../core/ControlClient.js'
@@ -10,14 +9,13 @@ import ui from '../../ui/ui.module.css'
 import css from './Notices.module.css'
 
 /**
- * What went wrong, in view without opening the log: the end of the link, a failed recording, a phone that left its area,
- * and the newest event that matters. Only the event can be dismissed; the others stay as long as their state.
+ * What went wrong, in view without opening the log: the end of the link, a failed recording and
+ * the newest event that matters. Only the event can be dismissed; the others stay as long as their state.
  */
-export default function Notices({ model, view, area }) {
+export default function Notices({ model, view }) {
   const [dismissedId, setDismissedId] = useState(0)
   const ended = view.link === Link.ENDED && view.linkEndReason
   const failed = recordingErrors(camerasOf(view.deviceHello, view.state), view.state)
-  const outside = metersOutside(area, view.telemetry?.location)
   const event = noticeOf(view.events, dismissedId, [ended, ...failed.map((failure) => failure.error)].filter(Boolean))
 
   return (
@@ -30,7 +28,6 @@ export default function Notices({ model, view, area }) {
       {failed.map(({ text }) => (
         <Notice key={text} text={text} />
       ))}
-      {outside > 0 && <Notice text={`The phone has left its area. It is ${distanceText(outside)} outside.`} warning />}
       {event && (
         <Notice key={event.id} text={event.message} warning={event.level === Level.WARN}>
           <Button kind="plain" onClick={() => setDismissedId(view.events.at(-1).id)}>

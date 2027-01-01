@@ -48,6 +48,9 @@ function draw(state) {
   )
 }
 
+// The numbers of EventTrigger.
+element('moved').onclick = () => request('/action', { action: 'happen', value: 6 })
+element('battery').onclick = () => request('/action', { action: 'happen', value: 2 })
 element('offline').onclick = () => request('/action', { action: 'offline' })
 request('/state')
 setInterval(() => request('/state'), 1000)

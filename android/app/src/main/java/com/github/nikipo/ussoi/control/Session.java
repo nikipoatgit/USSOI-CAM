@@ -5,6 +5,7 @@ import android.os.SystemClock;
 
 import com.github.nikipo.ussoi.BuildConfig;
 import com.github.nikipo.ussoi.browse.BrowseManager;
+import com.github.nikipo.ussoi.events.EventMonitor;
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.media.DefaultMediaController;
 import com.github.nikipo.ussoi.media.MediaController;
@@ -90,6 +91,7 @@ public final class Session {
     private final ShellManager shell;
     private final BrowseManager browse;
     private final TelemetryReader telemetry;
+    private final EventMonitor events;
     private final NetworkWatcher network;
     private final RequestRouter router;
     private final Outbox outbox;
@@ -149,7 +151,9 @@ public final class Session {
                 (id, events) -> new ServerSocket(lowPriorityClient, config.server.browseUrl(id), fsm.token(), events),
                 (id, events) -> new ServerSocket(downloadClient, config.server.downloadUrl(id), fsm.token(), events),
                 this::onBrowseChanged);
-        router = new RequestRouter(media, tunnels, shell, browse, this::readInfo, this::openIceServers, outbox::send);
+        events = new EventMonitor(this.context, settings, control.looper(), telemetry::readForEvents, new MonitorEvents());
+        state = withEvents(state);
+        router = new RequestRouter(media, tunnels, shell, browse, events, this::readInfo, this::openIceServers, outbox::send);
         this.reopenTunnels = reopenTunnels;
     }
 
@@ -159,6 +163,7 @@ public final class Session {
             listener.onDeviceState(state);
             network.start();
             telemetry.start();
+            events.start();
             fsm.start();
         });
     }
@@ -176,6 +181,10 @@ public final class Session {
     /** Tells the operator about a problem of the service itself. */
     public void warn(String message) {
         control.post(() -> report(Protocol.warning("service", "", message)));
+    }
+
+    private DeviceState withEvents(DeviceState old) {
+        return old.toBuilder().setEventRules(events.rules()).setAlarm(events.alarm()).build();
     }
 
     private void onNetworkChanged() {
@@ -305,6 +314,7 @@ public final class Session {
                 .setIdentity(DeviceDetails.identity(context))
                 .addAllCameras(media.cameras())
                 .setEncryptedBrowse(true)
+                .setEventSupport(events.support())
                 .setIcePublicKey(com.google.protobuf.ByteString.copyFrom(iceKeyPair.publicKey()));
         sentLimits = media.multiCamera();
         if (sentLimits != null) hello.setMultiCamera(sentLimits);
@@ -388,6 +398,7 @@ public final class Session {
         shell.close();
         browse.close();
         telemetry.stop();
+        events.stop();
         control.after(RELEASE_LIMIT_MS, () -> {
             if (!mediaReleased && isRecording()) control.after(RECORDING_RELEASE_LIMIT_MS - RELEASE_LIMIT_MS, this::giveUp);
             else giveUp();
@@ -461,6 +472,20 @@ public final class Session {
         @Override
         public void onSignal(String peerId, Signal signal) {
             outbox.sendSignal(peerId, signal);
+        }
+
+        @Override
+        public void onEvent(DeviceEvent event) {
+            report(event);
+        }
+    }
+
+    /** Passes on what the rules notice. Called on the control thread. */
+    private final class MonitorEvents implements EventMonitor.Listener {
+
+        @Override
+        public void onEventsChanged() {
+            updateState(withEvents(state));
         }
 
         @Override

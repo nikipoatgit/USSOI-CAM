@@ -3,6 +3,7 @@ package ussoi.device;
 import io.netty.channel.EventLoopGroup;
 import ussoi.browse.BrowseSession;
 import ussoi.browse.DownloadRegistry;
+import ussoi.alerts.AlertService;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
 import ussoi.db.TelemetryLog;
@@ -29,10 +30,11 @@ public final class DeviceRegistry {
     private final IceServerProvider ice;
     private final EventLog events;
     private final TelemetryLog telemetry;
+    private final AlertService alerts;
 
     public DeviceRegistry(EventLoopGroup loops, DeviceStore store, TunnelRegistry tunnels, RelayRegistry<Shell> shells,
                           RelayRegistry<BrowseSession> browseSessions, DownloadRegistry downloads,
-                          IceServerProvider ice, EventLog events, TelemetryLog telemetry) {
+                          IceServerProvider ice, EventLog events, TelemetryLog telemetry, AlertService alerts) {
         this.loops = loops;
         this.store = store;
         this.tunnels = tunnels;
@@ -42,6 +44,7 @@ public final class DeviceRegistry {
         this.ice = ice;
         this.events = events;
         this.telemetry = telemetry;
+        this.alerts = alerts;
     }
 
     /**
@@ -51,7 +54,7 @@ public final class DeviceRegistry {
      */
     public DeviceSession session(DeviceStore.Device device) {
         return sessions.computeIfAbsent(device.deviceId(),
-                id -> new DeviceSession(device, loops.next(), store, tunnels, ice, events, telemetry));
+                id -> new DeviceSession(device, loops.next(), store, tunnels, ice, events, telemetry, alerts));
     }
 
     /** Gives the session only if there is one already. */

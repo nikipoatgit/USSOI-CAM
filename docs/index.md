@@ -48,6 +48,7 @@ Video goes straight from the phone to the browser over UDP. Everything else goes
 ../web/documentation/watch
 ../web/documentation/video-settings
 ../web/documentation/recording
+../web/documentation/events
 ```
 
 ```{toctree}

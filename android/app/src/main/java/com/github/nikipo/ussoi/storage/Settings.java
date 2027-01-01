@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.SystemClock;
+import android.util.Base64;
 
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
@@ -50,6 +51,9 @@ public final class Settings {
     private static final String REMOTE_SHELL = "remote_shell";
     private static final String WAS_RUNNING = "was_running";
     private static final String ASKED_PERMISSIONS = "asked_permissions";
+    /** The message EventRules in Base64. */
+    private static final String EVENT_RULES = "event_rules";
+    private static final String BOOT_COUNT = "boot_count";
 
     /** What an admin may look at. Only files, unless the app was built with personal data. */
     public enum Shared {
@@ -342,6 +346,28 @@ public final class Settings {
             default:
                 return "auto";
         }
+    }
+
+    /** What this phone watches for, as an {@code EventRules} message. Empty until something was changed. */
+    public byte[] eventRules() {
+        try {
+            return Base64.decode(prefs.getString(EVENT_RULES, ""), Base64.NO_WRAP);
+        } catch (IllegalArgumentException e) {
+            return new byte[0];
+        }
+    }
+
+    public void setEventRules(byte[] rules) {
+        put(EVENT_RULES, Base64.encodeToString(rules, Base64.NO_WRAP));
+    }
+
+    /** How often Android had started when a session last looked, or -1. */
+    public int bootCount() {
+        return prefs.getInt(BOOT_COUNT, -1);
+    }
+
+    public void setBootCount(int count) {
+        prefs.edit().putInt(BOOT_COUNT, count).apply();
     }
 
     private void put(String key, String value) {

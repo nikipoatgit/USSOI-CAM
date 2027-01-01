@@ -42,21 +42,30 @@ public final class PasswordCheck {
      */
     CompletableFuture<Device> verifyAndFindPhone(ApiRequest request, String what) {
         String deviceId = request.text("deviceId", ApiRequest.MAX_NAME);
+        return verify(request, what, deviceId)
+                .thenCompose(done -> store.deviceOf(request.session().userId(), deviceId))
+                .thenApply(device -> device.orElseThrow(() -> new ApiException(404, "There is no such phone.")));
+    }
+
+    /**
+     * Checks the field password, which must be that of the caller. Fails like {@link #verifyAndFindPhone}.
+     *
+     * @param deviceId the phone it is about, for the log, or {@code null}
+     */
+    CompletableFuture<Void> verify(ApiRequest request, String what, String deviceId) {
         String password = request.raw("password", UserApi.MAX_PASSWORD);
         String userId = request.session().userId();
         String address = request.client().address();
         if (!limit.tryAcquire(address)) throw new ApiException(429, "Too many attempts. Wait 5 minutes and try again.");
         return users.find(userId)
                 .thenCompose(user -> passwords.verify(password, user.map(UserStore.User::passwordHash).orElse(null)))
-                .thenCompose(correct -> {
+                .thenAccept(correct -> {
                     if (!correct) {
                         log.warn("wrong password for {} from user {} at {}", what, userId, address);
                         events.add(EventLog.Level.WARN, "admin", "wrong password for " + what, deviceId, userId, null);
                         throw new ApiException(403, "Wrong password.");
                     }
                     limit.release(address);
-                    return store.deviceOf(userId, deviceId);
-                })
-                .thenApply(device -> device.orElseThrow(() -> new ApiException(404, "There is no such phone.")));
+                });
     }
 }

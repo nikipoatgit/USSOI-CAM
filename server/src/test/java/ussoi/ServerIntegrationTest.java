@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ussoi.auth.FrameCipher;
 import ussoi.auth.SealedBox;
+import ussoi.auth.Totp;
 import ussoi.auth.TestFrames;
 import ussoi.auth.TestSealer;
 import ussoi.v1.*;
@@ -1785,5 +1786,82 @@ class ServerIntegrationTest {
         JsonNode list = post("/api/admin/users/list", admin, Map.of()).body;
         assertTrue(list.get(0).get("allRooms").asBoolean());
         assertFalse(list.get(1).get("allRooms").asBoolean());
+    }
+
+    private Http loginWith(String code) throws Exception {
+        return postSealed("/api/auth/login", null, Map.of("userId", "admin", "password", adminPassword, "code", code));
+    }
+
+    private static String codeIn(int steps) {
+        return Totp.code(Totp.decode(SECRET), System.currentTimeMillis() / 30_000 + steps);
+    }
+
+    private static final String SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+
+    @Test
+    void twoStepLoginNeedsAFreshCode() throws Exception {
+        String other = login("admin", adminPassword);
+        Map<String, String> wanted = Map.of("password", adminPassword, "secret", SECRET, "code", codeIn(-1));
+        assertEquals(403, postSealed("/api/admin/two-step/enable", addUser("op", "operator"), wanted).status);
+        assertEquals(403, postSealed("/api/admin/two-step/enable", admin, Map.of("password", "wrong", "secret", SECRET, "code", codeIn(0))).status);
+        assertEquals(400, postSealed("/api/admin/two-step/enable", admin, Map.of("password", adminPassword, "secret", SECRET, "code", "12")).status);
+        assertEquals(200, postSealed("/api/admin/two-step/enable", admin, wanted).status);
+        assertEquals(401, post("/api/auth/me", other, Map.of()).status, "it needed only the password");
+        assertEquals(200, post("/api/auth/me", admin, Map.of()).status);
+
+        Http asked = loginWith("");
+        assertTrue(asked.body.get("needsCode").asBoolean());
+        assertNull(asked.cookie);
+        assertEquals(401, loginWith("000").status);
+        assertEquals(401, loginWith(wanted.get("code")).status, "used for switching it on");
+        String code = codeIn(0);
+        Http in = loginWith(code);
+        assertEquals(200, in.status);
+        assertNotNull(in.cookie);
+        assertEquals(401, loginWith(code).status, "used once");
+
+        JsonNode me = post("/api/admin/users/list", admin, Map.of()).body.get(0);
+        assertTrue(me.get("twoStep").asBoolean());
+        server.close();
+        settings.put("login.twoStepOff", "admin");
+        startServer();
+        login("admin", adminPassword);
+    }
+
+    @Test
+    void whatARuleNoticesIsKeptForThoseWhoMaySeeThePhone() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        String viewer = addUser("eve", "viewer");
+        TestSocket page = browser(viewer);
+        page.await(Envelope.BodyCase.SERVER_HELLO);
+        long at = System.currentTimeMillis() - 60_000;
+        phone.send(Envelope.newBuilder().setDeviceEvent(DeviceEvent.newBuilder().setTimestampMs(at).setComponent("events")
+                .setMessage("The phone moved.").setTrigger(EventTrigger.EVENT_TRIGGER_MOVED)));
+        assertEquals(EventTrigger.EVENT_TRIGGER_MOVED, page.await(Envelope.BodyCase.DEVICE_EVENT).getDeviceEvent().getTrigger());
+        JsonNode list = post("/api/alerts/list", viewer, Map.of("deviceId", DEVICE)).body;
+        assertEquals(1, list.size());
+        assertEquals("The phone moved.", list.get(0).get("message").asText());
+        assertEquals(at, list.get(0).get("timestamp").asLong());
+        assertEquals(404, post("/api/alerts/list", viewer, Map.of("deviceId", "other")).status);
+
+        Request.Builder rule = Request.newBuilder().setSaveEventRule(SaveEventRule.newBuilder()
+                .setRule(EventRule.newBuilder().setRuleId("a").setTrigger(EventTrigger.EVENT_TRIGGER_MOVED)));
+        assertEquals(ussoi.v1.ErrorCode.ERROR_CODE_FORBIDDEN, refused(page, "r", rule).getCode());
+
+        assertEquals(400, post("/api/alerts/subscribe", viewer, Map.of("endpoint", "https://127.0.0.1/x", "publicKey", "x", "auth", "x")).status);
+        assertEquals(65, Base64.getUrlDecoder().decode(post("/api/alerts/push-key", viewer, Map.of()).body.get("publicKey").asText()).length);
+    }
+
+    @Test
+    void adminsSeeWhatUsersDid() throws Exception {
+        String operator = addUser("op", "operator");
+        assertEquals(403, post("/api/admin/activity/list", operator, Map.of()).status);
+        assertEquals(200, post("/api/auth/logout", operator, Map.of()).status);
+        JsonNode all = post("/api/admin/activity/list", admin, Map.of()).body;
+        assertEquals("logged out", all.get(0).get("message").asText());
+        assertEquals("op", all.get(0).get("userId").asText());
+        for (JsonNode one : post("/api/admin/activity/list", admin, Map.of("userId", "op", "beforeId", all.get(0).get("id").asLong())).body) {
+            assertEquals("op", one.get("userId").asText());
+        }
     }
 }

@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import { api } from '../../api.js'
 import { ALL_ROOMS, choiceOf, describeRooms, roomFields, roomProblem, withRoom } from '../../core/roomAccess.js'
 import { useApi, useRemove, useUser } from '../../hooks.js'
 import ApiForm from '../../ui/ApiForm.jsx'
+import { lazyPart } from '../../ui/lazyPart.js'
 import { Button, Check, ErrorText, Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
+
+const TwoStep = lazyPart(() => import('./TwoStep.jsx'))
 
 const ROLES = { viewer: 'Viewer', operator: 'Operator', admin: 'Admin' }
 
@@ -17,7 +20,7 @@ export default function Users() {
   const { data: users, error, reload } = useApi('/api/admin/users/list')
   const { data: rooms, error: roomsError } = useApi('/api/rooms/list', { everyMs: 5000 })
   const { remove, removeError } = useRemove('/api/admin/users/delete', reload)
-  const [open, setOpen] = useState({}) // the one open form: 'add', or 'password' or 'rooms' of a user
+  const [open, setOpen] = useState({}) // the one open form: 'add', or 'password', 'rooms' or 'twoStep' of a user
   const close = () => setOpen({})
 
   return (
@@ -31,6 +34,7 @@ export default function Users() {
                 <strong>{user.name}</strong>
                 <small>
                   {ROLES[user.role.toLowerCase()]}, ID {user.userId}
+                  {user.twoStep && ', two-step login'}
                   {user.createdAt && `, added ${new Date(user.createdAt).toLocaleDateString()}`}
                 </small>
                 <small>{describeRooms(user, rooms)}</small>
@@ -48,6 +52,11 @@ export default function Users() {
                 >
                   Password
                 </Button>
+                {(user.twoStep || user.userId === me.userId) && (
+                  <Button kind="plain" aria-label={`Two-step login of ${user.userId}`} onClick={() => setOpen({ form: 'twoStep', userId: user.userId })}>
+                    Two-step
+                  </Button>
+                )}
                 {user.userId !== me.userId && (
                   <Button
                     kind="plain"
@@ -60,6 +69,18 @@ export default function Users() {
               </span>
             </div>
             {open.form === 'rooms' && open.userId === user.userId && <UserRooms user={user} rooms={rooms} onDone={reload} onClose={close} />}
+            {open.form === 'twoStep' && open.userId === user.userId && !user.twoStep && (
+              <Suspense fallback={<p className={ui.muted}>Loading…</p>}>
+                <TwoStep userId={user.userId} onDone={reload} onClose={close} />
+              </Suspense>
+            )}
+            {open.form === 'twoStep' && open.userId === user.userId && user.twoStep && (
+              <ApiForm label="Turn off two-step login" path="/api/admin/two-step/disable" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
+                <Field label="Your password">
+                  <input name="password" type="password" autoComplete="current-password" required autoFocus />
+                </Field>
+              </ApiForm>
+            )}
             {open.form === 'password' && open.userId === user.userId && (
               <ApiForm label="Set password" path="/api/admin/users/set-password" fixed={{ userId: user.userId }} onDone={reload} onClose={close}>
                 <Field label={`New password for ${user.userId}`}>

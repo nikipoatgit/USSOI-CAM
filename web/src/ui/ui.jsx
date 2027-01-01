@@ -5,6 +5,7 @@
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
+import { disablePush } from '../core/push.js'
 import { useOutdated } from '../core/release.js'
 import { useUser } from '../hooks.js'
 import css from './ui.module.css'
@@ -160,6 +161,7 @@ function AccountMenu() {
   const [error, setError] = useState(null)
   const signOut = async () => {
     try {
+      await disablePush().catch(() => {}) // alerts must not stop anybody from signing out
       await api('/api/auth/logout')
       navigate('/login', { replace: true })
     } catch (failure) {

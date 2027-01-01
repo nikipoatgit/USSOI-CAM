@@ -78,6 +78,17 @@ Experimental. Only a phone that sends `DeviceHello.multi_camera` knows these fie
 - **Cameras come and go.** `DeviceState.camera_list` always has all cameras that were connected since the app started, with `disconnected` for those that are gone.
 - A phone that is hot or too slow first slows down small tiles, then the large one, and recordings last. `reduced_by_phone` says so.
 
+## Events
+
+A phone that sends `DeviceHello.event_support` watches itself by rules and reports what happens. It keeps the rules in its own settings, so they stay the same in another room, on another server and after a long time offline.
+
+- `DeviceState.event_rules` has all rules. Some come with the app (`built_in`): phone offline, battery low and battery hot are on, charger unplugged is off. Viewers see the rules; operators and admins change them.
+- `save_event_rule` adds a rule or replaces the one with the same `rule_id`, so it can be sent again. `INVALID_ARGUMENT` when the id, threshold (1 to 100), area (radius 20 m to 1,000 km) or trigger is not valid, `INVALID_STATE` at more than 50 rules. `remove_event_rule` refuses a `built_in` one.
+- When a rule fires, the phone sends a `DeviceEvent` with `trigger` set, and the time it happened. Like other events, the last 20 are kept while it is offline. A rule fires once and again only after its cause was gone: 3 percent or degrees back, inside the area again, a minute without movement. An inaccurate location does not count as outside.
+- **`PHONE_OFFLINE` is noticed by the server**, 60 s after the connection is lost, if the last state of the phone has that rule switched on. The server then makes the `DeviceEvent` itself. It cannot have an alarm.
+- The server keeps every event with a `trigger` and sends it to the browsers that asked for alerts (Web Push).
+- `set_alarm` starts or stops SOS on the phone, as sound, light or both. It ends by itself after 10 minutes, one of a rule after 1 minute. The sound uses the alarm volume at its loudest. The light needs a camera light that is not in use by a camera. `DeviceState.alarm` says what runs.
+
 ## Weak links
 
 Video goes another way than control, but both share the phone's radio. So video has to give way:

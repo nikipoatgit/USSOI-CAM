@@ -61,7 +61,7 @@ public final class DeviceStore {
      * @param table the table or alias with the room_key
      * @param userId an SQL expression, such as {@code ?} or a column, never the id itself
      */
-    private static String allowed(String table, String userId) {
+    static String allowed(String table, String userId) {
         return " EXISTS (SELECT 1 FROM users a WHERE a.user_id=" + userId + " AND (a.role='admin' OR a.all_rooms=1 OR EXISTS"
                 + " (SELECT 1 FROM user_rooms ar WHERE ar.user_id=a.user_id AND ar.room_key=" + table + ".room_key)))";
     }

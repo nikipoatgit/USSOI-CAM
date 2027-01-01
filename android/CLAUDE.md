@@ -43,6 +43,7 @@ doxygen                        # website of the code comments, in build/docs/htm
 | `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink`. `SwitchedConnection` carries the bytes over UDP and WebSocket, `SwitchedStream` decides between them, `WebRtcUdpPaths` makes the UDP ones |
 | `shell/` | Remote shell: `ShellManager` (one at a time, only if allowed), `ShellSession` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `LowPrioritySocketFactory` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
 | `browse/` | Files, messages, calls, notifications and contacts for an admin: `BrowseManager` (the session and the downloads), `BrowseSession` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadSession`, `DownloadBody` (a file, or a folder as ZIP), `DownloadThrottle`, `NotificationListener` and `NotificationHistory` |
+| `events/` | Rules for what the phone watches, and SOS: `EventMonitor` joins `EventRuleBook` (checks and keeps them), `EventEvaluator` (when one fires), `MotionDetector` and `SosAlarm`. It also watches while offline |
 | `system/` | telemetry readers, device details, runtime permissions |
 | `storage/` | `Settings` (encrypted preferences), `Switch` (a yes or no of them kept in memory, because decrypting is slow; its key must be written nowhere else), `StorageFolder` (folder the user chose) |
 | `logging/` | `AppLog` to logcat and rotating files |
@@ -216,6 +217,7 @@ Rules:
 - `TunnelTest`: a real `Tunnel` and WebSocket against `mockwebserver3` with a fake `SerialLink`, on timers ten times faster. It covers the tunnel state machine.
 - `SwitchedConnectionTest`: a real WebSocket and a fake UDP path.
 - `ShellManagerTest`: a real WebSocket against `mockwebserver3` with a fake `Terminal`.
+- `EventRulesTest`: rules that are kept, when they fire, movement.
 - `BrowseManagerTest`: sessions and downloads over real WebSockets with real files; the Android providers are a fake. `NotificationHistoryTest`, `DownloadThrottleTest`.
 
 **Tested on a real phone** (TECNO IN3, Android 7.0, 2026-12-23): finding a server, login, both video modes at 1280x720, and recording while streaming. It delivered 16 to 17 of the requested 30 fps in a dark room; not yet measured in good light. Login and control went over `adb reverse`, video over Wi-Fi. *Stay connected* (2026-12-24): kill, update and Stop on the same phone and the emulator, reboot on the emulator only. Files, downloads, messages and contacts (2026-12-24): on the same phone and an emulator with Android 17, with control over `adb reverse`; SMS pages and live notifications on the emulator only.
@@ -225,4 +227,6 @@ Several cameras (2026-12-30): on an emulator with Android 17 only, whose two cam
 
 Several cameras on the TECNO IN3 (2027-01-01), with a changed copy of the app whose USB cameras are drawn by the phone: Slide and Grid in both modes, up to 4 recordings at once, unplugging and replugging, and the folders of the recordings. The video dropped to 8 to 21 fps while 3 cameras recorded: WEBRTC was encoded as VP8 on the CPU, because the phone sends in the browser's first format. Since H.264 comes first and uses the hardware: 15 fps beside four recordings in 1080p, 20 in 480p, and 30 beside one of a real camera.
 
-**Not tested on any device yet:** any real USB camera, built-in cameras together on a real phone, high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.
+Events (2027-01-02): on an emulator with Android 17, every kind but *battery hot* and *enters an area*, SOS, and rules after a kill.
+
+**Not tested on any device yet:** events, SOS sound and light on a real phone, any real USB camera, built-in cameras together on a real phone, high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.

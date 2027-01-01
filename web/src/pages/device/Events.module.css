@@ -1,0 +1,6 @@
+/* Covers the video page below the top line. */
+.cover { flex: 1; min-height: 0; overflow-y: auto; }
+.map { height: 300px; border-radius: var(--radius); isolation: isolate; }
+.form { max-width: 520px; padding: 4px 0 20px; }
+.toggle { min-width: 64px; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }

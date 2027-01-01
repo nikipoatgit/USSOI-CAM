@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
 import ussoi.TextUtils;
 import ussoi.Version;
+import ussoi.alerts.AlertService;
 import ussoi.auth.FrameCipher;
 import ussoi.auth.Role;
 import ussoi.auth.SealedBox;
@@ -24,6 +25,7 @@ import ussoi.v1.DeviceState;
 import ussoi.v1.Envelope;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
+import ussoi.v1.EventTrigger;
 import ussoi.v1.GetDeviceInfo;
 import ussoi.v1.OpenBrowseSession;
 import ussoi.v1.PeerDisconnected;
@@ -58,6 +60,8 @@ import java.util.function.Consumer;
 public final class DeviceSession {
     /** How long the phone may take to answer a request. */
     private static final int REQUEST_TIMEOUT_S = 10;
+    /** How long the phone must be gone before people are told. A change of network takes less. */
+    private static final int OFFLINE_ALERT_S = 60;
     /** Longest id of a tunnel link, in characters. */
     private static final int MAX_LINK_ID = 64;
     /** Longest request id a browser may use, in characters. */
@@ -85,6 +89,7 @@ public final class DeviceSession {
     private final IceServerProvider ice;
     private final EventLog events;
     private final TelemetryLog telemetry;
+    private final AlertService alerts;
 
     private final DeviceLink link = new DeviceLink();
     private final PendingRequests pending = new PendingRequests();
@@ -109,12 +114,14 @@ public final class DeviceSession {
     /** True after an admin removed the phone. New connections are then refused. */
     private boolean removed;
     private long telemetryLoggedAt;
+    /** How many connections of the phone there were. */
+    private int connections;
     /** Copy of the link state that other threads may read. */
     private volatile boolean online;
 
     /** Starts offline, with the hello and state stored for this phone. Stored data that cannot be read is ignored. */
     DeviceSession(DeviceStore.Device device, EventExecutor loop, DeviceStore store, TunnelRegistry tunnels,
-                  IceServerProvider ice, EventLog events, TelemetryLog telemetry) {
+                  IceServerProvider ice, EventLog events, TelemetryLog telemetry, AlertService alerts) {
         this.deviceId = device.deviceId();
         this.loop = loop;
         this.store = store;
@@ -122,6 +129,7 @@ public final class DeviceSession {
         this.ice = ice;
         this.events = events;
         this.telemetry = telemetry;
+        this.alerts = alerts;
         try {
             hello = device.hello() == null ? null : DeviceHello.parseFrom(device.hello());
             state = device.state() == null ? null : DeviceState.parseFrom(device.state());
@@ -155,6 +163,7 @@ public final class DeviceSession {
             }
             Peer old = phone;
             phone = peer;
+            connections++;
             phoneKey = null;
             orphanedOwner = "";
             if (old != null) {
@@ -175,7 +184,30 @@ public final class DeviceSession {
             transition(DeviceLink.Event.DISCONNECTED, "phone connection closed");
             failAllPending("The phone went offline before it answered.");
             save();
+            int connection = connections;
+            loop.schedule(() -> stillOffline(connection), OFFLINE_ALERT_S, TimeUnit.SECONDS);
         });
+    }
+
+    /**
+     * Raises the alert that the phone cannot send itself, if its rule is on.
+     *
+     * @param connection the one that was lost. After a newer one there is nothing to tell
+     */
+    private void stillOffline(int connection) {
+        if (phone != null || removed || connection != connections || !alertsWhenOffline(state)) return;
+        long now = System.currentTimeMillis();
+        String message = "The phone went offline.";
+        alerts.raise(deviceId, now - TimeUnit.SECONDS.toMillis(OFFLINE_ALERT_S), message);
+        broadcast(envelope().setDeviceEvent(DeviceEvent.newBuilder().setTimestampMs(now).setComponent("events")
+                .setLevel(DeviceEvent.Level.LEVEL_WARN).setMessage(message)
+                .setTrigger(EventTrigger.EVENT_TRIGGER_PHONE_OFFLINE)).build());
+    }
+
+    /** Whether the phone wants people to know when it is gone. */
+    static boolean alertsWhenOffline(DeviceState state) {
+        return state != null && state.getEventRules().getRulesList().stream().anyMatch(rule -> rule.getEnabled()
+                && rule.getTrigger() == EventTrigger.EVENT_TRIGGER_PHONE_OFFLINE);
     }
 
     /**
@@ -261,7 +293,7 @@ public final class DeviceSession {
         telemetry.add(deviceId, now, envelope.getTelemetry());
     }
 
-    /** Sends the event to the browsers. Warnings and errors also go to the log. */
+    /** Sends the event to the browsers. What a rule noticed becomes an alert, other warnings and errors go to the log. */
     private void onEvent(Envelope envelope) {
         DeviceEvent event = envelope.getDeviceEvent();
         String rid = PendingRequests.originalId(event.getRequestId());
@@ -270,7 +302,9 @@ public final class DeviceSession {
             case LEVEL_WARN -> EventLog.Level.WARN;
             default -> null;
         };
-        if (level != null) {
+        if (event.getTrigger() != EventTrigger.EVENT_TRIGGER_UNSPECIFIED) {
+            alerts.raise(deviceId, event.getTimestampMs(), TextUtils.clean(event.getMessage(), 300));
+        } else if (level != null) {
             events.add(level, "phone." + TextUtils.clean(event.getComponent(), 32), event.getMessage(), deviceId, null,
                     rid);
         }

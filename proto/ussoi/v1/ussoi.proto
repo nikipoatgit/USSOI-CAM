@@ -36,6 +36,7 @@ message DeviceHello {
   bytes ice_public_key = 4;  // X-Wing public key for StartStream.sealed_ice_servers, new for each connection. The server keeps it to itself
   MultiCamera multi_camera = 5;  // absent: this app uses one camera at a time and ignores CameraView
   bool encrypted_browse = 6;    // takes OpenBrowseSession.sealed_key. Older apps send files unencrypted, and nothing else
+  EventSupport event_support = 7;  // absent: this app knows no event rules
 }
 
 // What a phone can do with several cameras at once, see "Several cameras" in proto/README.md.
@@ -103,6 +104,10 @@ message Request {
     OpenBrowseSession open_browse_session = 10;      // the same
     OpenDownload open_download = 11;  // the same
     AdjustCamera adjust_camera = 12;  // needs Camera.has_light or Camera.max_zoom, so older apps are never asked
+    // Only with DeviceHello.event_support, see "Events" in proto/README.md:
+    SaveEventRule save_event_rule = 13;
+    RemoveEventRule remove_event_rule = 14;
+    SetAlarm set_alarm = 15;
   }
 }
 
@@ -112,6 +117,60 @@ message AdjustCamera {
   string camera_id = 1;
   optional bool light = 2;
   optional float zoom = 3;  // from 1 to Camera.max_zoom
+}
+
+// ---- Events, see "Events" in proto/README.md ----
+
+// What the phone can watch and do.
+message EventSupport {
+  repeated EventTrigger triggers = 1;
+  bool alarm_sound = 2;
+  bool alarm_light = 3;
+}
+
+// What makes an event happen.
+enum EventTrigger {
+  EVENT_TRIGGER_UNSPECIFIED = 0;
+  EVENT_TRIGGER_PHONE_OFFLINE = 1;  // noticed by the server, because the phone cannot say it
+  EVENT_TRIGGER_BATTERY_LOW = 2;    // threshold in percent
+  EVENT_TRIGGER_BATTERY_HOT = 3;    // threshold in degrees Celsius
+  EVENT_TRIGGER_AREA_LEFT = 4;      // with area
+  EVENT_TRIGGER_AREA_ENTERED = 5;   // with area
+  EVENT_TRIGGER_MOVED = 6;          // after it lay still for a minute
+  EVENT_TRIGGER_SCREEN_ON = 7;
+  EVENT_TRIGGER_CHARGER_UNPLUGGED = 8;
+  EVENT_TRIGGER_CHARGER_PLUGGED_IN = 9;
+  EVENT_TRIGGER_PHONE_RESTARTED = 10;
+}
+
+// One thing the phone watches for. The phone keeps them, also in its settings, so never reuse a number.
+message EventRule {
+  string rule_id = 1;  // [A-Za-z0-9_-], at most 64. Chosen by the browser for a new one
+  EventTrigger trigger = 2;
+  bool enabled = 3;
+  uint32 threshold = 4;
+  EventArea area = 5;
+  bool alarm_sound = 6;  // the phone also sounds SOS for a minute
+  bool alarm_light = 7;  // the phone also blinks SOS for a minute
+  bool built_in = 8;     // came with the app. It can be changed and switched off, not removed. Set by the phone
+}
+message EventArea {
+  double latitude = 1;
+  double longitude = 2;
+  uint32 radius_m = 3;
+  string name = 4;  // for people, may be empty
+}
+message EventRules { repeated EventRule rules = 1; }
+
+message SaveEventRule { EventRule rule = 1; }  // adds it, or replaces the one with its rule_id
+message RemoveEventRule { string rule_id = 1; }
+message SetAlarm {  // both false = stop
+  bool sound = 1;
+  bool light = 2;
+}
+message AlarmState {
+  bool sound = 1;
+  bool light = 2;
 }
 
 enum StreamMode {
@@ -247,6 +306,9 @@ message DeviceState {
   CameraList camera_list = 6;    // goes before DeviceHello.cameras, because cameras come and go
   repeated CameraSettings camera_settings = 8;  // one for each running camera that has its light on or is zoomed
   repeated CameraRecordingState camera_recordings = 7;  // one for each camera that records, waits or failed. "recording" sums them up
+  // Only with DeviceHello.event_support:
+  EventRules event_rules = 9;
+  AlarmState alarm = 10;  // what sounds or blinks now
 }
 
 message CameraSettings {
@@ -365,6 +427,7 @@ message DeviceEvent {
   string component = 3;
   string message = 4;
   string request_id = 5;  // the request that caused it, if any
+  EventTrigger trigger = 6;  // set when a rule noticed it. The server keeps these and alerts people
 }
 
 // ---- Remote shell, on sockets of its own ----

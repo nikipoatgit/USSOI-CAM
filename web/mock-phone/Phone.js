@@ -12,6 +12,7 @@ import { Cameras } from './cameras.js'
 import { ChromePage } from './ChromePage.js'
 import { PROTOCOL, RELEASE } from './config.js'
 import { Connection } from './Connection.js'
+import { Events } from './Events.js'
 import { log } from './log.js'
 import { MAX_RECORDINGS, Recordings } from './Recordings.js'
 import { Refusal } from './refusal.js'
@@ -49,6 +50,7 @@ const IDENTITY = {
 /** The whole mock phone: it joins connection, cameras, stream and recordings, like `Session` of the phone app. */
 export class Phone {
   #cameras = new Cameras()
+  #events = new Events()
   #connection
   #recordings
   #stream
@@ -171,6 +173,14 @@ export class Phone {
     if (Object.hasOwn(LINKS, link)) this.#link = link
   }
 
+  /** Something happens that an event may watch for. @param {number} trigger a proto `EventTrigger` */
+  happen(trigger) {
+    const message = this.#events.fire(trigger)
+    if (!message) return
+    this.#publish()
+    this.#report(Level.WARN, 'events', message, '', trigger)
+  }
+
   /** Loses the control connection for 10 s. A video that runs goes on, as it does on a real phone. */
   goOffline() {
     this.#connection.goOffline(OFFLINE_MS)
@@ -201,6 +211,7 @@ export class Phone {
       cameras: this.#cameras.connected(),
       icePublicKey: this.#iceKeyPair.publicKey,
       multiCamera: { maxViewCameras: MAX_VIEW_CAMERAS, maxRecordings: MAX_RECORDINGS },
+      eventSupport: this.#events.support,
     })
     this.#send('deviceState', this.#state)
     this.#keptSignals.forEach(({ peerId, payload }) => this.#send('signal', { payload }, { peerId }))
@@ -259,6 +270,18 @@ export class Phone {
       case 'startTunnel':
       case 'stopTunnel':
         throw new Refusal(ErrorCode.NOT_FOUND, 'The USB device is not plugged in, or another tunnel uses it.')
+      case 'saveEventRule':
+        this.#events.save(value.rule)
+        this.#publish()
+        return undefined
+      case 'removeEventRule':
+        this.#events.remove(value.ruleId)
+        this.#publish()
+        return undefined
+      case 'setAlarm':
+        this.#events.alarm = { sound: value.sound, light: value.light }
+        this.#publish()
+        return undefined
       case 'openShell':
         throw new Refusal(ErrorCode.ANDROID_PERMISSION, 'The mock phone has no remote shell.')
       case 'openBrowseSession':
@@ -304,6 +327,8 @@ export class Phone {
       recording: this.#recordings.summary(),
       cameraRecordings: this.#recordings.snapshots(),
       cameraList: { cameras: this.#cameras.list() },
+      eventRules: this.#events.rules(),
+      alarm: this.#events.alarm,
     })
     if (equals(DeviceStateSchema, state, this.#state)) return
     if (!state.stream.ownerPeerId) this.#keptSignals = []
@@ -321,9 +346,9 @@ export class Phone {
   }
 
   /** Tells the operator something, now or after the next connect. */
-  #report(level, component, message, requestId) {
+  #report(level, component, message, requestId, trigger) {
     log(component, message, requestId)
-    const event = { timestampMs: BigInt(Date.now()), level, component, message, requestId }
+    const event = { timestampMs: BigInt(Date.now()), level, component, message, requestId, trigger }
     if (this.#connection.isOpen) this.#send('deviceEvent', event)
     else if (this.#keptEvents.push(event) > MAX_KEPT_EVENTS) this.#keptEvents.shift()
   }

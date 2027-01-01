@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /**
  * What admins change in the web UI, for one workspace.
@@ -42,6 +43,7 @@ public final class SettingsStore {
     public static final LogSettings DEFAULT_LOG_SETTINGS = new LogSettings(true, 14);
     private static final String TELEMETRY = "log.telemetry";
     private static final String RETENTION_DAYS = "log.keepDays";
+    private static final String PUSH_KEY = "alerts.pushKey";
 
     private final Database db;
     private final long workspace;
@@ -66,6 +68,21 @@ public final class SettingsStore {
 
     private Optional<String> value(Connection c, String key) throws SQLException {
         return Sql.one(c, rs -> rs.getString(1), "SELECT value FROM settings WHERE workspace_id=? AND key=?", workspace, key);
+    }
+
+    /**
+     * Gives the secret key that signs the alerts to browsers.
+     *
+     * @param make makes it if there is none yet
+     */
+    public CompletableFuture<String> pushKey(Supplier<String> make) {
+        return db.call(c -> {
+            Optional<String> known = value(c, PUSH_KEY);
+            if (known.isPresent()) return known.get();
+            String fresh = make.get();
+            Sql.update(c, "INSERT INTO settings(workspace_id,key,value) VALUES(?,?,?)", workspace, PUSH_KEY, fresh);
+            return fresh;
+        });
     }
 
     /** Gives the log settings from memory. Any thread may call it. */

@@ -11,6 +11,7 @@ import ussoi.v1.ViewLayout;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 /**
@@ -49,6 +50,26 @@ final class CommandFormatter {
                 parts.add("camera " + adjust.getCameraId());
                 if (adjust.hasLight()) parts.add(adjust.getLight() ? "light on" : "light off");
                 if (adjust.hasZoom()) parts.add("zoom " + adjust.getZoom());
+            }
+            case SAVE_EVENT_RULE -> {
+                var rule = request.getSaveEventRule().getRule();
+                parts.add(rule.getTrigger().name().replace("EVENT_TRIGGER_", "").toLowerCase(Locale.ROOT).replace('_', ' '));
+                parts.add(rule.getEnabled() ? "on" : "off");
+                if (rule.getThreshold() > 0) parts.add("at " + rule.getThreshold());
+                if (rule.hasArea()) {
+                    var area = rule.getArea();
+                    if (!area.getName().isEmpty()) parts.add(area.getName());
+                    parts.add(String.format(Locale.ROOT, "%.5f %.5f within %d m", area.getLatitude(), area.getLongitude(), area.getRadiusM()));
+                }
+                if (rule.getAlarmSound()) parts.add("with SOS sound");
+                if (rule.getAlarmLight()) parts.add("with SOS light");
+            }
+            case REMOVE_EVENT_RULE -> parts.add(request.getRemoveEventRule().getRuleId());
+            case SET_ALARM -> {
+                var alarm = request.getSetAlarm();
+                if (alarm.getSound()) parts.add("sound");
+                if (alarm.getLight()) parts.add("light");
+                if (parts.isEmpty()) parts.add("off");
             }
             case START_TUNNEL -> {
                 parts.add(request.getStartTunnel().getTunnelId());

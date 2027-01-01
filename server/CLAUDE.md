@@ -39,6 +39,7 @@ Java root: `src/main/java/ussoi/`
 | `http/DownloadResponse` | A download as an HTTP answer |
 | `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `SavedDataApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
+| `alerts/` | `AlertService` keeps what the rules of a phone noticed and sends it with `WebPush` (RFC 8291 and 8292, threads `push-`) |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`. The protocol version is checked before, in `WebSocketUpgradeHandler` |
 | `ws/LoginSocketRegistry` | Closes browser sockets when their login ends |
@@ -60,7 +61,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | Path | Role | Body | Answer |
 |---|---|---|---|
 | `/api/auth/public-key` | open | | `{publicKey, challenge}` |
-| `/api/auth/login` * | open | `userId, password` | `{ok, role, name}` and the login cookie |
+| `/api/auth/login` * | open | `userId, password, code?` | `{ok, role, name}` and the login cookie, or `{needsCode: true}` when the user has two-step login and there is no `code` |
 | `/api/auth/logout` | viewer | | `{ok}` |
 | `/api/auth/me` | viewer | | `{userId, name, role}` |
 | `/api/rooms/list` | viewer | | Only rooms the user may enter: `[{roomKey, roomId, roomName, devices: [{deviceId, name, online, lastSeenAt, replacedByDeviceId?}]}]`. `replacedByDeviceId`, for admins only, is the newest entry of the same phone after the app was installed again |
@@ -69,7 +70,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/tunnels/list` | operator | `deviceId` | `[{tunnelId, name, token, phoneConnected, controllers, listeners, portOpenTo, port, portError}]`. The token is the caller's own. `port` is 0 if there never was one |
 | `/api/tunnels/set-port` | admin | `deviceId, tunnelId, openTo` (`off`, `server`, `network`) | `{portOpenTo, port}`. The server chooses the number |
 | `/api/auth/device` * | open | see `../proto/README.md` | |
-| `/api/admin/users/list` | admin | | `[{userId, name, role, createdAt, allRooms, roomKeys}]` |
+| `/api/admin/users/list` | admin | | `[{userId, name, role, createdAt, allRooms, roomKeys, twoStep}]` |
 | `/api/admin/users/create` * | admin | `userId, name, password, role, allRooms, roomKeys` | `{ok}`. The rooms must be given, except for admins, who always have all |
 | `/api/admin/users/set-rooms` | admin | `userId, allRooms, roomKeys` | `{ok}`. Counts at once: the user's pages connect again (close code 1012) and open serial tools end |
 | `/api/admin/users/delete` | admin | `userId` | `{ok}`. The last admin cannot be removed. Also ends their tunnel tokens and open serial tools |
@@ -82,6 +83,13 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/telemetry/samples` | admin | `deviceId, from, to` | `[{timestamp, batteryPercent, ...}]`, at most 300 readings spread over the time |
 | `/api/admin/telemetry/list` | admin | `deviceId, from, to` | The same, every reading, oldest first, at most 5,000. For more, ask again from the last `timestamp` + 1 |
 | `/api/admin/telemetry/locations` | admin | `deviceId, from, to` | `{locations: [[timestamp, fixAt, latitude, longitude, accuracyM, speedMps]], nextFrom, hasMore, serverTime}`, oldest first, from at most 20,000 readings. Repeated fixes and steps under 3 m within 30 s are left out; unknown accuracy and speed are null. Ask again from `nextFrom` while there is `hasMore`, or later for what is new |
+| `/api/alerts/list` | viewer | `deviceId, beforeId?` | `[{id, timestamp, message}]`: what the rules of the phone noticed, newest first, at most 100 |
+| `/api/alerts/push-key` | viewer | | `{publicKey}` for a Web Push subscription |
+| `/api/alerts/subscribe` | viewer | `endpoint, publicKey, auth` | `{ok}`. This browser gets the alerts of all phones the user may see. Only known push services |
+| `/api/alerts/unsubscribe` | viewer | `endpoint` | `{ok}` |
+| `/api/admin/two-step/enable` * | admin | `password, secret, code` | `{ok}`, for the caller. Ends their other logins |
+| `/api/admin/two-step/disable` * | admin | `userId, password` (of the caller) | `{ok}` |
+| `/api/admin/activity/list` | admin | `userId?, beforeId?` | `[{id, timestamp, userId, component, message, detail, deviceName, result}]`: what users did, newest first, at most 100 |
 | `/api/admin/commands/list` | admin | `deviceId, from, to, beforeId?` | `[{id, timestamp, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
 | `/api/admin/shell/open` * | admin | `deviceId, password` | `{shellId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Remote shell" |
 | `/api/admin/browse/open` * | admin | `deviceId, password, key` | `{browseSessionId, unavailableReason}`. `unavailableReason` is why the phone did not open it, else null. See `../proto/README.md`, "Files, messages, calls, notifications and contacts" |
@@ -162,6 +170,8 @@ flowchart LR
 - Which rooms a user may enter is in `users.all_rooms` and `user_rooms`. `DeviceStore.allowed` is the only check: anything a user does with a phone gets it from `deviceOf`.
 - `workspaces` has one row, the owner's global session: settings and TURN servers belong to it. It has nothing to do with `sessions`, which are logins. `Server` reads its id once at the start and passes it to `SettingsStore`.
 - `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServerProvider` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them, or credentials made from them. An id is never used again, because browsers remember their choice.
+- `events` with the component `alert` are the alerts, with the time of the phone. `push_subscriptions` are the browsers that get them; they end with the user, a new password or Sign out, not with an expired login. The key that signs them is the setting `alerts.pushKey`; a new one would end all subscriptions.
+- `users.two_step_secret` is encrypted with `saved-data.key` and bound to the user. If it cannot be read, no code fits. `two_step_last` makes each code work once. `login.twoStepOff` in the config helps a locked-out admin.
 - `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
 - `devices.android_id` tells people that two entries are the same phone (`DeviceStore.replacedDevices`). Never identify a phone, join its data or allow anything by it. It is not logged, and not sent to browsers.
 - A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.
@@ -170,6 +180,7 @@ flowchart LR
 ## Rules
 - Loggers need a name below `ussoi`, else `logback.xml` hides their INFO lines.
 - Never log what is saved or seen of a phone's data.
+- Never log the endpoint of a push subscription: it is a secret address.
 - Never log passwords, tokens, cookies, TURN credentials or SDP, and never a whole `Envelope`, `Request`, `StartStream`, `Ok` or `IceServers`. Pass text from outside through `TextUtils.clean` before logging or storing it.
 - Every request gets exactly one response: the phone's, or an error after 10 s or when the phone leaves.
 - Errors for people are plain sentences that say what to do.

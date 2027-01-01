@@ -28,6 +28,7 @@ public final class LogsApi {
     private static final int LOCATION_READINGS = 20_000;
     private static final int MAX_COMMANDS = 1_000;
     private static final int SAMPLES = 300;
+    private static final int MAX_ACTIVITY = 100;
 
     /** The phone and the time that a request asks for. */
     private record Span(String deviceId, long from, long to) {}
@@ -56,6 +57,22 @@ public final class LogsApi {
                     .thenApply(LogsApi::locations);
         });
         routes.secured("/api/admin/commands/list", Role.ADMIN, this::commands);
+        routes.secured("/api/admin/activity/list", Role.ADMIN, this::activity);
+    }
+
+    /** Answers with what users did, newest first. The optional fields are {@code userId} and {@code beforeId}. */
+    private CompletableFuture<ApiResponse> activity(ApiRequest request) {
+        String userId = request.body().path("userId").asText("");
+        long beforeId = request.body().path("beforeId").asLong(Long.MAX_VALUE);
+        return events.activity(userId.isEmpty() ? null : userId, beforeId, MAX_ACTIVITY).thenApply(all -> {
+            ArrayNode result = ApiResponse.array();
+            for (EventLog.Activity a : all) {
+                result.addObject().put("id", a.id()).put("timestamp", a.timestamp()).put("userId", a.userId())
+                        .put("component", a.component()).put("message", a.message()).put("detail", a.detail())
+                        .put("deviceName", a.deviceName()).put("result", a.result());
+            }
+            return ApiResponse.of(result);
+        });
     }
 
     /** Reads and checks the phone and the time of a request. */

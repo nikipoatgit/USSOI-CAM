@@ -42,3 +42,7 @@ http.port=8080
 
 # STUN servers, comma separated. Leave the value empty to use none.
 #ice.stun=stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478
+
+# An admin lost the phone with the authenticator app: this user can log in with the password alone after the next
+# start. Remove the line again after that.
+#login.twoStepOff=admin

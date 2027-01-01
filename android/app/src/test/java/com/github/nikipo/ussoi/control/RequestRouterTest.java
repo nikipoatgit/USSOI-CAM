@@ -58,7 +58,7 @@ public class RequestRouterTest {
     }, (shellId, reply) -> {
         openedShell = shellId;
         reply.accept(Protocol.ok());
-    }, new FakeBrowse(), reply -> reply.accept(Protocol.ok()), this::openIce, envelope -> sent.add(envelope.build()));
+    }, new FakeBrowse(), (request, reply) -> reply.accept(Protocol.ok()), reply -> reply.accept(Protocol.ok()), this::openIce, envelope -> sent.add(envelope.build()));
 
     private List<IceServer> openIce(String requestId, ByteString sealed) throws GeneralSecurityException {
         if (!sealed.toStringUtf8().equals("box for " + requestId)) throw new GeneralSecurityException("secret detail");

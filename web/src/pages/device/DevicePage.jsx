@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useParams } from 'react-router-dom'
 import { socketUrl } from '../../api.js'
 import { CloseCode, Link, PROTOCOL_VERSION } from '../../core/ControlClient.js'
 import { DeviceModel } from '../../core/DeviceModel.js'
-import { loadArea, saveArea } from '../../core/area.js'
 import { controlReasons } from '../../core/controlReasons.js'
 import { Session } from '../../core/StreamSession.js'
 import { useApi, useUser } from '../../hooks.js'
 import { State, TopBar } from '../../ui/ui.jsx'
 import Controls from './Controls.jsx'
 import css from './DevicePage.module.css'
+import Events from './Events.jsx'
 import KeyValues from './KeyValues.jsx'
 import Notices from './Notices.jsx'
 import { Panel, PanelTabs } from './Panel.jsx'
@@ -47,11 +47,8 @@ function Device({ deviceId }) {
   const { data: rooms } = useApi('/api/rooms/list')
   const [tab, setTab] = useState(null)
   const [listening, setListening] = useState(false)
-  const [area, setArea] = useState(() => loadArea(deviceId))
-  const changeArea = (next) => {
-    setArea(next)
-    saveArea(deviceId, next)
-  }
+  const [showsEvents, setShowsEvents] = useState(false)
+  const pausedForEvents = useRef(false)
 
   useEffect(() => {
     model.start()
@@ -76,7 +73,21 @@ function Device({ deviceId }) {
   const identity = view.deviceHello?.identity
   const name = listed?.name || (identity ? `${identity.manufacturer} ${identity.model}` : 'Phone')
   const [tone, text] = LINK_TEXT[link] ?? (online ? ['good', 'Online'] : ['bad', 'Phone offline'])
-  const parts = { deviceId, model, view, reasons, choices, stats, area, changeArea }
+  const parts = { deviceId, model, view, reasons, choices, stats }
+
+  // While the events cover the page, this browser's own video is paused, and it goes on afterwards. A video that the
+  // operator paused stays so.
+  const openEvents = () => {
+    setShowsEvents(true)
+    if (!choices.mine || reasons.updateStream !== null || state.stream.paused) return
+    pausedForEvents.current = true
+    model.command('Pausing', 'updateStream', { paused: true })
+  }
+  const closeEvents = () => {
+    setShowsEvents(false)
+    if (pausedForEvents.current && choices.mine && reasons.updateStream === null) model.command('Resuming', 'updateStream', { paused: false })
+    pausedForEvents.current = false
+  }
 
   return (
     <div className={css.layout}>
@@ -86,13 +97,14 @@ function Device({ deviceId }) {
           <State tone={tone}>{text}</State>
         </span>
       </TopBar>
-      <main className={css.main}>
+      {showsEvents && <Events {...parts} onClose={closeEvents} />}
+      <main className={css.main} hidden={showsEvents}>
         <VideoStage {...parts} muted={!listening} />
-        <Notices model={model} view={view} area={area} />
+        <Notices model={model} view={view} />
         <Controls {...parts} listening={listening} setListening={setListening} />
         <div className={css.status}>
           <KeyValues telemetry={view.telemetry} atMs={view.telemetryAtMs} online={online} />
-          <PanelTabs open={tab} onOpen={setTab} tunnels={state?.tunnels ?? []} several={Boolean(choices.several)} />
+          <PanelTabs open={tab} onOpen={setTab} tunnels={state?.tunnels ?? []} several={Boolean(choices.several)} alarm={Boolean(state?.alarm?.sound || state?.alarm?.light)} onEvents={openEvents} />
         </div>
         {tab && <Panel tab={tab} {...parts} />}
       </main>

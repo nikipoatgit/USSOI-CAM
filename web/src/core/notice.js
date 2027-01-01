@@ -1,10 +1,11 @@
 /** @file Chooses which event of the log shows above the controls. */
 
-import { DeviceEvent_Level as Level } from '../gen/ussoi/v1/ussoi_pb.js'
+import { DeviceEvent_Level as Level, EventTrigger } from '../gen/ussoi/v1/ussoi_pb.js'
 
 // Their state says it: the top line for `phone`, the video for `stream`, the recording line for `recording`.
-const isStateShown = ({ component, level }) =>
-  component === 'phone' || (level === Level.ERROR && (component === 'stream' || component === 'recording'))
+const isStateShown = ({ component, level, trigger }) =>
+  component === 'phone' ||
+  trigger === EventTrigger.PHONE_OFFLINE || (level === Level.ERROR && (component === 'stream' || component === 'recording'))
 
 /**
  * The one event that must show by itself: the newest error, or else the newest warning, that was not

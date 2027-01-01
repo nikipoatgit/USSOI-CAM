@@ -19,7 +19,10 @@ import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.util.concurrent.GlobalEventExecutor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ussoi.alerts.AlertService;
+import ussoi.alerts.WebPush;
 import ussoi.api.AdminApi;
+import ussoi.api.AlertApi;
 import ussoi.api.BrowseApi;
 import ussoi.api.DeviceLoginApi;
 import ussoi.api.LogsApi;
@@ -27,6 +30,7 @@ import ussoi.api.PasswordCheck;
 import ussoi.api.SealedRequests;
 import ussoi.api.SettingsApi;
 import ussoi.api.ShellApi;
+import ussoi.api.TwoStepApi;
 import ussoi.api.UserApi;
 import ussoi.auth.Passwords;
 import ussoi.auth.Role;
@@ -37,10 +41,12 @@ import ussoi.browse.DownloadRegistry;
 import ussoi.db.Database;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
+import ussoi.db.PushStore;
 import ussoi.db.SavedDataCipher;
 import ussoi.db.SavedDataStore;
 import ussoi.db.SettingsStore;
 import ussoi.db.TelemetryLog;
+import ussoi.db.TwoStepStore;
 import ussoi.db.UserStore;
 import ussoi.device.DeviceRegistry;
 import ussoi.device.IceServerProvider;
@@ -105,6 +111,8 @@ public final class Server implements AutoCloseable {
     private UdpConnector udp;
     /** Null before the start. */
     private ToolPorts toolPorts;
+    /** Null before the start. */
+    private WebPush push;
     private int httpPort;
     private boolean closed;
 
@@ -125,12 +133,20 @@ public final class Server implements AutoCloseable {
         SslContext tls = config.tlsEnabled() ? loadCertificate() : null;
         db.open(config.dataDir());
         UserStore users = new UserStore(db);
+        SavedDataCipher cipher = SavedDataCipher.open(config.dataDir());
+        TwoStepStore twoStep = new TwoStepStore(db, cipher);
         DeviceStore store = new DeviceStore(db);
         SettingsStore settings = new SettingsStore(db, db.currentWorkspace().join());
         settings.load();
         EventLog events = new EventLog(db, settings);
         TelemetryLog telemetry = new TelemetryLog(db, settings);
         createFirstAdmin(users);
+        if (!config.twoStepOff().isEmpty() && twoStep.disable(config.twoStepOff()).join()) {
+            log.warn("two-step login of {} is off, as login.twoStepOff says. Remove that line now", config.twoStepOff());
+        }
+        PushStore subscriptions = new PushStore(db);
+        push = new WebPush(settings.pushKey(WebPush::newKey).join());
+        AlertService alerts = new AlertService(events, subscriptions, push);
 
         udp = new WebRtcUdpConnector();
         TunnelRegistry tunnels = new TunnelRegistry(loops, store, udp);
@@ -139,7 +155,7 @@ public final class Server implements AutoCloseable {
         RelayRegistry<Shell> shells = new RelayRegistry<>(loops, "Another shell was opened on this phone.",
                 (owner, loop, onEnd) -> new Shell(owner, loop, events, onEnd));
         BrowseGrantRegistry grants = new BrowseGrantRegistry(events);
-        SavedDataStore saved = new SavedDataStore(db, SavedDataCipher.open(config.dataDir()));
+        SavedDataStore saved = new SavedDataStore(db, cipher);
         int encrypted = saved.encryptOld().join();
         if (encrypted > 0) log.info("encrypted {} saved entries of phones", encrypted);
         RelayRegistry<BrowseSession> browseSessions = new RelayRegistry<>(loops,
@@ -150,18 +166,22 @@ public final class Server implements AutoCloseable {
                 System::currentTimeMillis);
         ice.setAdded(settings.turnServers().join());
         DeviceRegistry devices = new DeviceRegistry(loops, store, tunnels, shells, browseSessions, downloads, ice,
-                events, telemetry);
+                events, telemetry, alerts);
         Routes routes = new Routes(users);
         SealedRequests sealed = new SealedRequests(passwords);
         sealed.register(routes);
-        new UserApi(users, store, devices, tunnels, toolPorts, logins, passwords, events, sealed).register(routes);
-        new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed, updates).register(routes);
+        new UserApi(users, store, devices, tunnels, toolPorts, logins, passwords, events, sealed, twoStep)
+                .register(routes);
+        new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed, updates, twoStep)
+                .register(routes);
         new DeviceLoginApi(store, passwords, events, sealed).register(routes);
         new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
         PasswordCheck check = new PasswordCheck(users, store, passwords, events);
         new ShellApi(check, devices, shells, sealed).register(routes);
         new BrowseApi(check, devices, grants, saved, browseSessions, downloads, events, sealed).register(routes);
         new LogsApi(telemetry, events).register(routes);
+        new TwoStepApi(twoStep, check, logins, events, sealed).register(routes);
+        new AlertApi(events, store, subscriptions, push).register(routes);
 
         scheduleUpkeep(events, telemetry, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
@@ -227,6 +247,7 @@ public final class Server implements AutoCloseable {
         acceptor.shutdownGracefully(0, 2, TimeUnit.SECONDS).awaitUninterruptibly();
         loops.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
         if (udp != null) udp.close();
+        if (push != null) push.close();
         fileReader.shutdown();
         passwords.close();
         db.close();

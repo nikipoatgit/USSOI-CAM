@@ -14,6 +14,7 @@ Settings are in the file `server.properties`, see [Where the files are](#where-t
 | `web.root`, `data.dir` | `../web/dist` or the installed one, `data` | Web interface, and the database. Everything in `web.root` is public, so the server refuses to start if `data.dir`, the TLS key or the config file is inside it |
 | `lan.announce`, `lan.name` | `true`, the computer's name | Let phones on the same network find this server, and the name they show |
 | `log.level` | `INFO` | `DEBUG` shows more. The log goes to the console |
+| `login.twoStepOff` | | A user whose [two-step login](start.md#two-step-login) is switched off at the start. Remove it after that |
 
 ## Where the files are
 

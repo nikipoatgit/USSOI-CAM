@@ -25,6 +25,7 @@ const ACTIONS = {
   unplug: (phone, cameraId) => phone.setPlugged(cameraId, false),
   hot: (phone, isHot) => phone.setHot(isHot === true),
   link: (phone, link) => phone.setLink(link),
+  happen: (phone, trigger) => phone.happen(trigger),
   offline: (phone) => phone.goOffline(),
 }
 

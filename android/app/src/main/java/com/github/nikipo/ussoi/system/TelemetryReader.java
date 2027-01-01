@@ -55,6 +55,14 @@ public final class TelemetryReader {
         return out.build();
     }
 
+    /** Reads only battery and location, which is cheap and does not disturb the speeds that {@link #read} measures. */
+    public Telemetry readForEvents() {
+        Telemetry.Builder out = Telemetry.newBuilder();
+        add("power", power::read, out);
+        add("location", location::read, out);
+        return out.build();
+    }
+
     /** Phone makers' system services sometimes throw; that must not cost the other values. */
     private void add(String part, Consumer<Telemetry.Builder> reader, Telemetry.Builder out) {
         try {

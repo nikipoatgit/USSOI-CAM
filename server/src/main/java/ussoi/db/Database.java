@@ -159,7 +159,16 @@ public final class Database implements AutoCloseable {
             CREATE UNIQUE INDEX tunnels_port ON tunnels (port);
             """,
             // Nothing to change. From here on saved data is encrypted by SavedDataStore, which an older server cannot read.
-            "");
+            "", """
+            ALTER TABLE users ADD COLUMN two_step_secret BLOB;
+            ALTER TABLE users ADD COLUMN two_step_last INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE push_subscriptions (
+              endpoint TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+              public_key TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE INDEX push_subscriptions_user ON push_subscriptions (user_id);
+            CREATE INDEX events_alerts ON events (device_id, id) WHERE component='alert';
+            """);
 
     private static final String BACKUP = "ussoi-schema-";
     private static final Duration KEEP_BACKUP = Duration.ofDays(30);
