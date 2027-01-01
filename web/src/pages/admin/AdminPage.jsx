@@ -3,12 +3,13 @@ import { TopBar } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import Activity from './Activity.jsx'
 import Connections from './Connections.jsx'
+import Mcp from './Mcp.jsx'
 import Notifications from './Notifications.jsx'
 import Phones from './Phones.jsx'
 import Settings from './Settings.jsx'
 import Users from './Users.jsx'
 
-const TABS = { Users, Phones, Connections, Activity, Settings }
+const TABS = { Users, Phones, Connections, Activity, MCP: Mcp, Settings }
 
 /** The admin page with its tabs. Only admins reach it. A tab starts fresh each time it is opened. */
 export default function AdminPage() {

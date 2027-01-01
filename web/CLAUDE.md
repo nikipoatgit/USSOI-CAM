@@ -45,7 +45,7 @@ Load a part of a page later with `lazyPart` from `src/ui/lazyPart.js`, never wit
 | `src/core/pictureGeometry.js` | Where the phone's tiles are on the page, with black bars and rotation |
 | `src/core/cameraRecordings.js` | The recordings of several cameras as rows, summary and requests, and the default size |
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
-| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Activity, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useLocationTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
+| `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Activity, MCP (links for AI agents), Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useLocationTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
 | `src/pages/admin/Notifications.jsx` | The bell of the admin page: a newer server, if there is one |
 | `src/core/events.js` | What the rules of a phone watch for, in words, and new rules |
 | `src/core/alarmSound.js` | The beeps of an alert with sound |

@@ -120,7 +120,7 @@ public final class UserStore {
     }
 
     /**
-     * Changes the password. Also ends the user's tunnel tokens and alerts, and every session except the given one.
+     * Changes the password. Also ends the user's tunnel tokens, alerts and MCP links, and every session except the given one.
      *
      * @param keepTokenHash the hash of the session that stays, usually that of the caller
      * @return false if there is no such user
@@ -130,6 +130,7 @@ public final class UserStore {
             Sql.update(c, "DELETE FROM sessions WHERE user_id=? AND token_hash<>?", userId, keepTokenHash);
             Sql.update(c, "DELETE FROM tunnel_tokens WHERE user_id=?", userId);
             Sql.update(c, "DELETE FROM push_subscriptions WHERE user_id=?", userId);
+            Sql.update(c, "DELETE FROM mcp_links WHERE user_id=?", userId);
             return Sql.update(c, "UPDATE users SET password_hash=? WHERE user_id=?", passwordHash, userId) == 1;
         });
     }

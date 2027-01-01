@@ -2,7 +2,7 @@
  * @file The shared parts of all pages: buttons, fields, states, errors and the top line.
  */
 
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { disablePush } from '../core/push.js'
@@ -74,6 +74,27 @@ export function Field({ label, children }) {
       {label}
       {children}
     </label>
+  )
+}
+
+/** A long value, such as an address, with a button that copies it. */
+export function CopyField({ label, value }) {
+  const input = useRef(null)
+  const [copied, setCopied] = useState(false)
+  const copy = () => {
+    // navigator.clipboard is missing on plain-HTTP pages, so use the older way everywhere.
+    input.current.select()
+    setCopied(document.execCommand('copy'))
+  }
+  return (
+    <div className={css.copy}>
+      <Field label={label}>
+        <input ref={input} readOnly value={value} onFocus={(event) => event.target.select()} />
+      </Field>
+      <Button aria-label={copied ? 'Copied' : `Copy ${label}`} onClick={copy}>
+        {copied ? 'Copied' : 'Copy'}
+      </Button>
+    </div>
   )
 }
 

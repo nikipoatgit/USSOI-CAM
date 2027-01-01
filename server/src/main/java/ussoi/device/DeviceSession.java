@@ -35,6 +35,7 @@ import ussoi.v1.Response;
 import ussoi.v1.ServerHello;
 import ussoi.v1.StartStream;
 import ussoi.v1.StreamState;
+import ussoi.v1.Telemetry;
 import ussoi.v1.TunnelSignal;
 import ussoi.v1.TunnelState;
 import ussoi.v1.TunnelTransport;
@@ -115,6 +116,9 @@ public final class DeviceSession {
     /** True after an admin removed the phone. New connections are then refused. */
     private boolean removed;
     private long telemetryLoggedAt;
+    /** The last reading since the server started, or {@code null}, and when it came, in ms since 1970. */
+    private Telemetry lastTelemetry;
+    private long lastTelemetryAt;
     /** How many connections of the phone there were. */
     private int connections;
     /** Copy of the link state that other threads may read. */
@@ -147,6 +151,22 @@ public final class DeviceSession {
     /** The browsers connected at this moment, as a copy. The future completes on the event loop of the session. */
     public CompletableFuture<List<Browser>> browsers() {
         return CompletableFuture.supplyAsync(() -> List.copyOf(browsers.values()), loop);
+    }
+
+    /**
+     * What is known of the phone at one moment.
+     *
+     * @param hello empty if the phone never connected, and so is {@code state}
+     * @param telemetry the last reading, or {@code null} if there was none since the server started
+     * @param telemetryAt when it came, in ms since 1970
+     */
+    public record Snapshot(boolean online, DeviceHello hello, DeviceState state, Telemetry telemetry, long telemetryAt) {}
+
+    /** The future completes on the event loop of the session. */
+    public CompletableFuture<Snapshot> snapshot() {
+        return CompletableFuture.supplyAsync(() -> new Snapshot(link.online(),
+                hello == null ? DeviceHello.getDefaultInstance() : hello,
+                state == null ? DeviceState.getDefaultInstance() : state, lastTelemetry, lastTelemetryAt), loop);
     }
 
     // ---- Phone ----
@@ -287,6 +307,8 @@ public final class DeviceSession {
     private void onTelemetry(Envelope envelope) {
         broadcast(envelope);
         long now = System.currentTimeMillis();
+        lastTelemetry = envelope.getTelemetry();
+        lastTelemetryAt = now;
         if (Math.abs(now - telemetryLoggedAt) < TELEMETRY_LOG_MS) return;
         telemetryLoggedAt = now;
         telemetry.add(deviceId, now, envelope.getTelemetry());

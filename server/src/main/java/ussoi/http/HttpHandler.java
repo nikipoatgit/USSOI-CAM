@@ -19,6 +19,7 @@ import ussoi.Version;
 import ussoi.auth.Role;
 import ussoi.browse.Download;
 import ussoi.browse.DownloadRegistry;
+import ussoi.mcp.McpEndpoint;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -32,6 +33,8 @@ import java.util.concurrent.CompletableFuture;
 public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
     /** Name of the idle handler in the pipeline. {@link WebSocketUpgradeHandler} replaces it for a WebSocket. */
     public static final String IDLE = "idle";
+    /** Followed by the token of a link. */
+    private static final String MCP = "/mcp/";
     /** The one API path that is a GET. */
     private static final String DOWNLOAD = "/api/admin/browse/download-file";
     private static final Logger log = LoggerFactory.getLogger(HttpHandler.class);
@@ -43,7 +46,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
      * @param redirectPort the TLS port to send plain HTTP to, or 0
      */
     public record Shared(Routes routes, WebSocketUpgradeHandler sockets, DownloadRegistry downloads, StaticFiles site,
-            Proxy proxy, int redirectPort) {}
+            McpEndpoint mcp, Proxy proxy, int redirectPort) {}
 
     private final Shared shared;
     /** The download this connection is busy with, or null. */
@@ -83,6 +86,11 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
                     ApiResponse.object().put("ok", true).put("version", Version.SERVER))));
         } else if (shared.redirectPort != 0 && !client.secure()) {
             redirect(channel, request);
+        } else if (path.startsWith(MCP)) {
+            mcp(channel, request, path.substring(MCP.length()));
+        } else if (path.startsWith("/.well-known/oauth-") || path.startsWith("/.well-known/openid-")) {
+            // AI agents ask here whether /mcp/ has a login. The page of the web UI would confuse them.
+            HttpResponses.send(channel, request, HttpResponses.text(404, "Not found"));
         } else if (upgrade || path.startsWith("/api/")) {
             if (!ClientInfo.sameOrigin(request)) {
                 log.warn("cross-origin request to {} refused", TextUtils.clean(path, 200));
@@ -109,6 +117,22 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
         }
         respondLater(channel, request, shared.routes.dispatch(path, request.content().toString(StandardCharsets.UTF_8),
                 SessionCookie.read(request, client.secure()), client).thenApply(HttpResponses::json));
+    }
+
+    /** An AI agent. The path holds its secret, so it is never logged. */
+    private void mcp(Channel channel, FullHttpRequest request, String token) {
+        if (!ClientInfo.sameOrigin(request)) {
+            HttpResponses.send(channel, request,
+                    HttpResponses.json(ApiResponse.error(403, "Requests from other sites are not allowed.")));
+        } else if (!request.method().equals(HttpMethod.POST)) {
+            FullHttpResponse response = HttpResponses.text(405, "This is a link for AI agents (MCP). Add it to your agent.");
+            response.headers().set(HttpHeaderNames.ALLOW, "POST");
+            HttpResponses.send(channel, request, response);
+        } else {
+            respondLater(channel, request, shared.mcp.handle(token, request.headers().get("MCP-Protocol-Version"),
+                    request.content().toString(StandardCharsets.UTF_8)).thenApply(answer -> answer.status() == 202
+                    ? HttpResponses.text(202, "") : HttpResponses.json(answer)));
+        }
     }
 
     /** The only GET of the API: browsers save a file while it arrives only from an ordinary link. */

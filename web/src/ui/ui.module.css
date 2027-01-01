@@ -20,6 +20,7 @@
 .check { display: flex; align-items: center; gap: 10px; min-height: var(--control-height); }
 .form { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 340px; }
 .section { display: flex; flex-direction: column; gap: 14px; }
+.copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .section[hidden] { display: none; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 

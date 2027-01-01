@@ -12,8 +12,8 @@ import css from './Events.module.css'
 const AreaMap = lazyPart(() => import('./AreaMap.jsx'))
 
 /**
- * The events of a phone, in place of the video and its buttons: SOS, what the phone watches for, and what happened. The rules are kept
- * by the phone. Viewers only read.
+ * The events of a phone, in place of the video and its buttons: what the phone watches for, SOS, and what
+ * happened. The rules are kept by the phone. Viewers only read.
  *
  * @param {object} props
  * @param {string} props.deviceId
@@ -27,10 +27,7 @@ export default function Events({ deviceId, model, view, reasons }) {
     <section className={css.events} aria-label="Events">
       <div className={ui.page}>
         {support ? (
-          <>
-            {!reasons.viewer && <Sos model={model} alarm={view.state?.alarm} support={support} reason={reasons.general} />}
-            <Rules model={model} view={view} support={support} reasons={reasons} />
-          </>
+          <Rules model={model} view={view} support={support} reasons={reasons} />
         ) : (
           <p className={ui.muted}>{view.deviceHello ? 'Update the app on the phone to use events.' : 'This phone has not connected yet.'}</p>
         )}
@@ -47,12 +44,8 @@ function Sos({ model, alarm, support, reason }) {
   const runs = alarm?.sound || alarm?.light
   const what = [alarm?.sound && 'sound', alarm?.light && 'light'].filter(Boolean).join(' and ')
   return (
-    <section className={ui.section} aria-label="SOS">
-      <div className={css.head}>
-        <h2>SOS</h2>
-        {runs && <State tone="bad">SOS {what} is on</State>}
-      </div>
-      <div className={ui.actions}>
+    <div className={css.sos} role="group" aria-label="SOS">
+      {runs && <State tone="bad">SOS {what} is on</State>}
         {support.alarmSound && !alarm?.sound && (
           <Button reason={reason} onClick={() => set('Starting SOS', { ...alarm, sound: true })}>
             Sound SOS
@@ -68,12 +61,11 @@ function Sos({ model, alarm, support, reason }) {
             Stop SOS
           </Button>
         )}
-      </div>
-    </section>
+    </div>
   )
 }
 
-/** What the phone watches for, with one form open at a time. */
+/** What the phone watches for: the buttons and the form for a new event on top, below them the list. One form is open at a time. */
 function Rules({ model, view, support, reasons }) {
   const [editing, setEditing] = useState(null) // the rule as it was when the form opened
   const rules = view.state?.eventRules?.rules ?? []
@@ -81,11 +73,12 @@ function Rules({ model, view, support, reasons }) {
   const areaKind = kinds.find((kind) => kind.hasArea)
   const location = view.telemetry?.location
   const save = async (rule) => (await model.command('Saving the event', 'saveEventRule', { rule })) !== undefined
+  const adding = editing !== null && !rules.some((rule) => rule.ruleId === editing.ruleId)
   const form = editing && (
     <RuleForm
       key={editing.ruleId}
       first={editing}
-      kinds={rules.some((rule) => rule.ruleId === editing.ruleId) ? null : kinds}
+      kinds={adding ? kinds : null}
       support={support}
       location={location}
       reason={reasons.general}
@@ -95,6 +88,24 @@ function Rules({ model, view, support, reasons }) {
   )
   return (
     <section className={ui.section} aria-label="Watched events">
+      {!reasons.viewer && (
+        <div className={css.head}>
+          <div className={ui.actions}>
+            {kinds.length > 0 && (
+              <Button aria-expanded={adding} reason={reasons.general} onClick={() => setEditing(adding ? null : newRule(kinds[0].trigger, location))}>
+                Add event
+              </Button>
+            )}
+            {areaKind && (
+              <Button reason={reasons.general} onClick={() => setEditing(newRule(areaKind.trigger, location))}>
+                Add area on map
+              </Button>
+            )}
+          </div>
+          <Sos model={model} alarm={view.state?.alarm} support={support} reason={reasons.general} />
+        </div>
+      )}
+      {adding && <div className={css.adding}>{form}</div>}
       <h2>Tell me when</h2>
       <ul className={ui.list}>
         {rules.map((rule) => {
@@ -129,19 +140,6 @@ function Rules({ model, view, support, reasons }) {
           )
         })}
       </ul>
-      {editing && !rules.some((rule) => rule.ruleId === editing.ruleId) && form}
-      {!editing && !reasons.viewer && kinds.length > 0 && (
-        <div className={ui.actions}>
-          <Button reason={reasons.general} onClick={() => setEditing(newRule(kinds[0].trigger, location))}>
-            Add event
-          </Button>
-          {areaKind && (
-            <Button reason={reasons.general} onClick={() => setEditing(newRule(areaKind.trigger, location))}>
-              Add area on map
-            </Button>
-          )}
-        </div>
-      )}
     </section>
   )
 }

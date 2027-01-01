@@ -27,6 +27,7 @@ Video goes straight from the phone to the browser over UDP. Everything else goes
 ../server/documentation/turn-servers
 ../server/documentation/serial-tunnel
 ../server/documentation/shell-and-files
+../server/documentation/mcp
 ../server/documentation/update
 ../server/documentation/troubleshooting
 ```

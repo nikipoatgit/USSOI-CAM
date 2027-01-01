@@ -26,6 +26,7 @@ import ussoi.api.AlertApi;
 import ussoi.api.BrowseApi;
 import ussoi.api.DeviceLoginApi;
 import ussoi.api.LogsApi;
+import ussoi.api.McpApi;
 import ussoi.api.PasswordCheck;
 import ussoi.api.SealedRequests;
 import ussoi.api.SettingsApi;
@@ -41,6 +42,7 @@ import ussoi.browse.DownloadRegistry;
 import ussoi.db.Database;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
+import ussoi.db.McpStore;
 import ussoi.db.PushStore;
 import ussoi.db.SavedDataCipher;
 import ussoi.db.SavedDataStore;
@@ -58,6 +60,8 @@ import ussoi.http.StaticFiles;
 import ussoi.http.WebSocketUpgradeHandler;
 import ussoi.lan.LanAddresses;
 import ussoi.lan.LanAnnouncer;
+import ussoi.mcp.McpEndpoint;
+import ussoi.mcp.PhoneTools;
 import ussoi.relay.RelayRegistry;
 import ussoi.shell.Shell;
 import ussoi.tunnel.ToolPorts;
@@ -182,6 +186,9 @@ public final class Server implements AutoCloseable {
         new LogsApi(telemetry, events).register(routes);
         new TwoStepApi(twoStep, check, logins, events, sealed).register(routes);
         new AlertApi(events, store, subscriptions, push).register(routes);
+        McpStore links = new McpStore(db, cipher);
+        new McpApi(links, events).register(routes);
+        McpEndpoint mcp = new McpEndpoint(links, new PhoneTools(store, devices, events), events);
 
         scheduleUpkeep(events, telemetry, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
@@ -193,9 +200,9 @@ public final class Server implements AutoCloseable {
         int tlsPort = 0;
         if (tls != null) {
             tlsPort = listen("https", config.tlsPort(), tls,
-                    new HttpHandler.Shared(routes, sockets, downloads, site, config.proxy(), 0));
+                    new HttpHandler.Shared(routes, sockets, downloads, site, mcp, config.proxy(), 0));
         }
-        httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, downloads, site,
+        httpPort = listen("http", config.httpPort(), null, new HttpHandler.Shared(routes, sockets, downloads, site, mcp,
                 config.proxy(), config.tlsRedirectHttp() ? tlsPort : 0));
         toolPorts.openSaved();
         if (!config.tlsRedirectHttp()) openToLan();

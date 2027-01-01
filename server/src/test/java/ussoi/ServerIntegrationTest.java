@@ -76,6 +76,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
+import java.util.stream.StreamSupport;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -1863,5 +1864,75 @@ class ServerIntegrationTest {
         for (JsonNode one : post("/api/admin/activity/list", admin, Map.of("userId", "op", "beforeId", all.get(0).get("id").asLong())).body) {
             assertEquals("op", one.get("userId").asText());
         }
+    }
+
+    private Http mcp(String link, String method, Object params, String... headers) throws Exception {
+        return post(link, null, Map.of("jsonrpc", "2.0", "id", 7, "method", method, "params", params), headers);
+    }
+
+    private JsonNode tool(String link, String name, Map<String, ?> arguments) throws Exception {
+        return mcp(link, "tools/call", Map.of("name", name, "arguments", arguments)).body.get("result");
+    }
+
+    private static List<String> names(Http tools) {
+        return StreamSupport.stream(tools.body.get("result").get("tools").spliterator(), false).map(t -> t.get("name").asText()).toList();
+    }
+
+    @Test
+    void anAgentUsesThePhoneThroughItsLink() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().setEventRules(ussoi.v1.EventRules.newBuilder()
+                .addRules(EventRule.newBuilder().setRuleId("low").setTrigger(EventTrigger.EVENT_TRIGGER_BATTERY_LOW).setThreshold(20).setEnabled(true)))));
+        phone.send(Envelope.newBuilder().setTelemetry(Telemetry.newBuilder().setBatteryPercent(55)));
+        String operator = addUser("op", "operator");
+        assertEquals(403, post("/api/admin/mcp/list", operator, Map.of()).status);
+        assertEquals(403, post("/api/admin/mcp/create", operator, Map.of("deviceId", DEVICE, "canControl", true)).status);
+        assertEquals(409, post("/api/admin/mcp/create", admin, Map.of("deviceId", "nobody", "canControl", true)).status);
+        assertEquals(200, post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", false)).status);
+        assertEquals(409, post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", true)).status);
+        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get(0).get("token").asText();
+
+        JsonNode hello = mcp(link, "initialize", Map.of("protocolVersion", "2025-06-18", "capabilities", Map.of())).body;
+        assertEquals(7, hello.get("id").asInt());
+        assertEquals("2025-06-18", hello.get("result").get("protocolVersion").asText());
+        assertEquals("2025-11-25", mcp(link, "initialize", Map.of("protocolVersion", "2099-01-01")).body.get("result").get("protocolVersion").asText());
+        HttpRequest note = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.httpPort() + link))
+                .POST(HttpRequest.BodyPublishers.ofString("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")).build();
+        HttpResponse<String> accepted = client.send(note, HttpResponse.BodyHandlers.ofString());
+        assertEquals(202, accepted.statusCode());
+        assertEquals("", accepted.body());
+        assertEquals(400, mcp(link, "server/discover", Map.of(), "MCP-Protocol-Version", "2026-07-28").status);
+        assertEquals(-32601, mcp(link, "nothing", Map.of()).body.get("error").get("code").asInt());
+        assertEquals(403, mcp(link, "ping", Map.of(), "Origin", "https://evil.example").status);
+        assertEquals(404, mcp("/mcp/wrong", "ping", Map.of()).status);
+
+        assertEquals(List.of("get_status", "get_alerts"), names(mcp(link, "tools/list", Map.of())));
+        JsonNode status = JSON.readTree(tool(link, "get_status", Map.of()).get("content").get(0).get("text").asText());
+        assertTrue(status.get("online").asBoolean());
+        assertEquals(55, status.get("reading").get("battery_percent").asInt());
+        assertEquals(20, status.get("events").get(0).get("limit_percent").asInt());
+        assertEquals(-32602, mcp(link, "tools/call", Map.of("name", "stop_sos")).body.get("error").get("code").asInt());
+
+        assertEquals(200, post("/api/admin/mcp/update", admin, Map.of("deviceId", DEVICE, "enabled", true, "canControl", true)).status);
+        assertEquals(7, names(mcp(link, "tools/list", Map.of())).size());
+        assertTrue(tool(link, "start_sos", Map.of()).get("isError").asBoolean());
+        var answer = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return tool(link, "set_event", Map.of("event_id", "low", "on", false));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Envelope asked = phone.await(Envelope.BodyCase.REQUEST);
+        assertFalse(asked.getRequest().getSaveEventRule().getRule().getEnabled());
+        assertEquals(20, asked.getRequest().getSaveEventRule().getRule().getThreshold());
+        phone.send(Envelope.newBuilder().setRequestId(asked.getRequestId()).setResponse(Response.newBuilder().setOk(Ok.getDefaultInstance())));
+        assertEquals("The event is off.", answer.get(5, TimeUnit.SECONDS).get("content").get(0).get("text").asText());
+        assertEquals("AI agent of admin", post("/api/admin/activity/list", admin, Map.of()).body.get(0).get("userId").asText());
+
+        assertEquals(200, post("/api/admin/mcp/update", admin, Map.of("deviceId", DEVICE, "enabled", false, "canControl", true)).status);
+        assertEquals(404, mcp(link, "ping", Map.of()).status);
+        assertEquals(200, post("/api/admin/mcp/delete", admin, Map.of("deviceId", DEVICE)).status);
+        assertEquals(0, post("/api/admin/mcp/list", admin, Map.of()).body.size());
     }
 }

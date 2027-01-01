@@ -1,0 +1,2 @@
+.switches { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.link { max-width: 640px; padding-bottom: 16px; }

@@ -40,6 +40,7 @@ Java root: `src/main/java/ussoi/`
 | `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `SavedDataApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
 | `alerts/` | `AlertService` keeps what the rules of a phone noticed and sends it with `WebPush` (RFC 8291 and 8292, threads `push-`) |
+| `mcp/` | AI agents: `McpEndpoint` speaks the protocol, `PhoneTools` has the tools. Add a tool there, and to `documentation/mcp.md` |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`. The protocol version is checked before, in `WebSocketUpgradeHandler` |
 | `ws/LoginSocketRegistry` | Closes browser sockets when their login ends |
@@ -90,6 +91,10 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/two-step/enable` * | admin | `password, secret, code` | `{ok}`, for the caller. Ends their other logins |
 | `/api/admin/two-step/disable` * | admin | `userId, password` (of the caller) | `{ok}` |
 | `/api/admin/activity/list` | admin | `userId?, beforeId?` | `[{id, timestamp, userId, component, message, detail, deviceName, result}]`: what users did, newest first, at most 100 |
+| `/api/admin/mcp/list` | admin | | `[{deviceId, name, token, userId, enabled, canControl, lastUsedAt}]`. The link is `/mcp/<token>` |
+| `/api/admin/mcp/create` | admin | `deviceId, canControl` | `{ok}`. One link for each phone |
+| `/api/admin/mcp/update` | admin | `deviceId, enabled, canControl` | `{ok}` |
+| `/api/admin/mcp/delete` | admin | `deviceId` | `{ok}` |
 | `/api/admin/commands/list` | admin | `deviceId, from, to, beforeId?` | `[{id, timestamp, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
 | `/api/admin/shell/open` * | admin | `deviceId, password` | `{shellId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Remote shell" |
 | `/api/admin/browse/open` * | admin | `deviceId, password, key` | `{browseSessionId, unavailableReason}`. `unavailableReason` is why the phone did not open it, else null. See `../proto/README.md`, "Files, messages, calls, notifications and contacts" |
@@ -100,6 +105,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/connections/list` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
 | `/api/admin/updates/get` | admin | | `{version, newerVersion}`, the second null if none is known |
 
+- `POST /mcp/<token>` is not part of `/api`: JSON-RPC of the Model Context Protocol (versions 2025-03-26 to 2025-11-25), without a cookie. The token is the login. Newer clients fall back to `initialize` after the plain 400 they get. What an agent does is logged as the user `AI agent of <admin>`.
 - One request at a time on a connection: the next one before the answer closes it. A body may have 20 KB. Without these limits a client that never reads or never finishes could use up the memory.
 - Login attempts are limited per IPv4 address or IPv6 /64, and five times as many per /48.
 - Roles in JSON are lower case. Each role includes the ones before it: viewer, operator, admin.
@@ -172,6 +178,7 @@ flowchart LR
 - `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServerProvider` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them, or credentials made from them. An id is never used again, because browsers remember their choice.
 - `events` with the component `alert` are the alerts, with the time of the phone. `push_subscriptions` are the browsers that get them; they end with the user, a new password or Sign out, not with an expired login. The key that signs them is the setting `alerts.pushKey`; a new one would end all subscriptions.
 - `users.two_step_secret` is encrypted with `saved-data.key` and bound to the user. If it cannot be read, no code fits. `two_step_last` makes each code work once. `login.twoStepOff` in the config helps a locked-out admin.
+- `mcp_links` has one row per phone: the hash of the token to find it, and the token itself encrypted with `saved-data.key`, so that an admin can copy it again. It ends with the phone, and with the admin who made it or their password.
 - `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
 - `devices.android_id` tells people that two entries are the same phone (`DeviceStore.replacedDevices`). Never identify a phone, join its data or allow anything by it. It is not logged, and not sent to browsers.
 - A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.
@@ -180,6 +187,7 @@ flowchart LR
 ## Rules
 - Loggers need a name below `ussoi`, else `logback.xml` hides their INFO lines.
 - Never log what is saved or seen of a phone's data.
+- Never log a path that begins with `/mcp/`: it holds a token.
 - Never log the endpoint of a push subscription: it is a secret address.
 - Never log passwords, tokens, cookies, TURN credentials or SDP, and never a whole `Envelope`, `Request`, `StartStream`, `Ok` or `IceServers`. Pass text from outside through `TextUtils.clean` before logging or storing it.
 - Every request gets exactly one response: the phone's, or an error after 10 s or when the phone leaves.

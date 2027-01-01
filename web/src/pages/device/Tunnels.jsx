@@ -3,7 +3,7 @@ import { TunnelPath as Path, TunnelState_Kind as Kind, TunnelState_Phase as Phas
 import { api, socketUrl } from '../../api.js'
 import { fromProtoError } from '../../core/errors.js'
 import { useApi, useUser } from '../../hooks.js'
-import { Button, ErrorText, Field, State } from '../../ui/ui.jsx'
+import { Button, CopyField, ErrorText, Field, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
 
@@ -196,22 +196,5 @@ function Tools({ route }) {
  * @param {('control'|'listen')} props.mode whether the tool may also send
  */
 function Address({ label, token, mode }) {
-  const input = useRef(null)
-  const [copied, setCopied] = useState(false)
-  const url = socketUrl('/ws/tunnel', { token, mode })
-  const copy = () => {
-    // navigator.clipboard is missing on plain-HTTP pages, so use the older way everywhere.
-    input.current.select()
-    setCopied(document.execCommand('copy'))
-  }
-  return (
-    <div className={css.address}>
-      <Field label={label}>
-        <input ref={input} readOnly value={url} onFocus={(e) => e.target.select()} />
-      </Field>
-      <Button aria-label={copied ? 'Copied' : `Copy ${label.toLowerCase()}`} onClick={copy}>
-        {copied ? 'Copied' : 'Copy'}
-      </Button>
-    </div>
-  )
+  return <CopyField label={label} value={socketUrl('/ws/tunnel', { token, mode })} />
 }

@@ -4,3 +4,6 @@
 .form { max-width: 520px; padding: 4px 0 20px; }
 .toggle { min-width: 64px; }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.sos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* The form for a new event opens in place, between the buttons and the list. */
+.adding { border: solid var(--line); border-width: 1px 0; padding-top: 14px; }

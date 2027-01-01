@@ -168,6 +168,13 @@ public final class Database implements AutoCloseable {
               public_key TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL);
             CREATE INDEX push_subscriptions_user ON push_subscriptions (user_id);
             CREATE INDEX events_alerts ON events (device_id, id) WHERE component='alert';
+            """, """
+            CREATE TABLE mcp_links (
+              device_id TEXT PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+              token_hash TEXT NOT NULL UNIQUE, token BLOB NOT NULL,
+              user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+              enabled INTEGER NOT NULL, can_control INTEGER NOT NULL, last_used_at INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX mcp_links_user ON mcp_links (user_id);
             """);
 
     private static final String BACKUP = "ussoi-schema-";
