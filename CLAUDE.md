@@ -46,7 +46,7 @@ Sources: NN/g on [minimalist design](https://www.nngroup.com/articles/aesthetic-
 ## Direction
 
 Decided:
-- **3.0.0 is the next version** and the first real release; everything before it (1.x, 2.x) was a prototype. Its code is on `main`, not released yet; the last stable version is the release 2.0.01. See "Where 3.0.0 stands".
+- **3.0.0 is released** (2026-12-30, tags `3.0.0` and `server-3.0.0`) and is the first real release; everything before it (1.x, 2.x) was a prototype. Later versions must work with it, see "Versions" in `proto/README.md`.
 - **One version number for all parts, only in `proto/version.properties`** (and `web/package.json` with its lock file, which a test compares). The app, server and database must survive updates in any order: read "Versions" in `proto/README.md` before changing messages, routes, tables or anything stored. A patch never changes them in an incompatible way.
 - App and server releases share this repository. Server releases are tagged `server-x.y.z`, so that the app's update check skips them; app releases are tagged `x.y.z`.
 - **Two video modes, both over UDP and never through the server:** `WEBRTC` (adaptive, with audio) and `H264_UDP` (MediaCodec H.264 over an unreliable WebRTC data channel, for high frame rates). If there is no UDP path the stream fails; there is no fallback. The web UI offers three choices: WebRTC, H.264, and H.264 at a high frame rate, the last only when the phone has a high speed camera. The last two are both `H264_UDP`. Video over WebSocket and the JPEG mode are removed.
@@ -67,9 +67,6 @@ Decided:
 - **Messages (SMS), notifications and contacts are switched off** (owner, 2026-12-24): `personalData` in `android/app/build.gradle.kts` and `PERSONAL_DATA` in `web/src/core/features.js`, both `false`. This product is remote access, not parental control; those will become an app of its own in another repository. The code stays here as its reference: do not remove it, and do not turn it on here. The server and `proto/` are unchanged.
 - Files, and where switched on messages (SMS), notifications and contacts of the phone: admins only, read only, with one switch for each in the app, all off by default. The admin's password is asked once for each visit. What an admin has seen is saved on the server, so that it can be read again while the phone is offline and only what is new is sent: folder lists, contacts, and every message and notification, until an admin deletes it or the phone is removed. Downloads stream through the server and are never stored there; folders come as ZIP files.
 
-## Where 3.0.0 stands
+## After 3.0.0
 
-Everything under "Direction" is built. Before the release:
-
-- Test on real phones what is listed at the end of `android/CLAUDE.md`.
-- Tag and publish the app and the server, then run `npm run proto:accept` in `web/`.
+Everything under "Direction" is built, and `proto/baseline.binpb` holds the messages of 3.0.0. Still open: test on real phones what is listed at the end of `android/CLAUDE.md`.
