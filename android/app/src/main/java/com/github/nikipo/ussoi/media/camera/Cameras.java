@@ -10,11 +10,16 @@ import com.github.nikipo.ussoi.media.MediaException;
 import com.github.nikipo.ussoi.media.camera.CameraEngine.Output;
 import com.github.nikipo.ussoi.media.camera.CameraEngine.Role;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
+import ussoi.v1.AdjustCamera;
+import ussoi.v1.Camera;
+import ussoi.v1.CameraSettings;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 
@@ -49,6 +54,7 @@ public final class Cameras {
     private final CameraCatalog catalog;
     private final Handler callbackHandler;
     private final FaultListener faults;
+    private final Consumer<List<CameraSettings>> onSettings;
     private final HandlerThread thread = new HandlerThread("ussoi-camera");
     private final Handler handler;
 
@@ -56,8 +62,14 @@ public final class Cameras {
     private final Map<String, CameraEngine> engines = new HashMap<>();
     private final CameraScheduler scheduler;
 
-    /** Starts the camera thread. Completions and faults arrive on {@code callbackHandler}. */
-    public Cameras(Context context, CameraCatalog catalog, Handler callbackHandler, FaultListener faults) {
+    /**
+     * Starts the camera thread. Completions and faults arrive on {@code callbackHandler}.
+     *
+     * @param onSettings gets, there too, light and zoom of all cameras where they are not normal, after each change
+     */
+    public Cameras(Context context, CameraCatalog catalog, Handler callbackHandler, FaultListener faults,
+                   Consumer<List<CameraSettings>> onSettings) {
+        this.onSettings = onSettings;
         this.manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
         this.catalog = catalog;
         this.callbackHandler = callbackHandler;
@@ -105,6 +117,27 @@ public final class Cameras {
     /** Like {@link #detach} for every camera, also for those of attach calls that are still being carried out. */
     public void detachAll(Role role, String requestId, Runnable done) {
         handler.post(() -> scheduler.detachAll(role, requestId, () -> callbackHandler.post(done)));
+    }
+
+    /** Changes light or zoom of a running camera. Refused if the camera cannot do it. */
+    public void adjust(AdjustCamera wanted, String requestId, Completion completion) {
+        Camera camera = null;
+        for (Camera each : catalog.cameras()) if (each.getCameraId().equals(wanted.getCameraId())) camera = each;
+        float zoom = wanted.getZoom();
+        if (camera == null || (wanted.getLight() && !camera.getHasLight())
+                || (wanted.hasZoom() && !(zoom >= 1 && zoom <= camera.getMaxZoom()))) {
+            completion.done(MediaException.error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "This camera cannot do that."));
+            return;
+        }
+        handler.post(() -> engine(wanted.getCameraId()).adjust(wanted, requestId,
+                error -> callbackHandler.post(() -> completion.done(error))));
+    }
+
+    /** Reports light and zoom of all cameras. On the camera thread. */
+    private void reportSettings() {
+        List<CameraSettings> changed = new ArrayList<>();
+        for (CameraEngine engine : engines.values()) if (engine.isAdjusted()) changed.add(engine.settings());
+        callbackHandler.post(() -> onSettings.accept(changed));
     }
 
     /** Closes all cameras and ends the thread. Nothing may be attached or detached afterwards. */
@@ -161,7 +194,7 @@ public final class Cameras {
 
     private CameraEngine engine(String cameraId) {
         return engines.computeIfAbsent(cameraId,
-                id -> new CameraEngine(id, manager, catalog, handler, this::onEngineFault));
+                id -> new CameraEngine(id, manager, catalog, handler, this::onEngineFault, this::reportSettings));
     }
 
     /** Passes the scheduler's decisions to the engines. */

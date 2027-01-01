@@ -102,7 +102,16 @@ message Request {
     OpenShell open_shell = 9;  // only from the server itself, never from a browser
     OpenBrowseSession open_browse_session = 10;      // the same
     OpenDownload open_download = 11;  // the same
+    AdjustCamera adjust_camera = 12;  // needs Camera.has_light or Camera.max_zoom, so older apps are never asked
   }
+}
+
+// Light and zoom of a camera that is running, for the stream and the recording alike. Absent fields stay as they are.
+// Both go back to normal when the camera closes. The result is in DeviceState.camera_settings.
+message AdjustCamera {
+  string camera_id = 1;
+  optional bool light = 2;
+  optional float zoom = 3;  // from 1 to Camera.max_zoom
 }
 
 enum StreamMode {
@@ -236,7 +245,14 @@ message DeviceState {
   bool browse_session_open = 5;  // an admin looks at files, messages, calls, notifications or contacts, or downloads
   // Only with DeviceHello.multi_camera:
   CameraList camera_list = 6;    // goes before DeviceHello.cameras, because cameras come and go
+  repeated CameraSettings camera_settings = 8;  // one for each running camera that has its light on or is zoomed
   repeated CameraRecordingState camera_recordings = 7;  // one for each camera that records, waits or failed. "recording" sums them up
+}
+
+message CameraSettings {
+  string camera_id = 1;
+  bool light = 2;
+  float zoom = 3;  // 1 = none
 }
 
 message CameraList { repeated Camera cameras = 1; }
@@ -594,6 +610,8 @@ message Camera {
   repeated VideoSize sizes = 3;
   repeated VideoSize high_speed_sizes = 4;
   Kind kind = 5;           // unspecified = built in
+  bool has_light = 8;
+  float max_zoom = 9;      // above 1 when the camera can zoom
   bool disconnected = 6;   // was unplugged. It keeps its place in a view, and comes back by itself
 
   enum Kind {

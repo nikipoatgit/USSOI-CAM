@@ -31,6 +31,7 @@ import okhttp3.OkHttpClient;
 import okio.ByteString;
 import ussoi.v1.CameraList;
 import ussoi.v1.CameraRecordingState;
+import ussoi.v1.CameraSettings;
 import ussoi.v1.DeviceEvent;
 import ussoi.v1.DeviceHello;
 import ussoi.v1.DeviceState;
@@ -450,6 +451,11 @@ public final class Session {
         public void onCameraList(CameraList cameras, MultiCamera limits) {
             if (iceKeyPair != null && !limits.equals(sentLimits)) sendHello();
             updateState(state.toBuilder().setCameraList(cameras).build());
+        }
+
+        @Override
+        public void onCameraSettings(List<CameraSettings> settings) {
+            updateState(state.toBuilder().clearCameraSettings().addAllCameraSettings(settings).build());
         }
 
         @Override

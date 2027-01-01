@@ -5,6 +5,7 @@ import java.util.List;
 import ussoi.v1.Camera;
 import ussoi.v1.CameraList;
 import ussoi.v1.CameraRecordingState;
+import ussoi.v1.CameraSettings;
 import ussoi.v1.DeviceEvent;
 import ussoi.v1.IceServer;
 import ussoi.v1.MultiCamera;
@@ -43,6 +44,12 @@ public interface MediaController {
         void onCameraList(CameraList cameras, MultiCamera limits);
 
         /**
+         * Light or zoom of a camera changed, also because it closed.
+         * @param settings a complete snapshot: each camera that is zoomed or has its light on
+         */
+        void onCameraSettings(List<CameraSettings> settings);
+
+        /**
          * An SDP answer or ICE candidate that must reach a browser.
          * @param peerId the browser that owns the stream
          */
@@ -74,7 +81,7 @@ public interface MediaController {
     void startStream(String requestId, String peerId, StartStream command, List<IceServer> iceServers, Reply reply);
 
     /**
-     * Handles stop/update stream and start/stop recording, also of several cameras. Any other command is answered with {@code UNSUPPORTED}.
+     * Handles stop/update stream, start/stop recording, also of several cameras, and light and zoom. Any other command is answered with {@code UNSUPPORTED}.
      * @param peerId the browser that asks. Only the owner may change or stop a running stream
      */
     void handle(String requestId, String peerId, Request request, Reply reply);

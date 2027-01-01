@@ -73,6 +73,7 @@ Experimental. Only a phone that sends `DeviceHello.multi_camera` knows these fie
 - A view with an unknown or repeated camera, with none, or with more than `max_view_cameras` is refused with `INVALID_ARGUMENT`. A disconnected camera is allowed; its tile says so.
 - High-speed sizes work only with one camera that offers them.
 - **Recording** does not depend on the view or the stream. Each camera writes its own file, in the size of its `CameraRecording`, which stays until it stops. `start_recording` starts all its cameras or none: `UNSUPPORTED` when they are more than `max_recordings` with those that run, `INVALID_STATE` when one already records.
+- `adjust_camera` switches the light or zooms a camera that is running, for the stream and its recording alike. Any operator may. A camera says what it can with `has_light` and `max_zoom`; older apps leave both empty. `DeviceState.camera_settings` lists the cameras that are not normal now. They become normal when nothing uses the camera any more.
 - `DeviceState.recording` sums up `camera_recordings` for older pages: active while one is, with the video of the first and the earliest start.
 - **Cameras come and go.** `DeviceState.camera_list` always has all cameras that were connected since the app started, with `disconnected` for those that are gone.
 - A phone that is hot or too slow first slows down small tiles, then the large one, and recordings last. `reduced_by_phone` says so.

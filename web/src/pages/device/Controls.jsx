@@ -1,5 +1,8 @@
+import { useState } from 'react'
+import { adjustableCamera } from '../../core/cameraSettings.js'
+import { fileTime, savePicture } from '../../core/picture.js'
 import { cameraName, isOneAtATime } from '../../core/videoSettings.js'
-import { Button, Hint } from '../../ui/ui.jsx'
+import { Button, ErrorText, Hint } from '../../ui/ui.jsx'
 import css from './Controls.module.css'
 import FullScreenButton from './FullScreenButton.jsx'
 import { RecordingOfAll, RecordingOfOne } from './RecordingControls.jsx'
@@ -52,6 +55,7 @@ export default function Controls({ model, view, reasons, choices, listening, set
           ))}
         </select>
       )}
+      <CameraButtons model={model} camera={adjustableCamera(cameras, view.state)} />
       {sound && <Button onClick={() => setListening(!listening)}>{listening ? 'Stop listening' : 'Listen'}</Button>}
       {sound && (
         <Button onClick={() => update('Muting', { audioMuted: !stream.audioMuted })}>{stream.audioMuted ? 'Unmute mic' : 'Mute mic'}</Button>
@@ -98,5 +102,41 @@ export default function Controls({ model, view, reasons, choices, listening, set
       )}
       {!manyCameras && live && <div className={css.live}>{live}</div>}
     </section>
+  )
+}
+
+/**
+ * Light and zoom of the camera in the picture, if it has them, and a button that saves the picture as it is now.
+ *
+ * @param {object} props
+ * @param {import('../../core/DeviceModel.js').DeviceModel} props.model takes the commands
+ * @param {?object} props.camera from `adjustableCamera`
+ */
+function CameraButtons({ model, camera }) {
+  const [error, setError] = useState(null)
+  const adjust = (label, change) => model.command(label, 'adjustCamera', { cameraId: camera.cameraId, ...change })
+  const save = () => {
+    const source = document.querySelector('section[aria-label="Video"] > :is(video, canvas)')
+    const saving = source ? savePicture(source, `picture_${fileTime(new Date())}`) : Promise.reject(new Error('There is no picture yet.'))
+    saving.then(
+      () => setError(null),
+      (failure) => setError(`Not saved. ${failure.message}`),
+    )
+  }
+  return (
+    <>
+      {camera?.hasLight && <Button onClick={() => adjust('Switching the light', { light: !camera.light })}>{camera.light ? 'Light off' : 'Light on'}</Button>}
+      {camera?.zooms.length > 0 && (
+        <select className={css.camera} aria-label="Zoom" value={camera.zoom} onChange={(event) => adjust('Zooming', { zoom: Number(event.target.value) })}>
+          {camera.zooms.map((zoom) => (
+            <option key={zoom} value={zoom}>
+              Zoom {zoom}×
+            </option>
+          ))}
+        </select>
+      )}
+      <Button onClick={save}>Save picture</Button>
+      <ErrorText>{error}</ErrorText>
+    </>
   )
 }

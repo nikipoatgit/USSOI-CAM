@@ -2,6 +2,7 @@ package com.github.nikipo.ussoi.media.camera;
 
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.graphics.Rect;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
@@ -221,6 +222,21 @@ public final class CameraCatalog implements CameraInfo {
         return bestRange(seen().all().get(cameraId).characteristics, fps);
     }
 
+    /**
+     * The part of the sensor that fills the picture at this zoom, from its middle.
+     *
+     * @return {@code null} if the camera does not tell its size; then it cannot zoom
+     */
+    Rect zoomed(String cameraId, float zoom) {
+        Rect whole = seen().all().get(cameraId).characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        if (whole == null) return null;
+        int width = Math.round(whole.width() / zoom);
+        int height = Math.round(whole.height() / zoom);
+        int left = (whole.width() - width) / 2;
+        int top = (whole.height() - height) / 2;
+        return new Rect(left, top, left + width, top + height);
+    }
+
     /** Whether the camera can keep a moving picture in focus by itself. */
     boolean hasContinuousFocus(String cameraId) {
         int[] modes = seen().all().get(cameraId).characteristics
@@ -290,6 +306,9 @@ public final class CameraCatalog implements CameraInfo {
         StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         Camera.Builder camera = Camera.newBuilder().setCameraId(id).addAllSizes(normalSizes(c, map))
                 .setKind(isUsb(c) ? Camera.Kind.KIND_USB : Camera.Kind.KIND_BUILT_IN);
+        camera.setHasLight(Boolean.TRUE.equals(c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)));
+        Float zoom = c.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+        camera.setMaxZoom(zoom == null ? 1 : Math.max(1, zoom));
         if (hasCapability(c, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO)) {
             camera.addAllHighSpeedSizes(highSpeedSizes(map));
         }

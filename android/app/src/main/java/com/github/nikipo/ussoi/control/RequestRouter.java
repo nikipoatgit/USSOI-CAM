@@ -116,6 +116,7 @@ public final class RequestRouter {
                 case UPDATE_STREAM:
                 case START_RECORDING:
                 case STOP_RECORDING:
+                case ADJUST_CAMERA:
                     media.handle(id, envelope.getPeerId(), request, reply::accept);
                     break;
                 case START_TUNNEL:

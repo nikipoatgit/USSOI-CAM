@@ -44,6 +44,12 @@ final class CommandFormatter {
                 List<String> ids = request.getStopRecording().getCameraIdsList();
                 if (!ids.isEmpty()) parts.add(cameras(ids));
             }
+            case ADJUST_CAMERA -> {
+                var adjust = request.getAdjustCamera();
+                parts.add("camera " + adjust.getCameraId());
+                if (adjust.hasLight()) parts.add(adjust.getLight() ? "light on" : "light off");
+                if (adjust.hasZoom()) parts.add("zoom " + adjust.getZoom());
+            }
             case START_TUNNEL -> {
                 parts.add(request.getStartTunnel().getTunnelId());
                 transport(parts, request.getStartTunnel().getTransport());

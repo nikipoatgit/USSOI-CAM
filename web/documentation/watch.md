@@ -27,6 +27,9 @@ While the video runs, its frame rate, its bitrate and the delay of the network a
 | Stop | Ends the video |
 | Pause, Resume | Holds the video without ending it |
 | Rotate | Turns the picture by 90 degrees. WebRTC only |
+| Light on, Light off | The light of the camera, if it has one. Only while one camera fills the picture. It goes off when the camera closes |
+| Zoom | The same for zoom |
+| Save picture | Saves the picture as it is now, in the size of the video |
 | Camera | Changes to another camera of the phone. WebRTC only, and not while the phone records |
 | Slide, Grid, Layout | Only for a phone with [several cameras](#several-cameras) |
 | Listen, Stop listening | Turns the sound on or off in this browser |
@@ -92,7 +95,15 @@ The buttons beside them open more. Press the same button again to close it.
 | Details | All telemetry, the running video, and the model, memory and storage of the phone |
 | Tunnels | The serial devices of the phone |
 | Log | What happened, newest first |
-| Map | Where the phone is |
+| Map | Where the phone is, and [a warning when it goes away](#warn-when-the-phone-leaves-an-area) |
+
+## Warn when the phone leaves an area
+
+Press **Map** and choose a distance under *Warn when it leaves this area*. The area is a circle around the place where the phone is at that moment. When the phone leaves it, the page says so and how far it is outside. The area is kept in this browser, and watched only while the page of the phone is open.
+
+## See where the phone was
+
+Admins find the way of a phone under **Admin > Phones > Logs**, in *Map history*. **Save as GPX** saves the way of the chosen days as a file that other map apps can open.
 
 ## Open a serial tunnel
 

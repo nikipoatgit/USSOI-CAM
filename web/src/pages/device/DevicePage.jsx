@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { socketUrl } from '../../api.js'
 import { CloseCode, Link, PROTOCOL_VERSION } from '../../core/ControlClient.js'
 import { DeviceModel } from '../../core/DeviceModel.js'
+import { loadArea, saveArea } from '../../core/area.js'
 import { controlReasons } from '../../core/controlReasons.js'
 import { Session } from '../../core/StreamSession.js'
 import { useApi, useUser } from '../../hooks.js'
@@ -46,6 +47,11 @@ function Device({ deviceId }) {
   const { data: rooms } = useApi('/api/rooms/list')
   const [tab, setTab] = useState(null)
   const [listening, setListening] = useState(false)
+  const [area, setArea] = useState(() => loadArea(deviceId))
+  const changeArea = (next) => {
+    setArea(next)
+    saveArea(deviceId, next)
+  }
 
   useEffect(() => {
     model.start()
@@ -70,7 +76,7 @@ function Device({ deviceId }) {
   const identity = view.deviceHello?.identity
   const name = listed?.name || (identity ? `${identity.manufacturer} ${identity.model}` : 'Phone')
   const [tone, text] = LINK_TEXT[link] ?? (online ? ['good', 'Online'] : ['bad', 'Phone offline'])
-  const parts = { deviceId, model, view, reasons, choices, stats }
+  const parts = { deviceId, model, view, reasons, choices, stats, area, changeArea }
 
   return (
     <div className={css.layout}>
@@ -82,7 +88,7 @@ function Device({ deviceId }) {
       </TopBar>
       <main className={css.main}>
         <VideoStage {...parts} muted={!listening} />
-        <Notices model={model} view={view} />
+        <Notices model={model} view={view} area={area} />
         <Controls {...parts} listening={listening} setListening={setListening} />
         <div className={css.status}>
           <KeyValues telemetry={view.telemetry} atMs={view.telemetryAtMs} online={online} />

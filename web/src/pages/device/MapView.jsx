@@ -10,8 +10,9 @@ import css from './Panel.module.css'
  * @param {number} props.latitude in degrees
  * @param {number} props.longitude in degrees
  * @param {number} [props.accuracyM] radius of the circle in metres
+ * @param {?object} [props.area] the circle that the phone should not leave, from `loadArea`
  */
-export default function MapView({ latitude, longitude, accuracyM = 0 }) {
+export default function MapView({ latitude, longitude, accuracyM = 0, area }) {
   const element = useRef(null)
   const parts = useRef(null)
 
@@ -30,6 +31,13 @@ export default function MapView({ latitude, longitude, accuracyM = 0 }) {
     dot.setLatLng(position)
     map.setView(position)
   }, [latitude, longitude, accuracyM])
+
+  useEffect(() => {
+    if (!area) return undefined
+    const circle = L.circle([area.latitude, area.longitude], { radius: area.radiusM, weight: 2, color: '#f2b84b', fill: false })
+    circle.addTo(parts.current.map)
+    return () => circle.remove()
+  }, [area])
 
   return <div ref={element} className={css.map} />
 }

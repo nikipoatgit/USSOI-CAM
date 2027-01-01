@@ -23,6 +23,8 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
+import ussoi.v1.AdjustCamera;
+import ussoi.v1.CameraSettings;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.VideoConfig;
@@ -146,6 +148,7 @@ public final class CameraEngine {
     private final CameraCatalog catalog;
     private final Handler handler;
     private final FaultListener faults;
+    private final Runnable onSettings;
     private final ArrayDeque<Change> changes = new ArrayDeque<>();
     /** The outputs of the last change that worked. */
     private Map<Role, Output> active = new EnumMap<>(Role.class);
@@ -156,11 +159,20 @@ public final class CameraEngine {
     private CameraDevice device;
     private CameraCaptureSession session;
     private String requestId = "";
+    /** What the running capture was started with. {@code null} while it does not run. */
+    private CameraPlan runningPlan;
+    private List<Surface> runningSurfaces;
+    private CameraSettings settings;
 
-    /** @param handler of the camera thread, where completions and faults arrive too */
+    /**
+     * @param handler    of the camera thread, where completions and faults arrive too
+     * @param onSettings runs there when light or zoom have changed
+     */
     CameraEngine(String cameraId, CameraManager manager, CameraCatalog catalog, Handler handler,
-                 FaultListener faults) {
+                 FaultListener faults, Runnable onSettings) {
         this.cameraId = cameraId;
+        this.onSettings = onSettings;
+        settings = normal(cameraId);
         this.manager = manager;
         this.catalog = catalog;
         this.handler = handler;
@@ -188,6 +200,53 @@ public final class CameraEngine {
     /** Never fails: after completion the camera no longer uses the output's surface. */
     void detach(Role role, String requestId, Runnable done) {
         enqueue(new Change(role, null, requestId, error -> done.run()));
+    }
+
+    /**
+     * Changes light and zoom of the running camera. They stay when the outputs change, and end when nothing uses the
+     * camera any more. On the camera thread.
+     */
+    void adjust(AdjustCamera wanted, String requestId, Completion completion) {
+        if (session == null || runningPlan == null) {
+            completion.done(MediaException.error(ErrorCode.ERROR_CODE_INVALID_STATE, "This camera is not running."));
+            return;
+        }
+        CameraSettings before = settings;
+        CameraSettings.Builder next = before.toBuilder();
+        if (wanted.hasLight()) next.setLight(wanted.getLight());
+        if (wanted.hasZoom()) next.setZoom(wanted.getZoom());
+        settings = next.build();
+        try {
+            capture(runningPlan, runningSurfaces);
+        } catch (CameraAccessException | RuntimeException e) {
+            settings = before;
+            MediaLog.w(COMPONENT, requestId, "Cannot change light or zoom", e);
+            completion.done(MediaException.error(ErrorCode.ERROR_CODE_CAMERA_ERROR, "The camera did not take this change."));
+            return;
+        }
+        if (!settings.equals(before)) onSettings.run();
+        completion.done(null);
+    }
+
+    /** Light and zoom as they are now. On the camera thread. */
+    CameraSettings settings() {
+        return settings;
+    }
+
+    /** Whether the light is on or the picture is zoomed. On the camera thread. */
+    boolean isAdjusted() {
+        return !settings.equals(normal(cameraId));
+    }
+
+    private static CameraSettings normal(String cameraId) {
+        return CameraSettings.newBuilder().setCameraId(cameraId).setZoom(1).build();
+    }
+
+    /** Nothing uses the camera any more, so the next use begins without light and zoom. */
+    private void resetSettings() {
+        if (!isAdjusted()) return;
+        settings = normal(cameraId);
+        onSettings.run();
     }
 
     private void enqueue(Change change) {
@@ -280,6 +339,7 @@ public final class CameraEngine {
     private void endAll(Map<Role, Output> outputs, Error error) {
         closeDevice();
         active = new EnumMap<>(Role.class);
+        resetSettings();
         outputs.forEach((role, output) -> faults.onCameraFault(output, role, error));
     }
 
@@ -301,6 +361,7 @@ public final class CameraEngine {
         closeSession();
         if (plan == null) {
             closeDevice();
+            resetSettings();
             completion.done(null);
             return;
         }
@@ -404,19 +465,9 @@ public final class CameraEngine {
     private void startCapture(Attempt starting, List<Surface> surfaces) {
         CameraPlan plan = starting.plan;
         try {
-            CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
-            for (Surface surface : surfaces) request.addTarget(surface);
-            request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                    plan.highSpeed ? new Range<>(plan.fps, plan.fps) : catalog.fpsRange(plan.cameraId, plan.fps));
-            if (catalog.hasContinuousFocus(plan.cameraId)) {
-                request.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
-            }
-            if (plan.highSpeed) {
-                CameraConstrainedHighSpeedCaptureSession fast = (CameraConstrainedHighSpeedCaptureSession) session;
-                fast.setRepeatingBurst(fast.createHighSpeedRequestList(request.build()), null, handler);
-            } else {
-                session.setRepeatingRequest(request.build(), null, handler);
-            }
+            capture(plan, surfaces);
+            runningPlan = plan;
+            runningSurfaces = surfaces;
         } catch (CameraAccessException | RuntimeException e) {
             starting.fail("The camera could not start at this size and frame rate.", e);
             return;
@@ -426,7 +477,28 @@ public final class CameraEngine {
         starting.succeed();
     }
 
+    /** Starts the endless capture with the present light and zoom, in place of the one that runs. */
+    private void capture(CameraPlan plan, List<Surface> surfaces) throws CameraAccessException {
+        CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+        for (Surface surface : surfaces) request.addTarget(surface);
+        request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                plan.highSpeed ? new Range<>(plan.fps, plan.fps) : catalog.fpsRange(plan.cameraId, plan.fps));
+        if (catalog.hasContinuousFocus(plan.cameraId)) {
+            request.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+        }
+        if (settings.getLight()) request.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+        if (settings.getZoom() > 1) request.set(CaptureRequest.SCALER_CROP_REGION, catalog.zoomed(cameraId, settings.getZoom()));
+        if (plan.highSpeed) {
+            CameraConstrainedHighSpeedCaptureSession fast = (CameraConstrainedHighSpeedCaptureSession) session;
+            fast.setRepeatingBurst(fast.createHighSpeedRequestList(request.build()), null, handler);
+        } else {
+            session.setRepeatingRequest(request.build(), null, handler);
+        }
+    }
+
     private void closeSession() {
+        runningPlan = null;
+        runningSurfaces = null;
         if (session == null) return;
         try {
             session.close();

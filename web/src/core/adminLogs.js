@@ -35,6 +35,7 @@ const COMMANDS = {
   update_stream: 'Change video',
   start_recording: 'Start recording',
   stop_recording: 'Stop recording',
+  adjust_camera: 'Light or zoom',
   start_tunnel: 'Open tunnel',
   stop_tunnel: 'Close tunnel',
   open_shell: 'Open shell',

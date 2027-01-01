@@ -21,8 +21,8 @@ export const toKmh = (mps) => mps * 3.6
 /** The index in SPEEDS for a speed in m/s. */
 export const speedLevel = (mps) => SPEEDS.findLastIndex(({ from }) => toKmh(mps) >= from)
 
-/** The distance between two locations in meters, on a round earth. */
-function meters(a, b) {
+/** The distance between two locations in meters, on a round earth. Both have `latitude` and `longitude` in degrees. */
+export function meters(a, b) {
   const rad = Math.PI / 180
   const h =
     Math.sin(((b.latitude - a.latitude) * rad) / 2) ** 2 +

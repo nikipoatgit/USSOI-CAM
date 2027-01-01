@@ -1,6 +1,8 @@
 import { Suspense } from 'react'
 import { TunnelState_Phase as Phase } from '../../gen/ussoi/v1/ussoi_pb.js'
+import { RADII, distanceText } from '../../core/area.js'
 import { lazyPart } from '../../ui/lazyPart.js'
+import { Field } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import Details from './Details.jsx'
 import EventLog from './EventLog.jsx'
@@ -69,20 +71,36 @@ export function Panel({ tab, ...parts }) {
   )
 }
 
-/** The Map tab. The map loads only when the tab is open and there is a location. */
-function Location({ view }) {
+/**
+ * The Map tab, with the area that the phone should not leave: a circle around where it is when the size is chosen. The map
+ * loads only when the tab is open and there is a location.
+ */
+function Location({ view, area, changeArea }) {
   const location = view.telemetry?.location
   if (!location) return <p className={ui.muted}>The phone has not reported a location.</p>
   const { latitude, longitude, accuracyM } = location
   return (
     <>
       <Suspense fallback={<p className={ui.muted}>Loading map…</p>}>
-        <MapView latitude={latitude} longitude={longitude} accuracyM={accuracyM} />
+        <MapView latitude={latitude} longitude={longitude} accuracyM={accuracyM} area={area} />
       </Suspense>
       <p>
         {latitude.toFixed(6)}, {longitude.toFixed(6)}
         {accuracyM !== undefined && <span className={ui.muted}> within {Math.round(accuracyM)} m</span>}
       </p>
+      <Field label="Warn when it leaves this area">
+        <select
+          value={area?.radiusM ?? ''}
+          onChange={(event) => changeArea(event.target.value ? { latitude, longitude, radiusM: Number(event.target.value) } : null)}
+        >
+          <option value="">Off</option>
+          {RADII.map((radius) => (
+            <option key={radius} value={radius}>
+              {distanceText(radius)}
+            </option>
+          ))}
+        </select>
+      </Field>
     </>
   )
 }

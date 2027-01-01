@@ -83,7 +83,8 @@ public final class DefaultMediaController implements MediaController {
         media = new Handler(mediaThread.getLooper());
         catalog = new CameraCatalog(appContext);
         rtc = new RtcRuntime(appContext);
-        cameras = new Cameras(appContext, catalog, media, this::onCameraFault);
+        cameras = new Cameras(appContext, catalog, media, this::onCameraFault,
+                settings -> control.post(() -> listener.onCameraSettings(settings)));
         stream = new StreamService(appContext, media, catalog, cameras, rtc, this::recordingVideos, new StreamEvents());
         recording = new RecordingService(appContext, media, catalog, cameras, recordingFolder, stream::videoBeside,
                 new RecordingEvents());
@@ -189,6 +190,9 @@ public final class DefaultMediaController implements MediaController {
                 break;
             case STOP_RECORDING:
                 recording.stop(requestId, request.getStopRecording().getCameraIdsList(), completion);
+                break;
+            case ADJUST_CAMERA:
+                cameras.adjust(request.getAdjustCamera(), requestId, completion);
                 break;
             default:
                 completion.done(MediaException.error(ErrorCode.ERROR_CODE_UNSUPPORTED,
