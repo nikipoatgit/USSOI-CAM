@@ -25,7 +25,10 @@ class FakePeer {
   closed = false
   transceivers = []
   constructor(config) { this.config = config }
-  addTransceiver(kind, options) { this.transceivers.push([kind, options.direction]) }
+  addTransceiver(kind, options) {
+    this.transceivers.push([kind, options.direction])
+    return { setCodecPreferences: (codecs) => (this.videoCodecs = codecs.map(({ mimeType }) => mimeType)) }
+  }
   createDataChannel(label, options) {
     this.channel = { label, options, readyState: 'connecting', sent: [], send(b) { this.sent.push(b) }, close() { this.closed = true } }
     return this.channel
@@ -41,6 +44,7 @@ class FakePeer {
 let control, peers, players, session, h264Problem
 beforeEach(() => {
   vi.useFakeTimers()
+  vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => ({ codecs: ['video/VP8', 'video/rtx', 'video/H264', 'video/AV1'].map((mimeType) => ({ mimeType })) }) })
   vi.stubGlobal('MediaStream', class { getTracks() { return [] } addTrack() {} })
   peers = []
   players = []
@@ -153,6 +157,7 @@ describe('StreamSession', () => {
     await flush()
     expect(control.commands[0]).toMatchObject(['startStream', { mode: StreamMode.WEBRTC, audio: true, video }])
     expect(peers[0].transceivers).toEqual([['video', 'recvonly'], ['audio', 'recvonly']])
+    expect(peers[0].videoCodecs).toEqual(['video/H264', 'video/VP8', 'video/rtx', 'video/AV1'])
     expect(control.signals[0]).toEqual(['offerSdp', 'OFFER'])
     await session.signal({ payload: { case: 'answerSdp', value: 'ANSWER' } })
     peers[0].become('connected')

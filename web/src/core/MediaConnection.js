@@ -120,7 +120,7 @@ export class MediaConnection {
       if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0
       this.mediaStream.addTrack(track)
     }
-    this.peer.addTransceiver('video', { direction: 'recvonly' })
+    preferH264(this.peer.addTransceiver('video', { direction: 'recvonly' }))
     if (this.audio) this.peer.addTransceiver('audio', { direction: 'recvonly' })
   }
 
@@ -175,4 +175,15 @@ export class MediaConnection {
       log('warn', COMPONENT, `phone candidate not usable: ${error.message}`)
     }
   }
+}
+
+/**
+ * Asks for H.264 first. The phone sends in the first format of this list that it knows, whatever it prefers itself, and
+ * most phones encode only H.264 in hardware.
+ */
+function preferH264(transceiver) {
+  const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.('video')?.codecs
+  if (!codecs || !transceiver?.setCodecPreferences) return
+  const rank = ({ mimeType }) => (mimeType.toLowerCase() === 'video/h264' ? 0 : 1)
+  transceiver.setCodecPreferences(codecs.toSorted((a, b) => rank(a) - rank(b)))
 }

@@ -5,7 +5,6 @@ import android.content.Context;
 import com.github.nikipo.ussoi.network.RtcLibrary;
 
 import org.webrtc.DefaultVideoDecoderFactory;
-import org.webrtc.DefaultVideoEncoderFactory;
 import org.webrtc.EglBase;
 import org.webrtc.PeerConnectionFactory;
 import org.webrtc.audio.JavaAudioDeviceModule;
@@ -32,7 +31,7 @@ public final class RtcRuntime {
         audio = JavaAudioDeviceModule.builder(context).createAudioDeviceModule();
         factory = PeerConnectionFactory.builder()
                 .setAudioDeviceModule(audio)
-                .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), true, true))
+                .setVideoEncoderFactory(new EncoderFactory(egl.getEglBaseContext()))
                 .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
                 .createPeerConnectionFactory();
         return factory;

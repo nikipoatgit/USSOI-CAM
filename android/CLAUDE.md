@@ -137,7 +137,7 @@ any -> CLOSED                                        stop
 - `NotificationHistory` keeps the last 2,000 in a plain file of the app, written at most every 30 s and deleted when the switch is turned off. A changed text is a new entry. Ids follow the clock and never come again, because the server has saved the old ones.
 - `ChunkedListSender` with a `known_fingerprint` reads the whole list first and does not send it if nothing changed.
 - `FrameCipher` encrypts a session with the key from the server. Without a key, from a server that is too old, `BrowseAccessReader.onlyFiles` turns the rest off: never send it unencrypted.
-- `NotificationListener` is started by Android, also while the service is stopped.
+- `NotificationListener` is started by Android, also while the service is stopped. After an update Android 7 does not connect it again, so `checkSoon` asks for it 10 s after each start of the process.
 - Messages come from providers that Android does not document (`content://mms-sms/`); a phone that refuses them gets a plain error.
 
 ## Threads
@@ -171,7 +171,7 @@ Rules:
 ## Video
 
 - Both modes use the same `PeerSession`: the browser offers, the phone answers. ICE servers come encrypted in each `start_stream` and travel in `StreamFsm.Start`, because during a take-over there are two starts. They are for that stream only.
-- `WEBRTC`: library encoder and congestion control, optional audio, at most 60 fps, camera and rotation can change while live.
+- `WEBRTC`: library encoder (`EncoderFactory` adds hardware H.264 before Android 10, where the library knows only Qualcomm and Samsung) and congestion control, optional audio, at most 60 fps, camera and rotation can change while live.
 - `H264_UDP`: `AvcEncoder` -> `FrameSender` -> `H264Packetizer` on the browser's `video` data channel. No audio or rotation, and another camera only through a new view of a joined stream. `FrameSender.Channel.send` must not keep the packet, whose buffer is used again. When the channel fills up, `FrameSender` skips to the next keyframe: at most 150 ms of video may wait, plus one keyframe while it drains.
 - **Direct or joined** (`StreamRules.isJoined`): a stream without a view, or above 60 fps, takes frames straight from one camera, as in 3.0.0. A stream with a view goes through `PictureComposer`, also with one camera. Several cameras are still one stream with one encoder; only cameras in the view run for it.
 - A new view keeps the encoder, the picture size and the connection, in both modes. A camera's own size depends only on the picture size, so a new layout never disturbs a camera.
@@ -222,6 +222,6 @@ Rules:
 
 Several cameras (2026-12-30): on an emulator with Android 17 only, whose two cameras were allowed to run together by a changed copy of the app. Both modes, new views, recording both, a camera taken away and given back in software, and forced heat. Later the same day with the unchanged app, on an emulator that declares both cameras as a combination: from Slide to Grid while live (WebRTC), recording both, and another app that takes the cameras. One camera at a time, with a changed copy: recording the camera in the picture.
 
-Several cameras on the TECNO IN3 (2027-01-01), with a changed copy of the app whose USB cameras are drawn by the phone: Slide and Grid in both modes, up to 4 recordings at once, unplugging and replugging, and the folders of the recordings. The video dropped to 8 to 21 fps while 3 cameras recorded.
+Several cameras on the TECNO IN3 (2027-01-01), with a changed copy of the app whose USB cameras are drawn by the phone: Slide and Grid in both modes, up to 4 recordings at once, unplugging and replugging, and the folders of the recordings. The video dropped to 8 to 21 fps while 3 cameras recorded: WEBRTC was encoded as VP8 on the CPU, because the phone sends in the browser's first format. Since H.264 comes first and uses the hardware: 15 fps beside four recordings in 1080p, 20 in 480p, and 30 beside one of a real camera.
 
 **Not tested on any device yet:** any real USB camera, built-in cameras together on a real phone, high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.

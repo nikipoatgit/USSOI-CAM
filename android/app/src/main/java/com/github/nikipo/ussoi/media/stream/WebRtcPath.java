@@ -182,7 +182,10 @@ final class WebRtcPath implements VideoPath {
         videoSender.setParameters(parameters);
     }
 
-    /** Puts H.264 first in the answer. Phones encode H.264 in hardware; VP8 often falls back to the CPU. */
+    /**
+     * Puts H.264 first in the answer. Phones encode H.264 in hardware; VP8 often falls back to the CPU. What is sent
+     * follows the order of the offer, so the browser puts it first too.
+     */
     private void preferH264() {
         List<RtpCapabilities.CodecCapability> codecs = factory
                 .getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs;
