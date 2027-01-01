@@ -7,34 +7,26 @@ import org.junit.Test;
 import java.util.Date;
 import java.util.GregorianCalendar;
 
-import ussoi.v1.StreamMode;
-import ussoi.v1.VideoConfig;
-
 public class RecordingFileNameTest {
 
     private static final Date TIME = new GregorianCalendar(2026, 11, 24, 0, 58, 33).getTime();
+    private static final Date LATER = new GregorianCalendar(2026, 11, 24, 13, 5, 7).getTime();
 
-    private static String name(StreamMode mode, boolean highSpeed, int fps, int part) {
-        VideoConfig video = VideoConfig.newBuilder().setWidth(1280).setHeight(720).setFps(fps).build();
-        return new RecordingFileName(mode, highSpeed, "").of(TIME, video, part);
+    @Test
+    public void theFolderSortsByTime() {
+        assertEquals("2026-12-24_00-58-33", RecordingFileName.folderFor(TIME));
     }
 
     @Test
-    public void startsWithTheMode() {
-        assertEquals("WebRTC_20261224_005833_1280x720_30fps.mp4", name(StreamMode.STREAM_MODE_WEBRTC, false, 30, 1));
-        assertEquals("H264_20261224_005833_1280x720_30fps.mp4", name(StreamMode.STREAM_MODE_H264_UDP, false, 30, 1));
-        assertEquals("H264-High_20261224_005833_1280x720_120fps.mp4", name(StreamMode.STREAM_MODE_H264_UDP, true, 120, 1));
-    }
-
-    @Test
-    public void tellsCamerasApart() {
-        VideoConfig video = VideoConfig.newBuilder().setWidth(1280).setHeight(720).setFps(30).build();
-        assertEquals("Video_20261224_005833_USB2_1280x720_30fps.mp4",
-                new RecordingFileName(StreamMode.STREAM_MODE_UNSPECIFIED, false, "USB 2").of(TIME, video, 1));
+    public void theFileHasItsOwnTimeAndTheCamera() {
+        RecordingFileName name = new RecordingFileName("2026-12-24_00-58-33", "USB 2");
+        assertEquals("2026-12-24_00-58-33", name.folder());
+        assertEquals("00-58-33_USB2.mp4", name.of(TIME, 1));
+        assertEquals("13-05-07_USB2.mp4", name.of(LATER, 1));
     }
 
     @Test
     public void numbersThePartsAfterTheFirst() {
-        assertEquals("H264_20261224_005833_1280x720_30fps_part2.mp4", name(StreamMode.STREAM_MODE_H264_UDP, false, 30, 2));
+        assertEquals("13-05-07_Back_part2.mp4", new RecordingFileName("x", "Back").of(LATER, 2));
     }
 }

@@ -155,7 +155,7 @@ message UpdateStream {
 message StartRecording {
   VideoConfig video = 1;
   bool audio = 2;
-  StreamMode mode = 3;  // the operator's choice, only for the file name
+  StreamMode mode = 3;  // the operator's choice. 3.0.0 puts it in the file name, later versions ignore it
   // Only with DeviceHello.multi_camera. If set, 1 and 2 are ignored. All of them start, or none.
   repeated CameraRecording cameras = 4;
 }

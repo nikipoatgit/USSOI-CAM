@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { ErrorCode, RecordingState_Phase as Phase, StreamMode } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import { ErrorCode, RecordingState_Phase as Phase } from '../src/gen/ussoi/v1/ussoi_pb.js'
 import { requireBitrate, withRecordingDefault } from './bitrates.js'
 import { log } from './log.js'
 import { Refusal } from './refusal.js'
@@ -10,6 +10,9 @@ export const MAX_RECORDINGS = 4
 /** How long a real phone needs to open and to close a file, roughly. */
 const OPEN_MS = 600
 const CLOSE_MS = 400
+
+/** The time of day here, such as `2026-12-24T15-30-00`, for names of files. */
+const localTime = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replaceAll(':', '-')
 
 const refuse = (code, message) => {
   throw new Refusal(code, message)
@@ -25,7 +28,7 @@ export class Recordings {
   #maxRecordings
   #onChange
   #onEvent
-  #entries = new Map() // camera id to { phase, video, audio, prefix, requestId, startedAtMs, fileSinceMs, error, isWaiting }
+  #entries = new Map() // camera id to { phase, video, audio, folder, requestId, startedAtMs, fileSinceMs, error, isWaiting }
   #savedBytes = 0
 
   /**
@@ -85,9 +88,10 @@ export class Recordings {
   async start(requestId, command) {
     const wanted = command.cameras.length ? command.cameras : [command]
     const videos = this.#check(wanted)
-    const prefix = command.mode === StreamMode.WEBRTC ? 'WebRTC' : command.mode === StreamMode.H264_UDP ? 'H264' : 'Video'
+    const running = [...this.#entries.values()].find(({ phase }) => phase === Phase.ON || phase === Phase.STARTING)
+    const folder = running?.folder ?? localTime(Date.now()).replace('T', '_')
     const batch = videos.map((video, i) => {
-      const entry = { phase: Phase.STARTING, video, audio: wanted[i].audio, prefix, requestId, startedAtMs: 0, fileSinceMs: 0, error: null, isWaiting: false }
+      const entry = { phase: Phase.STARTING, video, audio: wanted[i].audio, folder, requestId, startedAtMs: 0, fileSinceMs: 0, error: null, isWaiting: false }
       this.#entries.set(video.cameraId, entry)
       return entry
     })
@@ -226,11 +230,9 @@ export class Recordings {
     entry.fileSinceMs = 0
   }
 
-  #fileName({ prefix, video, fileSinceMs }) {
-    const local = new Date(fileSinceMs - new Date().getTimezoneOffset() * 60_000).toISOString()
-    const time = local.slice(0, 19).replace(/[-:]/g, '').replace('T', '_')
+  #fileName({ folder, video, fileSinceMs }) {
     const camera = this.#cameras.find(video.cameraId).label.replace(/\W/g, '')
-    return `${prefix}_${time}_${camera}_${video.width}x${video.height}_${video.fps}fps.mp4`
+    return `${folder}/${localTime(fileSinceMs).slice(11)}_${camera}.mp4`
   }
 
   #sorted() {

@@ -17,7 +17,7 @@ import com.github.nikipo.ussoi.media.MediaLog;
 
 import java.io.IOException;
 import java.util.Date;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
@@ -31,11 +31,14 @@ import ussoi.v1.VideoConfig;
 final class Recorder implements RecordingFile {
     /** One file of the recording, open for writing. */
     private static final class Part {
+        final DocumentFile folder;
         final DocumentFile document;
         final ParcelFileDescriptor descriptor;
+        /** For people, with the folder. */
         final String name;
 
-        Part(DocumentFile document, ParcelFileDescriptor descriptor, String name) {
+        Part(DocumentFile folder, DocumentFile document, ParcelFileDescriptor descriptor, String name) {
+            this.folder = folder;
             this.document = document;
             this.descriptor = descriptor;
             this.name = name;
@@ -55,7 +58,7 @@ final class Recorder implements RecordingFile {
     private static final int AUDIO_BITRATE = 128_000;
 
     private final Context context;
-    private final Supplier<DocumentFile> folder;
+    private final Function<String, DocumentFile> folder;
     private final RecordingFileName name;
     private final VideoConfig video;
     private final boolean audio;
@@ -77,11 +80,12 @@ final class Recorder implements RecordingFile {
     /**
      * Starts the thread, but opens nothing yet.
      *
-     * @param folder the videos folder, or {@code null} from it if there is none; asked on the recorder thread
-     * @param name   how the files are called
+     * @param folder gives the folder of the recording by its name, or {@code null} if it cannot be used; asked on the
+     *               recorder thread
+     * @param name   the folder, and how the files are called
      * @param media  handler of the media thread, where all results go
      */
-    Recorder(Context context, Supplier<DocumentFile> folder, RecordingFileName name, VideoConfig video, boolean audio,
+    Recorder(Context context, Function<String, DocumentFile> folder, RecordingFileName name, VideoConfig video, boolean audio,
              Handler media, Listener listener) {
         this.context = context;
         this.folder = folder;
@@ -222,14 +226,14 @@ final class Recorder implements RecordingFile {
                 MediaException.error(ErrorCode.ERROR_CODE_STORAGE_ERROR, message)));
     }
 
-    /** Creates and opens the next file in the videos folder. */
+    /** Creates and opens the next file in the folder of the recording. */
     private Part createPart() throws MediaException {
-        DocumentFile parent = folder.get();
+        DocumentFile parent = folder.apply(name.folder());
         if (parent == null || !parent.canWrite()) {
             throw new MediaException(ErrorCode.ERROR_CODE_STORAGE_ERROR,
                     "The videos folder is not available. Choose the storage folder in the app again.");
         }
-        String fileName = name.of(new Date(), video, ++partNumber);
+        String fileName = name.of(new Date(), ++partNumber);
         DocumentFile document = null;
         ParcelFileDescriptor descriptor = null;
         Exception cause = null;
@@ -243,11 +247,12 @@ final class Recorder implements RecordingFile {
             if (document != null) document.delete();
             throw new MediaException(ErrorCode.ERROR_CODE_STORAGE_ERROR, "The video file could not be created.", cause);
         }
-        return new Part(document, descriptor, fileName);
+        return new Part(parent, document, descriptor, name.folder() + "/" + fileName);
     }
 
     /**
-     * Closes a file. A complete one is reported, and an unfinished one is deleted if it is too small to be of use.
+     * Closes a file. A complete one is reported. An unfinished one is deleted if it is too small to be of use, and so is
+     * the folder when nothing else is in it.
      *
      * @param closing may be {@code null}
      */
@@ -259,6 +264,14 @@ final class Recorder implements RecordingFile {
             MediaLog.w(COMPONENT, "", "Closing the video file failed", e);
         }
         if (complete) media.post(() -> listener.onFileSaved(closing.name));
-        else if (closing.document.length() < LEFTOVER_BYTES) closing.document.delete();
+        else if (closing.document.length() < LEFTOVER_BYTES) deleteLeftover(closing);
+    }
+
+    private static void deleteLeftover(Part part) {
+        try {
+            if (part.document.delete() && part.folder.listFiles().length == 0) part.folder.delete();
+        } catch (RuntimeException e) {
+            MediaLog.w(COMPONENT, "", "Cannot delete an unfinished file", e);
+        }
     }
 }

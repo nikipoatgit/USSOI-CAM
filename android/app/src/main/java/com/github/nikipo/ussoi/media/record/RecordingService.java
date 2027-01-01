@@ -18,11 +18,12 @@ import com.github.nikipo.ussoi.media.camera.Cameras;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 import ussoi.v1.Camera;
@@ -83,11 +84,12 @@ public final class RecordingService {
 
     /**
      * @param media        handler of the media thread
-     * @param folder       gives the videos folder, or {@code null} if there is none; asked on the recorder thread
+     * @param folder       gives the folder of a recording by its name, or {@code null} if it cannot be used; asked on
+     *                     the recorder thread
      * @param streamBeside gives what the stream needs beside this recording, or {@code null}
      */
     public RecordingService(Context context, Handler media, CameraInfo info, Cameras cameras,
-                            Supplier<DocumentFile> folder, UnaryOperator<VideoConfig> streamBeside,
+                            Function<String, DocumentFile> folder, UnaryOperator<VideoConfig> streamBeside,
                             Listener listener) {
         this(info, new Devices() {
             @Override
@@ -227,15 +229,15 @@ public final class RecordingService {
                     "Only one recording at a time can have sound.");
         }
         requireRoom(ids, withSound > 0);
+        String folder = folder();
         List<Recording> result = new ArrayList<>();
         for (CameraRecording each : wanted) {
             VideoConfig video = Bitrates.withRecordingDefault(each.getVideo());
             devices.requirePermission(each.getAudio());
             String label = cameras.label(video.getCameraId());
-            CameraPlan plan;
             try {
                 Bitrates.requireValid(video.getBitrateBps());
-                plan = CameraPlan.resolve(streamBeside.apply(video), video, cameras);
+                CameraPlan.resolve(streamBeside.apply(video), video, cameras);
             } catch (MediaException e) {
                 if (wanted.size() == 1) throw e;
                 throw new MediaException(e.toProto().getCode(), label + ": " + e.getMessage());
@@ -243,10 +245,17 @@ public final class RecordingService {
             if (!cameras.isConnected(video.getCameraId())) {
                 throw new MediaException(ErrorCode.ERROR_CODE_CAMERA_ERROR, label + " is not connected.");
             }
-            result.add(new Recording(video, each.getAudio(),
-                    new RecordingFileName(command.getMode(), plan.highSpeed, several ? label : "")));
+            result.add(new Recording(video, each.getAudio(), new RecordingFileName(folder, label)));
         }
         return result;
+    }
+
+    /** The folder for recordings that start now: that of the ones that run, so that they stay together, or a new one. */
+    private String folder() {
+        for (Recording each : recordings.values()) {
+            if (each.isOpen() && each.fsm.state() != RecordingFsm.State.STOPPING) return each.name.folder();
+        }
+        return RecordingFileName.folderFor(new Date());
     }
 
     /** Refuses cameras that do not fit beside the recordings that run. */

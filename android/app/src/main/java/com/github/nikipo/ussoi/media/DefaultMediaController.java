@@ -23,7 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 import ussoi.v1.Camera;
 import ussoi.v1.CameraList;
@@ -71,12 +71,12 @@ public final class DefaultMediaController implements MediaController {
     /**
      * Starts the media thread and reads the camera list in the background.
      * @param controlLooper the control thread, on which all callbacks run
-     * @param videosFolder gives the folder for recordings; asked again when it is needed, because the user can change
-     *     it
+     * @param recordingFolder gives the folder for a recording by its name; asked again for each file, because the user
+     *     can change it
      * @param listener gets states, signals and events
      */
     public DefaultMediaController(Context appContext, Looper controlLooper,
-                                  Supplier<DocumentFile> videosFolder, Listener listener) {
+                                  Function<String, DocumentFile> recordingFolder, Listener listener) {
         this.control = new Handler(controlLooper);
         this.listener = listener;
         mediaThread.start();
@@ -85,7 +85,7 @@ public final class DefaultMediaController implements MediaController {
         rtc = new RtcRuntime(appContext);
         cameras = new Cameras(appContext, catalog, media, this::onCameraFault);
         stream = new StreamService(appContext, media, catalog, cameras, rtc, this::recordingVideos, new StreamEvents());
-        recording = new RecordingService(appContext, media, catalog, cameras, videosFolder, stream::videoBeside,
+        recording = new RecordingService(appContext, media, catalog, cameras, recordingFolder, stream::videoBeside,
                 new RecordingEvents());
         heat = new PhoneHeat(appContext, media, stream);
         media.post(() -> {

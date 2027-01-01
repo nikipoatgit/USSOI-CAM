@@ -182,6 +182,7 @@ Rules:
 - When the phone is hot (Android 10 and later) the tiles get fewer pictures, the small ones first, and `reduced_by_phone` is set. Recordings are never changed.
 - USB cameras are only those that Android itself lists (`LENS_FACING_EXTERNAL`). Many phones list none; nothing here reads a webcam over USB directly. Their frames are decoded by Android, so stream and recording each need an encoder, as with a built-in camera.
 - Stream and recording may run together on one camera. The camera runs at the recording's rate, which must be at least the stream's; the stream drops frames through `FrameRelay`. High-speed sessions use one size for all outputs and give the stream at most 30 fps, so a faster stream is refused then.
+- Cameras that record together share a folder in `videos`, see `RecordingFileName`. `StorageFolder` makes it once and remembers it, because searching a folder is slow on Android.
 - Recordings continue in a new file before the 4 GB limit of MP4 on Android 8 and later. On Android 7 the recording stops there with an error.
 
 ## Errors and logs
@@ -220,4 +221,6 @@ Rules:
 
 Several cameras (2026-12-30): on an emulator with Android 17 only, whose two cameras were allowed to run together by a changed copy of the app. Both modes, new views, recording both, a camera taken away and given back in software, and forced heat. Later the same day with the unchanged app, on an emulator that declares both cameras as a combination: from Slide to Grid while live (WebRTC), recording both, and another app that takes the cameras. One camera at a time, with a changed copy: recording the camera in the picture.
 
-**Not tested on any device yet:** several cameras on a real phone, any USB camera, high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.
+Several cameras on the TECNO IN3 (2027-01-01), with a changed copy of the app whose USB cameras are drawn by the phone: Slide and Grid in both modes, up to 4 recordings at once, unplugging and replugging, and the folders of the recordings. The video dropped to 8 to 21 fps while 3 cameras recorded.
+
+**Not tested on any device yet:** any real USB camera, built-in cameras together on a real phone, high-speed sessions, long recordings and file switching, USB and Bluetooth links, SD cards of a real phone, folders with files over 4 GB, downloads during video or on a weak link, network changes, login over Wi-Fi, *Stay connected* after a reboot of a real phone, and the foreground service on newer Android versions. Unit tests say nothing about these. `LoginClient` and `Session` have no unit tests either.

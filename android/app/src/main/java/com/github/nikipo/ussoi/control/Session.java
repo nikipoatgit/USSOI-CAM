@@ -132,7 +132,7 @@ public final class Session {
                 () -> socket == null ? 0 : socket.queuedBytes());
         login = new LoginClient(client, config);
         media = new DefaultMediaController(this.context, control.looper(),
-                new StorageFolder(this.context, settings)::videos, new MediaEvents());
+                new StorageFolder(this.context, settings)::recording, new MediaEvents());
         telemetry = new TelemetryReader(this.context, control.looper(), slowReads);
         network = new NetworkWatcher(this.context, () -> control.post(this::onNetworkChanged));
         tunnels = new TunnelManager(this.context, control, client, config.server, fsm::token, config.tunnels, settings,

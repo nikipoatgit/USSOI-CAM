@@ -2,6 +2,7 @@ package com.github.nikipo.ussoi.media.record;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import com.github.nikipo.ussoi.media.Completion;
@@ -36,6 +37,8 @@ public class RecordingServiceTest implements RecordingService.Devices, Recording
 
     private final FakeCameras cameras = new FakeCameras();
     private final List<String> log = new ArrayList<>();
+    /** The folder of every file, in the order of their start. */
+    private final List<String> folders = new ArrayList<>();
     private final Set<String> brokenCameras = new HashSet<>();
     private final Set<String> brokenRecorders = new HashSet<>();
     private final Map<String, Output> outputs = new HashMap<>();
@@ -59,7 +62,8 @@ public class RecordingServiceTest implements RecordingService.Devices, Recording
     @Override
     public RecordingFile file(RecordingFileName name, VideoConfig video, boolean audio, RecordingFile.Listener listener) {
         String id = video.getCameraId();
-        log.add("file " + id + (name.of(new Date(0), video, 1).contains(cameras.label(id)) ? " named" : ""));
+        folders.add(name.folder());
+        log.add("file " + id + (name.of(new Date(0), 1).contains(cameras.label(id)) ? " named" : ""));
         return new RecordingFile() {
             @Override
             public void prepare(Prepared result) {
@@ -168,7 +172,7 @@ public class RecordingServiceTest implements RecordingService.Devices, Recording
         cameras.limits = null;
         StartRecording old = StartRecording.newBuilder().setVideo(video("back", 30)).build();
         start(old);
-        expect("file back", "attach back", "write back", "start ok");
+        expect("file back named", "attach back", "write back", "start ok");
         assertEquals(RecordingState.Phase.PHASE_ON, sum.getPhase());
         assertEquals(video("back", 30), sum.getVideo());
         assertTrue(sum.getStartedAtMs() > 0);
@@ -294,6 +298,23 @@ public class RecordingServiceTest implements RecordingService.Devices, Recording
         service.onCameraFault(outputs.get("usb1"), BROKEN, true);
         expect("USB1 was unplugged. Its recording goes on when it is back.", "finish usb1", "file usb1 named",
                 "attach usb1", "write usb1");
+    }
+
+    @Test
+    public void whatRecordsTogetherSharesAFolder() throws InterruptedException {
+        startAll("back", "usb1");
+        Thread.sleep(1_100); // a folder that is made now would have another name
+        service.onCameraFault(outputs.get("usb1"), BROKEN, true);
+        stop("usb1");
+        startAll("usb1");
+        assertEquals(4, folders.size());
+        assertEquals(1, new HashSet<>(folders).size());
+        slowFinish = true;
+        stop();
+        cameras.limits = cameras.limits.toBuilder().setMaxRecordings(4).build();
+        startAll("usb2"); // the others are still being closed
+        assertEquals(5, folders.size());
+        assertNotEquals(folders.get(0), folders.get(4));
     }
 
     @Test

@@ -37,13 +37,19 @@ Press **Recording** for each camera alone:
 
 ## Find the files
 
-They are MP4 files in the `videos` folder, inside the folder that was chosen in the app. The name says the mode, the time and the video:
+They are MP4 files in the `videos` folder, inside the folder that was chosen in the app. Each recording has a folder with the time of its start. Each file in it has its own start and the camera:
 
 ```
-WebRTC_20261224_153000_1280x720_30fps.mp4
+videos/
+└── 2026-12-24_15-30-00/
+    ├── 15-30-00_Back.mp4
+    ├── 15-30-00_USB.mp4
+    └── 15-32-10_USB.mp4
 ```
 
-A long recording has several files, ending in `_part2`, `_part3` and so on.
+Here the USB camera was unplugged and came back at 15:32. A camera that you start while others record goes into the same folder. A long recording has several files, ending in `_part2`, `_part3` and so on.
+
+Recordings from version 3.0.0 stay where they are, directly in `videos`.
 
 Copy them from the phone, or let an admin download them under [Files](../../server/documentation/shell-and-files.md#files).
 

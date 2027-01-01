@@ -19,7 +19,7 @@ interface RecordingFile {
         /**
          * A file is complete. Long recordings report several.
          *
-         * @param name the name asked for, without a folder
+         * @param name the name asked for, with the folder of the recording
          */
         void onFileSaved(String name);
     }
