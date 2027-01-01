@@ -30,6 +30,13 @@ describe('the size of a recording', () => {
   it('is what the operator chose, as far as the camera can', () => {
     expect(recordingVideoOf(all[0], { width: 1280, height: 720, fps: 60 })).toMatchObject({ cameraId: 'a', width: 1280, fps: 30 })
   })
+  it('has the bitrate the operator chose, or leaves it to the phone', () => {
+    const saved = { width: 1280, height: 720, fps: 30 }
+    expect(recordingVideoOf(all[0]).bitrateBps).toBe(0)
+    expect(recordingVideoOf(all[0], saved).bitrateBps).toBe(0)
+    const rows = recordingRows(all, null, { a: { ...saved, bitrateBps: 8e6 } })
+    expect(recordingRequest(rows, ['a', 'b'], '', 1).cameras.map((each) => each.video.bitrateBps)).toEqual([8e6, 0])
+  })
 })
 
 describe('rows', () => {

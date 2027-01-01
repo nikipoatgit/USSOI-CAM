@@ -49,6 +49,9 @@ export function PanelTabs({ open, onOpen, tunnels, several }) {
   )
 }
 
+/** The tabs that need more than the usual width. */
+const WIDTHS = { Map: css.wide, Recording: css.recording }
+
 /**
  * The side panel with one tab.
  *
@@ -60,7 +63,7 @@ export function Panel({ tab, ...parts }) {
   const Tab = TABS[tab]
   // Each tab opens at its top. Phones with one camera keep the place, as in 3.0.0.
   return (
-    <aside key={parts.choices.several ? tab : 'panel'} id="panel" className={tab === 'Map' ? `${css.panel} ${css.wide}` : css.panel} aria-label={tab}>
+    <aside key={parts.choices.several ? tab : 'panel'} id="panel" className={WIDTHS[tab] ? `${css.panel} ${WIDTHS[tab]}` : css.panel} aria-label={tab}>
       <Tab {...parts} />
     </aside>
   )

@@ -6,7 +6,7 @@ import ui from '../../ui/ui.module.css'
 import css from './Panel.module.css'
 import recordingsOf from './recordings.js'
 import RunningTime from './RunningTime.jsx'
-import { SizeFields } from './VideoFields.jsx'
+import { BitrateField, SizeFields } from './VideoFields.jsx'
 
 /** How often the free storage is asked for, in milliseconds. */
 const STORAGE_EVERY_MS = 10_000
@@ -82,13 +82,13 @@ function Row({ row, view, children }) {
   )
 }
 
-/** Size and rate of each camera, and which file gets the sound. The size of what records now cannot be changed. */
+/** Size, rate and bitrate of each camera, and which file gets the sound. Only the sound can change while it records. */
 function Advanced({ rows, choices }) {
   const { cameras, recordings, several, set } = choices
   const recording = rows.some((row) => row.active)
   const setVideo = (row, changes) => {
-    const { width, height, fps } = { ...row.video, ...changes }
-    set({ recordings: { ...recordings, [row.cameraId]: { width, height, fps } } })
+    const { width, height, fps, bitrateBps } = { ...row.video, ...changes }
+    set({ recordings: { ...recordings, [row.cameraId]: { width, height, fps, bitrateBps } } })
   }
   return (
     <details className={css.advanced}>
@@ -103,13 +103,15 @@ function Advanced({ rows, choices }) {
           ))}
         </select>
       </Field>
-      {recording && <p className={ui.muted}>Stop a recording to change its size. The sound counts for recordings that start later.</p>}
+      {recording && <p className={ui.muted}>Stop a recording to change its size or bitrate. The sound counts for recordings that start later.</p>}
       {rows.map(
         (row, index) =>
           row.video && (
             <section key={row.cameraId} className={css.camera} aria-label={row.name}>
               <h2>{row.name}</h2>
-              <SizeFields sizes={sizesOf(cameras[index], Rates.NORMAL)} video={row.video} disabled={row.active} onChange={(changes) => setVideo(row, changes)} />
+              <SizeFields sizes={sizesOf(cameras[index], Rates.NORMAL)} video={row.video} disabled={row.active} onChange={(changes) => setVideo(row, changes)}>
+                <BitrateField value={row.video.bitrateBps} disabled={row.active} onChange={(changes) => setVideo(row, changes)} />
+              </SizeFields>
             </section>
           ),
       )}

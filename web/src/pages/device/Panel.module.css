@@ -1,11 +1,15 @@
 .panel { grid-area: panel; width: 360px; padding: 16px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
 /* A map needs a shape closer to a square: 40 % of the width beside 60 % of video. */
 .wide { width: 40vw; }
+/* Three fields of a camera fit beside each other. */
+.recording { width: 460px; }
 .panel > * { flex-shrink: 0; }
 .group { display: flex; flex-direction: column; gap: 12px; }
 .group + .group { padding-top: 14px; border-top: 1px solid var(--line); }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+/* On a very narrow screen the last field goes below. */
+.three { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); align-items: end; }
 
 .rows { display: flex; flex-direction: column; gap: 6px; }
 .rows > div { display: grid; grid-template-columns: 145px minmax(0, 1fr); gap: 10px; }
@@ -31,6 +35,7 @@
   .tabs.tabs { flex-wrap: nowrap; max-width: calc(100% + 10px); margin: 0 -5px; overflow-x: auto; }
   .tabs button { flex: none; padding: 0 5px; font-size: 13px; }
   .tabs button:focus-visible { outline-offset: -2px; }
+  .three { gap: 8px; }
 }
 
 @media (max-width: 900px) {

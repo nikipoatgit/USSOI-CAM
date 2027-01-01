@@ -32,7 +32,7 @@ Press **Recording** for each camera alone:
 - **Record all** and **Stop all** are on top, with the free storage of the phone.
 - A phone can record only so many cameras at once. If you have more, the button says for example *Record 2 of 4*, and the text below it names the ones that would start. The cameras in the picture go first. To choose others, press **Record** beside them.
 - A phone that runs one camera at a time records the one in the picture. The others cannot be shown until the recording ends.
-- Each camera records in its largest size up to 1920x1080 at 30 frames per second. Under **Advanced** you can choose another size and rate, and which file gets the sound. The size cannot change while the camera records. The sound counts for recordings that start later, and only one recording at a time can have it.
+- Each camera records in its largest size up to 1920x1080 at 30 frames per second. Under **Advanced** you can choose another size, rate and bitrate, and which file gets the sound. A higher bitrate looks better and makes larger files. *Automatic* follows the size and rate, about 12 Mbps at 1920x1080 and 30 frames per second. These cannot change while the camera records. The sound counts for recordings that start later, and only one recording at a time can have it.
 - Changing the picture, stopping the video or a weak network never changes a recording.
 
 ## Find the files

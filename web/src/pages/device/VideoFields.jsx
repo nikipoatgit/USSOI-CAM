@@ -13,15 +13,16 @@ const BITRATES = [0.5, 1, 2, 3, 4, 6, 8, 12, 20, 30, 50, 100].map((mbps) => mbps
  * @param {object} props.video `{ width, height, fps }` in use
  * @param {boolean} props.disabled
  * @param {function(object): void} props.onChange gets only the changed fields
+ * @param {import('react').ReactNode} [props.children] a third field for the same row
  */
-export function SizeFields({ sizes, video, disabled, onChange }) {
+export function SizeFields({ sizes, video, disabled, onChange, children }) {
   const size = sizes.find((s) => sizeKey(s) === sizeKey(video))
   const pickSize = (event) => {
     const [width, height] = event.target.value.split('x').map(Number)
     onChange({ width, height })
   }
   return (
-    <div className={css.pair}>
+    <div className={children ? `${css.pair} ${css.three}` : css.pair}>
       <Field label="Size">
         <select value={sizeKey(video)} disabled={disabled} onChange={pickSize}>
           {!size && <option>{sizeKey(video)}</option>}
@@ -38,6 +39,7 @@ export function SizeFields({ sizes, video, disabled, onChange }) {
           ))}
         </select>
       </Field>
+      {children}
     </div>
   )
 }

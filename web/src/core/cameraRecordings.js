@@ -19,13 +19,13 @@ const ACTIVE = [Phase.STARTING, Phase.ON, Phase.STOPPING]
 
 /**
  * What a camera records: the operator's choice for it, or else its largest size up to 1920x1080 at 30 fps. A camera
- * without that rate gets its best rate instead.
+ * without that rate gets its best rate instead. The phone picks the bitrate unless the operator chose one.
  * @param {object} camera
- * @param {{width: number, height: number, fps: number}} [saved]
+ * @param {{width: number, height: number, fps: number, bitrateBps?: number}} [saved]
  * @returns {object | null} as fitVideo(); null when the camera has no sizes
  */
 export function recordingVideoOf(camera, saved) {
-  if (saved) return fitVideo([camera], { ...saved, bitrateBps: 0 }, Rates.NORMAL)
+  if (saved) return fitVideo([camera], saved, Rates.NORMAL)
   const sizes = sizesOf(camera, Rates.NORMAL)
   const fits = ({ width, height }) => Math.max(width, height) <= BEST.long && Math.min(width, height) <= BEST.short
   const small = sizes.filter(fits)
@@ -43,7 +43,7 @@ export function recordingVideoOf(camera, saved) {
  * One row for each camera.
  * @param {object[]} cameras
  * @param {object | null} state the last `DeviceState`
- * @param {Object<string, object>} [saved] the operator's size and rate by camera id
+ * @param {Object<string, object>} [saved] the operator's size, rate and bitrate by camera id
  * @returns {{cameraId: string, name: string, tone: string, word: string, active: boolean, recording: boolean,
  *   waiting: boolean, phase: number, disconnected: boolean, video: ?object, startedAtMs: number, error: ?string}[]}
  *   `active` is true from Record until the file is saved, also while it waits for the camera. `video` is what is
