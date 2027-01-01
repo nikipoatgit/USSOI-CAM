@@ -24,6 +24,7 @@ message Envelope {
     PeerDisconnected peer_disconnected = 19;          // server -> phone, that browser disconnected
     LinkProbe link_probe = 20;        // phone -> server, which sends it straight back
     TunnelSignal tunnel_signal = 21;  // phone <-> server, sets up the UDP path of a tunnel
+    ShowVideo show_video = 22;        // server -> one browser, for an AI agent of its user
   }
 }
 
@@ -37,6 +38,7 @@ message DeviceHello {
   MultiCamera multi_camera = 5;  // absent: this app uses one camera at a time and ignores CameraView
   bool encrypted_browse = 6;    // takes OpenBrowseSession.sealed_key. Older apps send files unencrypted, and nothing else
   EventSupport event_support = 7;  // absent: this app knows no event rules
+  bool pictures = 8;            // takes OpenPicture
 }
 
 // What a phone can do with several cameras at once, see "Several cameras" in proto/README.md.
@@ -108,6 +110,7 @@ message Request {
     SaveEventRule save_event_rule = 13;
     RemoveEventRule remove_event_rule = 14;
     SetAlarm set_alarm = 15;
+    OpenPicture open_picture = 16;  // only from the server itself. Needs DeviceHello.pictures
   }
 }
 
@@ -126,6 +129,7 @@ message EventSupport {
   repeated EventTrigger triggers = 1;
   bool alarm_sound = 2;
   bool alarm_light = 3;
+  bool area_corners = 4;  // takes EventArea.corners. Without it every area is a circle
 }
 
 // What makes an event happen.
@@ -165,6 +169,14 @@ message EventArea {
   double longitude = 2;
   uint32 radius_m = 3;
   string name = 4;  // for people, may be empty
+  // Only with EventSupport.area_corners: a fence, in order around it, 3 to 20. Empty = a circle.
+  // The fields above are then the circle that holds all corners, for readers that do not know them.
+  repeated EventPoint corners = 5;
+}
+
+message EventPoint {
+  double latitude = 1;
+  double longitude = 2;
 }
 message EventRules { repeated EventRule rules = 1; }
 
@@ -217,6 +229,17 @@ enum ViewLayout {
 }
 message StopStream {}
 
+// Asks a page to start or stop its video, as if its user had pressed the button. The page then sends start_stream or
+// stop_stream itself. What is absent or 0 stays as the user has chosen it in the page. Older pages ignore it.
+message ShowVideo {
+  bool on = 1;                // false: stop, and nothing else counts
+  CameraView view = 2;
+  StreamMode mode = 3;
+  bool high_frame_rate = 4;   // with mode H264_UDP
+  VideoConfig video = 5;      // without camera_id, which is in view
+  optional bool audio = 6;
+}
+
 // Change a running stream without a new negotiation. Absent fields stay as they are.
 message UpdateStream {
   optional uint32 bitrate_bps = 1;
@@ -262,6 +285,16 @@ message OpenBrowseSession {
 message OpenDownload {
   string download_id = 1;
   string path = 2;  // a file or a folder, as in FolderEntry
+}
+
+// The phone makes one JPEG and sends it like a download: it opens /ws/device/download with this id and answers Ok.
+message OpenPicture {
+  string download_id = 1;
+  uint32 long_side = 2;  // at most this many pixels
+  oneof source {
+    string camera_id = 3;  // takes a picture now, also beside a stream or a recording
+    string path = 4;       // a picture file, as in FolderEntry. Needs the access to files
+  }
 }
 
 // ---- Responses ----

@@ -140,6 +140,16 @@ public class RequestRouterTest {
 
     private final class FakeBrowse implements RequestRouter.BrowseHandler {
         @Override
+        public void sendPicture(String downloadId, String path, int longSide, Consumer<Response> reply) {
+            reply.accept(Protocol.ok());
+        }
+
+        @Override
+        public void sendPhoto(String downloadId, byte[] jpeg, Consumer<Response> reply) {
+            reply.accept(Protocol.ok());
+        }
+
+        @Override
         public void open(String browseSessionId, ByteString sealedKey, Consumer<Response> reply) {
             opened += browseSessionId + sealedKey.toStringUtf8();
             reply.accept(Protocol.ok());
@@ -153,6 +163,11 @@ public class RequestRouterTest {
     }
 
     private final class FakeMedia implements MediaController {
+        @Override
+        public void takePicture(String requestId, String cameraId, int longSide, PictureReply reply) {
+            reply.send(new byte[1], null);
+        }
+
         @Override
         public List<Camera> cameras() {
             return Collections.emptyList();

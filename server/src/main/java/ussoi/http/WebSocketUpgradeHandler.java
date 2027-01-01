@@ -25,6 +25,7 @@ import ussoi.device.Browser;
 import ussoi.device.DeviceRegistry;
 import ussoi.device.DeviceSession;
 import ussoi.device.Peer;
+import ussoi.mcp.PhoneSockets;
 import ussoi.relay.RelayRegistry;
 import ussoi.relay.RelaySocket;
 import ussoi.shell.Shell;
@@ -88,10 +89,12 @@ public final class WebSocketUpgradeHandler {
     private final RelayRegistry<BrowseSession> browseSessions;
     private final DownloadRegistry downloads;
     private final LoginSocketRegistry logins;
+    private final PhoneSockets agents;
 
     public WebSocketUpgradeHandler(UserStore users, DeviceStore store, DeviceRegistry devices, TunnelRegistry tunnels,
                                    RelayRegistry<Shell> shells, RelayRegistry<BrowseSession> browseSessions,
-                                   DownloadRegistry downloads, LoginSocketRegistry logins) {
+                                   DownloadRegistry downloads, LoginSocketRegistry logins,
+                                   PhoneSockets agents) {
         this.users = users;
         this.store = store;
         this.devices = devices;
@@ -100,6 +103,7 @@ public final class WebSocketUpgradeHandler {
         this.browseSessions = browseSessions;
         this.downloads = downloads;
         this.logins = logins;
+        this.agents = agents;
     }
 
     /**
@@ -113,11 +117,11 @@ public final class WebSocketUpgradeHandler {
             case "/ws/device/control" -> phoneControl(request, protocol(uri));
             case "/ws/device/tunnel" -> phoneTunnel(request, parameter(uri, "tunnelId"), parameter(uri, "linkId"));
             case "/ws/device/shell" -> phoneRelay(request, MAX_SMALL_MESSAGE,
-                    device -> shells.ofPhone(parameter(uri, "shellId"), device));
+                    device -> agents.ofPhone(parameter(uri, "shellId"), device).or(() -> shells.ofPhone(parameter(uri, "shellId"), device)));
             case "/ws/device/browse" -> phoneRelay(request, MAX_LIST,
-                    device -> browseSessions.ofPhone(parameter(uri, "browseSessionId"), device));
+                    device -> agents.ofPhone(parameter(uri, "browseSessionId"), device).or(() -> browseSessions.ofPhone(parameter(uri, "browseSessionId"), device)));
             case "/ws/device/download" -> phoneRelay(request, MAX_DOWNLOAD_FRAME,
-                    device -> downloads.ofPhone(parameter(uri, "downloadId"), device));
+                    device -> agents.ofPhone(parameter(uri, "downloadId"), device).or(() -> downloads.ofPhone(parameter(uri, "downloadId"), device)));
             case "/ws/admin/shell" -> adminRelay(SessionCookie.read(request, client.secure()), shells, parameter(uri, "shellId"));
             case "/ws/admin/browse" -> adminRelay(SessionCookie.read(request, client.secure()), browseSessions,
                     parameter(uri, "browseSessionId"));

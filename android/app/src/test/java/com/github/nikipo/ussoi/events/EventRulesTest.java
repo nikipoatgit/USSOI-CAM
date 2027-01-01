@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.List;
 
 import ussoi.v1.EventArea;
+import ussoi.v1.EventPoint;
 import ussoi.v1.EventRule;
 import ussoi.v1.EventSupport;
 import ussoi.v1.EventTrigger;
@@ -175,5 +176,33 @@ public class EventRulesTest {
         EventEvaluator charged = evaluator(rule("c", EventTrigger.EVENT_TRIGGER_BATTERY_CHARGED).setThreshold(100));
         for (int percent : new int[]{99, 100, 99, 100}) charged.read(battery(percent), -1);
         assertEquals(3, fired.size());
+    }
+
+    /** A triangle with its base in the south: 1,000 m wide and as high, its middle at 10, 20. */
+    private static EventArea.Builder triangle() {
+        double d = 500 / 111_195.0;
+        double e = d / Math.cos(Math.toRadians(10));
+        return EventArea.newBuilder().setLatitude(10).setLongitude(20).setRadiusM(708)
+                .addCorners(EventPoint.newBuilder().setLatitude(10 + d).setLongitude(20))
+                .addCorners(EventPoint.newBuilder().setLatitude(10 - d).setLongitude(20 + e))
+                .addCorners(EventPoint.newBuilder().setLatitude(10 - d).setLongitude(20 - e));
+    }
+
+    private static double beyond(double northM, double eastM) {
+        return AreaMath.metersBeyond(triangle().build(), Location.newBuilder().setLatitude(10 + northM / 111_195)
+                .setLongitude(20 + eastM / 111_195 / Math.cos(Math.toRadians(10))).build());
+    }
+
+    @Test
+    public void aFenceCountsItsSidesAndNotItsCircle() {
+        assertEquals(100, beyond(600, 0), 1);
+        assertEquals(-100, beyond(-400, 0), 1);
+        assertEquals(200, beyond(-700, 300), 1);
+        assertEquals("beside the top, inside of the circle", 312, beyond(400, 400), 2);
+        EventRuleBook book = book();
+        EventTrigger left = EventTrigger.EVENT_TRIGGER_AREA_LEFT;
+        assertNull(book.save(rule("f", left).setArea(triangle()).build()));
+        assertNotNull(book.save(rule("g", left).setArea(triangle().removeCorners(0)).build()));
+        assertNotNull(book.save(rule("g", left).setArea(triangle().setCorners(0, EventPoint.newBuilder().setLatitude(91))).build()));
     }
 }

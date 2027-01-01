@@ -44,5 +44,11 @@ export function createMap(element, options) {
   }
 }
 
+/** A Leaflet layer that draws a proto `EventArea`: a circle, or a polygon when it has corners. */
+export const areaLayer = ({ latitude, longitude, radiusM, corners }, style) =>
+  corners?.length
+    ? L.polygon(corners.map((corner) => [corner.latitude, corner.longitude]), style)
+    : L.circle([latitude, longitude], { ...style, radius: radiusM })
+
 /** Leaflet style of the marker that shows where the phone is. */
 export const DOT = { radius: 6, weight: 2, color: '#151515', fillColor: '#fff', fillOpacity: 1 }

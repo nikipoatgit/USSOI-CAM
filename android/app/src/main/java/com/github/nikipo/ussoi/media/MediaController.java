@@ -2,6 +2,7 @@ package com.github.nikipo.ussoi.media;
 
 import java.util.List;
 
+import ussoi.v1.Error;
 import ussoi.v1.Camera;
 import ussoi.v1.CameraList;
 import ussoi.v1.CameraRecordingState;
@@ -64,6 +65,19 @@ public interface MediaController {
         /** Called exactly once per request, when the work is done or has failed. */
         void send(Response response);
     }
+
+    /** Takes the result of {@link #takePicture}. */
+    interface PictureReply {
+        /** @param jpeg {@code null} if there is an error */
+        void send(byte[] jpeg, Error error);
+    }
+
+    /**
+     * Takes one picture, also beside a stream or a recording. It never closes a camera for it.
+     *
+     * @param longSide the most pixels of the longer side
+     */
+    void takePicture(String requestId, String cameraId, int longSide, PictureReply reply);
 
     /** Returns the connected cameras with the sizes and frame rates they support. */
     List<Camera> cameras();

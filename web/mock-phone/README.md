@@ -43,6 +43,8 @@ On the control page you can unplug and plug in the USB cameras, make the phone h
 - Changes of the view that come quickly are done one after the other. The app may refuse one with "try again in a moment" instead.
 - Tunnels, remote shell and files are refused.
 
+It watches battery, speed and areas by these readings, like the app, and keeps its event rules in `event-rules.local`. Other events come from the control page. A mock phone with its own `USSOI_DEVICE_ID` forgets its rules.
+
 It says nothing about how fast a real phone is, or how many cameras it can handle.
 
 ## Files

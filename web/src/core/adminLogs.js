@@ -31,12 +31,14 @@ export const timeOfDay = (at) => new Date(at).toLocaleTimeString([], DAY_PART)
 /** The commands in the log of the server, in words. */
 const COMMANDS = {
   start_stream: 'Start video',
+  show_video: 'Ask page for video',
   stop_stream: 'Stop video',
   update_stream: 'Change video',
   start_recording: 'Start recording',
   stop_recording: 'Stop recording',
   adjust_camera: 'Light or zoom',
   start_tunnel: 'Open tunnel',
+  open_picture: 'Take picture',
   stop_tunnel: 'Close tunnel',
   save_event_rule: 'Save event',
   remove_event_rule: 'Remove event',

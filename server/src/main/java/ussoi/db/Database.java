@@ -175,6 +175,19 @@ public final class Database implements AutoCloseable {
               user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
               enabled INTEGER NOT NULL, can_control INTEGER NOT NULL, last_used_at INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX mcp_links_user ON mcp_links (user_id);
+            """, """
+            CREATE TABLE mcp_shared (
+              id INTEGER PRIMARY KEY CHECK (id=1), token_hash TEXT NOT NULL, token BLOB NOT NULL,
+              user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+              enabled INTEGER NOT NULL, can_control INTEGER NOT NULL, last_used_at INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE mcp_shared_devices (device_id TEXT PRIMARY KEY REFERENCES devices ON DELETE CASCADE);
+            """, """
+            ALTER TABLE mcp_links ADD COLUMN pictures INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE mcp_links ADD COLUMN files INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE mcp_links ADD COLUMN shell INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE mcp_shared ADD COLUMN pictures INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE mcp_shared ADD COLUMN files INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE mcp_shared ADD COLUMN shell INTEGER NOT NULL DEFAULT 0;
             """);
 
     private static final String BACKUP = "ussoi-schema-";

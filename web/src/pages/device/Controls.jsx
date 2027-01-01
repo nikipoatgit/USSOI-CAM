@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
+import { askedChoices } from '../../core/cameraView.js'
 import { adjustableCamera } from '../../core/cameraSettings.js'
 import { fileTime, savePicture } from '../../core/picture.js'
 import { cameraName, isOneAtATime } from '../../core/videoSettings.js'
@@ -21,8 +22,9 @@ import ViewControls from './ViewControls.jsx'
  * @param {object} props.choices the operator's settings, from `useVideoChoices`
  * @param {boolean} props.listening whether this browser plays the phone's sound
  * @param {function(boolean): void} props.setListening
+ * @param {() => void} [props.onShow] called before an AI agent starts the video, to bring it into view
  */
-export default function Controls({ model, view, reasons, choices, listening, setListening }) {
+export default function Controls({ model, view, reasons, choices, listening, setListening, onShow }) {
   const stream = view.state?.stream
   const { mine, sound, cameras, manyCameras } = choices
   const update = (label, change) => model.command(label, 'updateStream', change)
@@ -33,6 +35,27 @@ export default function Controls({ model, view, reasons, choices, listening, set
     const { streamMode: mode, stream: video, audio, turnSelection, several } = choices
     model.session.start({ mode, video, audio, takeOver, turnSelection, ...(several && { view: several.view }) })
   }
+
+  // An AI agent asks for video: its choices are set first, and the next drawing has them fitted to the phone.
+  const [asked, setAsked] = useState(0)
+  const showVideo = useEffectEvent((wish) => {
+    if (!wish.on) {
+      if (mine) model.session.stop()
+      return
+    }
+    onShow?.()
+    if (mine) return
+    choices.set(askedChoices(choices, wish))
+    setAsked((count) => count + 1)
+  })
+  useEffect(() => model.handleShowVideo((wish) => showVideo(wish)), [model])
+  const startAsked = useEffectEvent(() => {
+    // Nobody asked to end a recording.
+    if (!reasons.startStream && !choices.missing && !(oneAtATime && reasons.recording)) begin(false)
+  })
+  useEffect(() => {
+    if (asked) startAsked()
+  }, [asked])
 
   const canUpdate = mine && reasons.updateStream === null
   const live = canUpdate && (

@@ -83,7 +83,8 @@ Experimental. Only a phone that sends `DeviceHello.multi_camera` knows these fie
 A phone that sends `DeviceHello.event_support` watches itself by rules and reports what happens. It keeps the rules in its own settings, so they stay the same in another room, on another server and after a long time offline.
 
 - `DeviceState.event_rules` has all rules. Some come with the app (`built_in`): phone offline, battery low and battery hot are on, charger unplugged is off. Viewers see the rules; operators and admins change them.
-- `save_event_rule` adds a rule or replaces the one with the same `rule_id`, so it can be sent again. `INVALID_ARGUMENT` when the id, threshold (1 to 100 for the battery, else 1 to 1,000), area (radius 20 m to 1,000 km) or trigger is not valid, `INVALID_STATE` at more than 50 rules. `remove_event_rule` refuses a `built_in` one.
+- `save_event_rule` adds a rule or replaces the one with the same `rule_id`, so it can be sent again. `INVALID_ARGUMENT` when the id, threshold (1 to 100 for the battery, else 1 to 1,000), area (radius 20 m to 1,000 km, and 3 to 20 corners or none) or trigger is not valid, `INVALID_STATE` at more than 50 rules. `remove_event_rule` refuses a `built_in` one.
+- An area is a circle, or a fence with `corners` if the phone says `area_corners`. The sides of a fence are straight lines, and it may have any shape. Its middle and radius are then the circle that holds it.
 - When a rule fires, the phone sends a `DeviceEvent` with `trigger` set, and the time it happened. Like other events, the last 20 are kept while it is offline. A rule fires once and again only after its cause was gone: 3 percent, degrees or km/h back, 1 GB free again, inside the area again, a minute without movement. An inaccurate location does not count as outside.
 - **`PHONE_OFFLINE` is noticed by the server**, 60 s after the connection is lost, if the last state of the phone has that rule switched on. The server then makes the `DeviceEvent` itself. It cannot have an alarm.
 - The server keeps every event with a `trigger` and sends it to the browsers that asked for alerts (Web Push).
@@ -167,6 +168,7 @@ The limits are those above. On plain HTTP somebody who copies the cookie or the 
 3. The browser that started it owns the stream (`owner_peer_id`). Another operator gets `BUSY` until it stops; an admin may set `take_over`; the server clears that field for anyone else.
 4. No connection within 15 s, or ICE `failed`, ends in `FAILED` with `NO_UDP_PATH`. There is **no fallback** through the server. `disconnected` gets 10 s to recover.
 5. `PeerDisconnected` from the owner stops the stream. Recording is never affected by stream or network events.
+6. An AI agent cannot take video itself. The server sends `show_video` to a page that the admin of its MCP link has open, and the page sends `start_stream` or `stop_stream` as for its user. It is sent to no page of another user. An `update_stream` of an agent comes from the server with the `peer_id` of that page. A page that does not know `show_video` ignores it, and the agent is told that nothing started.
 
 ### ICE servers
 
@@ -320,6 +322,15 @@ Every frame on `/ws/device/browse` and `/ws/admin/browse` is encrypted, also ove
 - `browse-frames-test.properties` holds frames that the tests of all three sides make and open.
 
 The limits are those under "Encrypted passwords": it protects from those who listen, not from someone who can change the page or swap the key of the server. The server itself can read everything.
+
+**AI agents**
+
+An agent with an MCP link that allows it uses the same sockets of the phone. The server is the other end, where an admin has a browser:
+
+- Files: `open_browse_session`, and then only `list_folder`; `open_download` for the content. Nothing is saved. The server never asks for messages, calls, notifications or contacts.
+- Shell: `open_shell`, one for each command. The command is logged, its output is not.
+- Pictures: `open_picture`, only for an app with `DeviceHello.pictures`. The phone answers over `/ws/device/download` like a download. With `camera_id` it takes a picture, also beside a stream or a recording, but never closes a camera for it: `CAMERA_ERROR` if the camera does not go with those in use, `BUSY` while another picture is taken. With `path` it makes a picture file smaller. Only the server sends it; from a browser it gets `FORBIDDEN`.
+- The password is not asked. An admin gives the right with the link, and the switches in the app count.
 
 **Downloads**
 

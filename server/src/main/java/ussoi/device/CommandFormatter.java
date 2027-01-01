@@ -2,6 +2,7 @@ package ussoi.device;
 
 import ussoi.v1.CameraView;
 import ussoi.v1.Request;
+import ussoi.v1.ShowVideo;
 import ussoi.v1.StartRecording;
 import ussoi.v1.StreamMode;
 import ussoi.v1.TunnelTransport;
@@ -59,7 +60,8 @@ final class CommandFormatter {
                 if (rule.hasArea()) {
                     var area = rule.getArea();
                     if (!area.getName().isEmpty()) parts.add(area.getName());
-                    parts.add(String.format(Locale.ROOT, "%.5f %.5f within %d m", area.getLatitude(), area.getLongitude(), area.getRadiusM()));
+                    parts.add(String.format(Locale.ROOT, "%.5f %.5f within %d m", area.getLatitude(), area.getLongitude(), area.getRadiusM())
+                            + (area.getCornersCount() > 0 ? ", fence with " + area.getCornersCount() + " corners" : ""));
                 }
                 if (rule.getAlertSound()) parts.add("alert with sound");
                 if (rule.getAlarmSound()) parts.add("with SOS sound");
@@ -78,8 +80,23 @@ final class CommandFormatter {
             }
             case STOP_TUNNEL -> parts.add(request.getStopTunnel().getTunnelId());
             case OPEN_DOWNLOAD -> parts.add(request.getOpenDownload().getPath());
+            case OPEN_PICTURE -> parts.add(request.getOpenPicture().hasPath() ? request.getOpenPicture().getPath()
+                    : "camera " + request.getOpenPicture().getCameraId());
             default -> { }
         }
+        return String.join(", ", parts);
+    }
+
+    /** Describes what a page was asked to show. What was left to the page is left out. */
+    static String describe(ShowVideo wish) {
+        if (!wish.getOn()) return "stop";
+        List<String> parts = new ArrayList<>();
+        if (wish.getMode() != StreamMode.STREAM_MODE_UNSPECIFIED) parts.add(mode(wish.getMode()));
+        if (wish.getHighFrameRate()) parts.add("high frame rate");
+        if (wish.hasView()) view(parts, wish.getView());
+        if (wish.getVideo().getWidth() > 0) parts.add(wish.getVideo().getWidth() + "x" + wish.getVideo().getHeight());
+        if (wish.getVideo().getFps() > 0) parts.add(wish.getVideo().getFps() + " fps");
+        if (wish.getAudio()) parts.add("with sound");
         return String.join(", ", parts);
     }
 

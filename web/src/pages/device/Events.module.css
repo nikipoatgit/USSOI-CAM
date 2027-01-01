@@ -7,3 +7,5 @@
 .sos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* The form for a new event opens in place, between the buttons and the list. */
 .adding { border: solid var(--line); border-width: 1px 0; padding-top: 14px; }
+.corner { cursor: grab; }
+.corner::after { content: ''; display: block; width: 14px; height: 14px; margin: 11px; border: 2px solid #151515; border-radius: 50%; background: #fff; }

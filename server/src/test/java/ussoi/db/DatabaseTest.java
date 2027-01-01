@@ -260,7 +260,7 @@ class DatabaseTest {
     @Test
     void migrationsThatWereUsedAreNeverChanged() {
         assertEquals(List.of("fa3ebf85d411", "490dd4395d20", "1c84f62dd59e", "477eda751f9b", 
-                "5740ba0db33b", "95f9cde81a54", "58f1f161b494", "594aacb2f932", "b07fee707845", "e3b0c44298fc", "6a9703a561bb", "35df242bc978"), Database.MIGRATIONS.stream().map(sql -> Tokens.hash(sql).substring(0, 12)).toList());
+                "5740ba0db33b", "95f9cde81a54", "58f1f161b494", "594aacb2f932", "b07fee707845", "e3b0c44298fc", "6a9703a561bb", "35df242bc978", "37862a9a44a5", "a6ee2333d9ac"), Database.MIGRATIONS.stream().map(sql -> Tokens.hash(sql).substring(0, 12)).toList());
     }
 
     @Test

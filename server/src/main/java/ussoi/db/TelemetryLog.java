@@ -132,7 +132,7 @@ public final class TelemetryLog {
     }
 
     /** The distance on a flat map, in meters. Good enough for a few meters. */
-    private static double meters(LocationPoint a, LocationPoint b) {
+    public static double meters(LocationPoint a, LocationPoint b) {
         double north = b.latitude - a.latitude;
         double east = (b.longitude - a.longitude) * Math.cos(Math.toRadians(a.latitude));
         return Math.hypot(north, east) * 111_195;

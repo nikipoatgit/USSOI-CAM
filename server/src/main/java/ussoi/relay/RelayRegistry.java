@@ -60,6 +60,11 @@ public final class RelayRegistry<T extends Relay> {
                 () -> live.remove(id)));
     }
 
+    /** Whether this phone has one now. */
+    public boolean isOpen(String deviceId) {
+        return live.values().stream().anyMatch(relay -> relay.owner.deviceId().equals(deviceId));
+    }
+
     /** Ends a relay that the phone did not open. An unknown id is ignored. */
     public void cancel(String id) {
         end(id, "The phone did not open it.");

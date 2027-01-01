@@ -41,7 +41,7 @@ public final class CameraEngine {
     private static final long CONFIGURE_TIMEOUT_MS = 5_000;
 
     /** Who uses the frames. There is at most one output for each. */
-    public enum Role {STREAM, RECORDING}
+    public enum Role {STREAM, RECORDING, PICTURE}
 
     /** Hears about video that ends without a request. */
     interface FaultListener {
@@ -348,8 +348,14 @@ public final class CameraEngine {
         if (outputs.isEmpty()) return null;
         Output stream = outputs.get(Role.STREAM);
         Output file = outputs.get(Role.RECORDING);
+        Output picture = outputs.get(Role.PICTURE);
+        if (stream == null && file == null) return CameraPlan.resolve(picture.video, null, catalog);
         VideoConfig recording = file == null ? null : file.video;
-        return CameraPlan.resolve(stream == null ? null : stream.videoBeside(recording), recording, catalog);
+        CameraPlan plan = CameraPlan.resolve(stream == null ? null : stream.videoBeside(recording), recording, catalog);
+        if (picture != null && plan.highSpeed) {
+            throw new MediaException(ErrorCode.ERROR_CODE_UNSUPPORTED, "No picture can be taken while the camera runs at a high frame rate.");
+        }
+        return plan;
     }
 
     /**

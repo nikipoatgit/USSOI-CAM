@@ -71,6 +71,18 @@ export class DeviceModel {
   /** @returns {object} the current snapshot. Every change makes a new object */
   getView = () => this.view
 
+  /**
+   * Sets who starts and stops the video when an AI agent asks for it.
+   * @param {(wish: object) => void} listener gets a proto `ShowVideo`
+   * @returns {() => void} removes it
+   */
+  handleShowVideo(listener) {
+    this.onShowVideo = listener
+    return () => {
+      if (this.onShowVideo === listener) this.onShowVideo = null
+    }
+  }
+
   /** Connects to the ground station. */
   start() {
     this.client.start()
@@ -153,6 +165,10 @@ export class DeviceModel {
         break
       case 'deviceEvent':
         this.#addEvent(value)
+        break
+      case 'showVideo':
+        this.#note(Level.INFO, 'agent', `An AI agent asked this page to ${value.on ? 'start' : 'stop'} the video.`)
+        this.onShowVideo?.(value)
         break
       case 'devicePresence':
         this.#set({ online: value.online })

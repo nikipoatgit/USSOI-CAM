@@ -48,6 +48,7 @@ Load a part of a page later with `lazyPart` from `src/ui/lazyPart.js`, never wit
 | `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Activity, MCP (links for AI agents), Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useLocationTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
 | `src/pages/admin/Notifications.jsx` | The bell of the admin page: a newer server, if there is one |
 | `src/core/events.js` | What the rules of a phone watch for, in words, and new rules |
+| `src/core/area.js` | Circles and fences of events: shapes, moving, and how far a place is outside. The app does the last in `AreaMath`; change both together |
 | `src/core/alarmSound.js` | The beeps of an alert with sound |
 | `src/core/push.js`, `public/sw.js` | Web Push in this browser; the service worker only shows alerts and caches nothing |
 | `src/core/twoStep.js` | Secret and QR text of a two-step login, made in the browser |

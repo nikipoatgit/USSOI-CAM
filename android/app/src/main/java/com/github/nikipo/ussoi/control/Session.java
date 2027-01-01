@@ -314,6 +314,7 @@ public final class Session {
                 .setIdentity(DeviceDetails.identity(context))
                 .addAllCameras(media.cameras())
                 .setEncryptedBrowse(true)
+                .setPictures(true)
                 .setEventSupport(events.support())
                 .setIcePublicKey(com.google.protobuf.ByteString.copyFrom(iceKeyPair.publicKey()));
         sentLimits = media.multiCamera();

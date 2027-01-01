@@ -1,6 +1,6 @@
 import L from 'leaflet'
 import { useEffect, useRef } from 'react'
-import { DOT, createMap } from '../../ui/map.js'
+import { DOT, areaLayer, createMap } from '../../ui/map.js'
 import css from './Panel.module.css'
 
 /**
@@ -33,10 +33,8 @@ export default function MapView({ latitude, longitude, accuracyM = 0, areas }) {
   }, [latitude, longitude, accuracyM])
 
   useEffect(() => {
-    const circles = areas.map((area) =>
-      L.circle([area.latitude, area.longitude], { radius: area.radiusM, weight: 2, color: '#fff', dashArray: '4 6', fill: false }).addTo(parts.current.map),
-    )
-    return () => circles.forEach((circle) => circle.remove())
+    const layers = areas.map((area) => areaLayer(area, { weight: 2, color: '#fff', dashArray: '4 6', fill: false }).addTo(parts.current.map))
+    return () => layers.forEach((layer) => layer.remove())
   }, [areas])
 
   return <div ref={element} className={css.map} />

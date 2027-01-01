@@ -95,7 +95,7 @@ public final class EventMonitor implements RequestRouter.EventHandler {
     }
 
     private EventSupport findSupport() {
-        EventSupport.Builder result = EventSupport.newBuilder().setAlarmSound(true).setAlarmLight(sos.hasLight());
+        EventSupport.Builder result = EventSupport.newBuilder().setAlarmSound(true).setAreaCorners(true).setAlarmLight(sos.hasLight());
         for (EventTrigger trigger : EventTrigger.values()) {
             if (trigger == EventTrigger.UNRECOGNIZED || trigger == EventTrigger.EVENT_TRIGGER_UNSPECIFIED) continue;
             if (trigger == EventTrigger.EVENT_TRIGGER_MOVED && accelerometer == null) continue;

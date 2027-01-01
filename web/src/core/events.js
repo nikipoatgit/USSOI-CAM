@@ -1,9 +1,10 @@
 /** @file The events of a phone in words: what its rules watch for, and the values a new rule begins with. */
 
+import { newArea, shapeOf, sizeOf } from './area.js'
 import { EventTrigger as Trigger } from '../gen/ussoi/v1/ussoi_pb.js'
 
-/** Sizes that are offered for an area: the radius in metres. */
-export const RADII = [50, 100, 500, 1000, 5000, 20_000]
+/** The size of a new area, in meters. */
+export const FIRST_SIZE = 500
 
 /** A distance for people, for example `320 m` or `1.4 km`. */
 export const distanceText = (m) => (m < 1000 ? `${Math.round(m)} m` : `${Number((m / 1000).toFixed(1))} km`)
@@ -48,13 +49,21 @@ export const addableKinds = (support, rules) =>
       support?.triggers.includes(kind.trigger) && (kind.hasArea || kind.limit || !rules.some((rule) => rule.trigger === kind.trigger)),
   )
 
+/** Size, shape and middle of an area, in words. */
+function areaText(area) {
+  const shape = shapeOf(area)
+  const size = sizeOf(area)
+  const what = shape === 'circle' ? distanceText(size) : [shape ?? 'fence', size && distanceText(size)].filter(Boolean).join(', ')
+  return `${what} around ${area.latitude.toFixed(4)}, ${area.longitude.toFixed(4)}`
+}
+
 /** What a rule adds to its kind, in words: its limit or area, and the alarm. Empty for a plain one. */
 export function ruleDetail({ trigger, threshold, area, alertSound, alarmSound, alarmLight }) {
   const { unit, hasArea, below } = kindOf(trigger)
   const alarm = [alarmSound && 'sound', alarmLight && 'light'].filter(Boolean).join(' and ')
   return [
     unit && (below ? `At ${threshold} ${unit} or less` : `At ${threshold} ${unit} or more`),
-    hasArea && area && [area.name, `${distanceText(area.radiusM)} around ${area.latitude.toFixed(4)}, ${area.longitude.toFixed(4)}`].filter(Boolean).join(', '),
+    hasArea && area && [area.name, areaText(area)].filter(Boolean).join(', '),
     alertSound && 'Alert with sound',
     alarm && `SOS ${alarm}`,
   ]
@@ -71,7 +80,7 @@ export function newRule(trigger, location) {
   const kind = kindOf(trigger)
   // Not randomUUID(), which plain HTTP does not have.
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-  const area = location && { latitude: location.latitude, longitude: location.longitude, radiusM: 500, name: '' }
+  const area = location && newArea('circle', location, FIRST_SIZE)
   return {
     ruleId: `user-${id}`,
     trigger,

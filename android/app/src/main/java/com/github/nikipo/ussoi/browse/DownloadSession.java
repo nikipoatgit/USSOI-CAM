@@ -33,25 +33,28 @@ final class DownloadSession {
         void onEnd(Error problem);
     }
 
+    /** Opens what is sent, on the thread of the download. */
+    interface Source {
+        DownloadBody open() throws IOException;
+    }
+
     /** Largest message with content, in bytes. */
     private static final int FRAME = 64 * 1024;
     /** Bytes that may wait in the socket before the next frame has to wait. */
     private static final int MAX_QUEUED = 192 * 1024;
 
-    private final SharedFiles files;
-    private final String path;
+    private final Source source;
     private final Function<ServerSocket.Listener, ServerSocket> connector;
     private final Listener listener;
     private final BlockingSocket socket = new BlockingSocket(bytes -> { }, () -> { });
     private final DownloadThrottle throttle = new DownloadThrottle(nowMs());
 
     /**
-     * @param path      as the browser sent it; checked by {@link SharedFiles#resolve}
+     * @param source    what is sent
      * @param connector opens the socket and gives it the listener
      */
-    DownloadSession(SharedFiles files, String path, Function<ServerSocket.Listener, ServerSocket> connector, Listener listener) {
-        this.files = files;
-        this.path = path;
+    DownloadSession(Source source, Function<ServerSocket.Listener, ServerSocket> connector, Listener listener) {
+        this.source = source;
         this.connector = connector;
         this.listener = listener;
     }
@@ -74,7 +77,7 @@ final class DownloadSession {
     private void run() {
         Error problem = null;
         boolean complete = false;
-        try (DownloadBody body = DownloadBody.of(files, path)) {
+        try (DownloadBody body = source.open()) {
             socket.open(connector);
             socket.send(ByteString.of(body.header().toByteArray()), MAX_QUEUED);
             listener.onOpen();

@@ -50,7 +50,7 @@ const IDENTITY = {
 /** The whole mock phone: it joins connection, cameras, stream and recordings, like `Session` of the phone app. */
 export class Phone {
   #cameras = new Cameras()
-  #events = new Events()
+  #events
   #connection
   #recordings
   #stream
@@ -76,6 +76,7 @@ export class Phone {
    * @param {(reason: string) => void} onRefused the server does not want this phone
    */
   constructor(config, videoUrl, onRefused) {
+    this.#events = new Events(config.rulesFile)
     this.#openChromePage = () =>
       ChromePage.open({
         program: config.chrome,
@@ -175,10 +176,14 @@ export class Phone {
 
   /** Something happens that an event may watch for. @param {number} trigger a proto `EventTrigger` */
   happen(trigger) {
-    const fired = this.#events.fire(trigger)
-    if (!fired) return
+    this.#tell(this.#events.fire(trigger))
+  }
+
+  /** Reports what the rules noticed. */
+  #tell(fired) {
+    if (!fired.length) return
     this.#publish()
-    this.#report(Level.WARN, 'events', fired.message, '', { trigger, alertSound: fired.alertSound })
+    for (const { message, ...alert } of fired) this.#report(Level.WARN, 'events', message, '', alert)
   }
 
   /** Loses the control connection for 10 s. A video that runs goes on, as it does on a real phone. */
@@ -361,13 +366,15 @@ export class Phone {
 
   async #sendTelemetry() {
     await this.#countBytes()
-    if (!this.#connection.isOpen || this.#connection.queuedBytes > 0) return
-    this.#send('telemetry', telemetryNow({
+    const reading = telemetryNow({
       isHot: this.#isHot,
       isWeak: this.#link !== 'good',
       uploadBytesPerS: this.#sent.perSecond,
       sessionBytes: this.#sent.total,
-    }))
+    })
+    this.#tell(this.#events.watch(reading)) // also while offline
+    if (!this.#connection.isOpen || this.#connection.queuedBytes > 0) return
+    this.#send('telemetry', reading)
   }
 
   /** Reads what the video has really sent since the last time. */

@@ -59,6 +59,7 @@ public final class DefaultMediaController implements MediaController {
     private final StreamService stream;
     private final RecordingService recording;
     private final PhoneHeat heat;
+    private final PictureTaker pictures;
 
     // Media thread only.
     /** Not empty from the first {@link #shutdown} on. New requests are refused then. */
@@ -89,6 +90,7 @@ public final class DefaultMediaController implements MediaController {
         recording = new RecordingService(appContext, media, catalog, cameras, recordingFolder, stream::videoBeside,
                 new RecordingEvents());
         heat = new PhoneHeat(appContext, media, stream);
+        pictures = new PictureTaker(appContext, media, catalog, cameras);
         media.post(() -> {
             reportCameras(); // also fills the cache before anybody waits for it
             // Not on the caller's thread, which would wait here until the list is read.
@@ -147,6 +149,15 @@ public final class DefaultMediaController implements MediaController {
     }
 
     @Override
+    public void takePicture(String requestId, String cameraId, int longSide, PictureReply reply) {
+        boolean accepted = media.post(() -> {
+            if (!shutdownCallbacks.isEmpty()) control.post(() -> reply.send(null, shuttingDown()));
+            else pictures.take(requestId, cameraId, longSide, (jpeg, error) -> control.post(() -> reply.send(jpeg, error)));
+        });
+        if (!accepted) control.post(() -> reply.send(null, shuttingDown()));
+    }
+
+    @Override
     public void onSignal(String peerId, Signal signal) {
         media.post(() -> stream.onSignal(peerId, signal));
     }
@@ -169,6 +180,7 @@ public final class DefaultMediaController implements MediaController {
                 return;
             }
             shutdownCallbacks.add(done);
+            pictures.cancel();
             stream.shutdown();
             recording.shutdown();
             finishShutdownWhenIdle();
@@ -222,6 +234,10 @@ public final class DefaultMediaController implements MediaController {
 
     /** Tells the stream or the recording that a camera no longer delivers its video. */
     private void onCameraFault(CameraEngine.Output output, CameraEngine.Role role, Error error, boolean unplugged) {
+        if (role == CameraEngine.Role.PICTURE) {
+            pictures.onCameraFault(output, error);
+            return;
+        }
         if (role == CameraEngine.Role.RECORDING) {
             recording.onCameraFault(output, error, unplugged);
             return;

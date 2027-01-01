@@ -6,7 +6,7 @@ The phone can watch itself and tell you when something happens. Press **Events**
 
 *Tell me when* lists the events of this phone. At first the phone tells you when it goes offline, when its battery is at 20 % or less, and when its battery has 45 °C or more. Use the box on the right to switch one on or off, and **Change** for its limit.
 
-The buttons above the list add more; their form opens in place. **Add area on map** tells you when the phone leaves a place: press on the map to choose its middle, then the distance. **Add event** offers more: the phone enters an area, moves too fast, is moved or restarted, its screen is turned on, it loses the Wi-Fi, its storage is almost full, its battery is charged, or its charger or a USB device is unplugged.
+The buttons above the list add more; their form opens in place. **Add area on map** tells you when the phone leaves a place: press on the map to choose its middle, then a shape and the distance from the middle to its edge. The corners of a square or triangle can be dragged, so that it fits a field or a street. **Add event** offers more: the phone enters an area, moves too fast, is moved or restarted, its screen is turned on, it loses the Wi-Fi, its storage is almost full, its battery is charged, or its charger or a USB device is unplugged.
 
 Each event has a kind of *Alert*. *Basic* shows a message. *With sound* also beeps for some seconds in every browser that has the page of the phone open, and lets the notification of a closed page make a sound. Operators and admins can change events; viewers see them.
 

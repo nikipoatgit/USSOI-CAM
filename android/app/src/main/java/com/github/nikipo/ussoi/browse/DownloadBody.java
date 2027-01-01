@@ -1,5 +1,11 @@
 package com.github.nikipo.ussoi.browse;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.ExifInterface;
+
+import com.github.nikipo.ussoi.media.Pictures;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -47,6 +53,64 @@ abstract class DownloadBody implements AutoCloseable {
     static DownloadBody of(SharedFiles files, String path) throws IOException {
         File file = files.resolve(path);
         return file.isDirectory() ? new OfFolder(files, file) : new OfFile(files.nameOf(file), file);
+    }
+
+    /** Something that is in memory already. */
+    static DownloadBody of(String name, byte[] content) {
+        return new DownloadBody() {
+            @Override
+            DownloadHeader header() {
+                return DownloadHeader.newBuilder().setFileName(name).setSizeBytes(content.length).build();
+            }
+
+            @Override
+            void write(OutputStream out) throws IOException {
+                out.write(content);
+            }
+        };
+    }
+
+    /**
+     * A picture file as an upright JPEG that is not larger than asked.
+     *
+     * @param path     as the server sent it, not checked yet
+     * @param longSide the most pixels of the longer side
+     * @throws BrowseException if it may not be seen or is no picture
+     */
+    static DownloadBody ofPicture(SharedFiles files, String path, int longSide) throws IOException {
+        File file = files.resolve(path);
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getPath(), options);
+        options.inSampleSize = 1;
+        // A picture of half the size needs a quarter of the memory.
+        while (Math.max(options.outWidth, options.outHeight) / (options.inSampleSize * 2) >= longSide) options.inSampleSize *= 2;
+        options.inJustDecodeBounds = false;
+        try {
+            Bitmap bitmap = options.outWidth <= 0 ? null : BitmapFactory.decodeFile(file.getPath(), options);
+            if (bitmap == null) throw new BrowseException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "This is not a picture that Android can read.");
+            return of(files.nameOf(file), Pictures.upright(bitmap, turnOf(file), longSide));
+        } catch (OutOfMemoryError e) {
+            throw new BrowseException(ErrorCode.ERROR_CODE_INTERNAL, "This picture is too large for the phone.");
+        }
+    }
+
+    /** How a camera wants its picture to be turned, in degrees clockwise. */
+    private static int turnOf(File file) {
+        try {
+            switch (new ExifInterface(file.getPath()).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0)) {
+                case ExifInterface.ORIENTATION_ROTATE_90:
+                    return 90;
+                case ExifInterface.ORIENTATION_ROTATE_180:
+                    return 180;
+                case ExifInterface.ORIENTATION_ROTATE_270:
+                    return 270;
+                default:
+                    return 0;
+            }
+        } catch (IOException e) {
+            return 0; // a kind of file without this
+        }
     }
 
     /** One file. Sends as many bytes as it had when it was opened, because the header has already named that size. */

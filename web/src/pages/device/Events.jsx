@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
-import { RADII, addableKinds, distanceText, kindOf, newRule, ruleDetail, ruleProblem } from '../../core/events.js'
+import { SIZES, moveArea, newArea, shapeOf, sizeOf } from '../../core/area.js'
+import { FIRST_SIZE, addableKinds, distanceText, kindOf, newRule, ruleDetail, ruleProblem } from '../../core/events.js'
 import { dateTime } from '../../core/format.js'
 import { Push, disablePush, enablePush, pushState } from '../../core/push.js'
 import { useApi } from '../../hooks.js'
@@ -156,9 +157,12 @@ function RuleForm({ first, kinds, support, location, reason, onSave, onClose }) 
   const [rule, setRule] = useState(first)
   const [error, setError] = useState(null)
   const change = (fields) => setRule((old) => ({ ...old, ...fields }))
-  const moveArea = (fields) => change({ area: { radiusM: 500, name: '', ...rule.area, ...fields } })
+  const { area } = rule
+  const shape = area ? shapeOf(area) : 'circle'
+  const size = area ? sizeOf(area) : FIRST_SIZE
+  const reshape = (nextShape, nextSize) => change({ area: newArea(nextShape, area, nextSize, area.name) })
   const { label, unit, limit, hasArea, noAlarm, highest = 100 } = kindOf(rule.trigger)
-  const radii = RADII.includes(rule.area?.radiusM ?? 500) ? RADII : [...RADII, rule.area.radiusM].sort((a, b) => a - b)
+  const sizes = size === null || SIZES.includes(size) ? SIZES : [...SIZES, size].sort((a, b) => a - b)
 
   const save = async () => {
     const problem = ruleProblem(rule)
@@ -189,20 +193,31 @@ function RuleForm({ first, kinds, support, location, reason, onSave, onClose }) 
       {hasArea && (
         <>
           <Suspense fallback={<p className={ui.muted}>Loading map…</p>}>
-            <AreaMap area={rule.area} location={location} onPick={moveArea} />
+            <AreaMap area={area} location={location} onPick={(place) => change({ area: area ? moveArea(area, place) : newArea('circle', place, FIRST_SIZE) })} onChange={(next) => change({ area: next })} />
           </Suspense>
-          <p className={ui.muted}>Press on the map to move the area.</p>
+          <p className={ui.muted}>Press on the map to move the area.{area?.corners?.length > 0 && ' Drag a corner to change its shape.'}</p>
+          {support.areaCorners && (
+            <Field label="Shape">
+              <select value={shape ?? ''} onChange={(event) => reshape(event.target.value, size ?? FIRST_SIZE)} disabled={!area}>
+                {shape === null && <option value="">Own shape</option>}
+                <option value="circle">Circle</option>
+                <option value="square">Square</option>
+                <option value="triangle">Triangle</option>
+              </select>
+            </Field>
+          )}
           <Field label="Distance from the middle">
-            <select value={rule.area?.radiusM ?? 500} onChange={(event) => moveArea({ radiusM: Number(event.target.value) })} disabled={!rule.area}>
-              {radii.map((radius) => (
-                <option key={radius} value={radius}>
-                  {distanceText(radius)}
+            <select value={size ?? ''} onChange={(event) => reshape(shape, Number(event.target.value))} disabled={!area || !shape}>
+              {size === null && <option value="">As drawn</option>}
+              {sizes.map((meters) => (
+                <option key={meters} value={meters}>
+                  {distanceText(meters)}
                 </option>
               ))}
             </select>
           </Field>
           <Field label="Name, if you like">
-            <input maxLength={40} value={rule.area?.name ?? ''} disabled={!rule.area} onChange={(event) => moveArea({ name: event.target.value })} />
+            <input maxLength={40} value={area?.name ?? ''} disabled={!area} onChange={(event) => change({ area: { ...area, name: event.target.value } })} />
           </Field>
         </>
       )}

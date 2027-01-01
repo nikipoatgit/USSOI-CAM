@@ -40,7 +40,7 @@ Java root: `src/main/java/ussoi/`
 | `api/` | Handlers: `UserApi`, `AdminApi`, `SettingsApi`, `LogsApi`, `ShellApi`, `BrowseApi`, `SavedDataApi`, `DeviceLoginApi`. `SealedRequests` opens the encrypted ones first. `PasswordCheck` asks an admin for the password again, with one limit of attempts for all its users |
 | `auth/` | Roles, PBKDF2 passwords, tokens, `SealedBox` (decrypts passwords, encrypts ICE servers), challenges, rate limits |
 | `alerts/` | `AlertService` keeps what the rules of a phone noticed and sends it with `WebPush` (RFC 8291 and 8292, threads `push-`) |
-| `mcp/` | AI agents: `McpEndpoint` speaks the protocol, `PhoneTools` has the tools. Add a tool there, and to `documentation/mcp.md` |
+| `mcp/` | AI agents: `McpEndpoint` speaks the protocol, `PhoneTools` has the tools, `Skills` the guides from `src/main/resources/skills/`. `PhoneAccess` gets pictures, files and the shell over `PhoneSockets`, where the server itself is the other end. Add a tool there, and to `documentation/mcp.md`; change the skills that should use it |
 | `ws/SocketHandler` | Base of all sockets: ping, silence limit, close |
 | `ws/ControlSocket` | Frames to `Envelope`. The protocol version is checked before, in `WebSocketUpgradeHandler` |
 | `ws/LoginSocketRegistry` | Closes browser sockets when their login ends |
@@ -91,10 +91,13 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/two-step/enable` * | admin | `password, secret, code` | `{ok}`, for the caller. Ends their other logins |
 | `/api/admin/two-step/disable` * | admin | `userId, password` (of the caller) | `{ok}` |
 | `/api/admin/activity/list` | admin | `userId?, beforeId?` | `[{id, timestamp, userId, component, message, detail, deviceName, result}]`: what users did, newest first, at most 100 |
-| `/api/admin/mcp/list` | admin | | `[{deviceId, name, token, userId, enabled, canControl, lastUsedAt}]`. The link is `/mcp/<token>` |
-| `/api/admin/mcp/create` | admin | `deviceId, canControl` | `{ok}`. One link for each phone |
+| `/api/admin/mcp/list` | admin | | `{shared, links: [{deviceId, name, token, userId, enabled, canControl, canTakePictures, canReadFiles, canUseShell, lastUsedAt}]}`. The link is `/mcp/<token>`. `shared` is the one for several phones, with `deviceIds`, or null |
+| `/api/admin/mcp/create` | admin | `deviceId, canControl, canTakePictures?, canReadFiles?, canUseShell?` | `{ok}`. One link for each phone. What is missing is not allowed, also in the paths below |
 | `/api/admin/mcp/update` | admin | `deviceId, enabled, canControl` | `{ok}` |
 | `/api/admin/mcp/delete` | admin | `deviceId` | `{ok}` |
+| `/api/admin/mcp/create-shared` | admin | `deviceIds, canControl` | `{ok}`. There is at most one |
+| `/api/admin/mcp/update-shared` | admin | `deviceIds, enabled, canControl` | `{ok}` |
+| `/api/admin/mcp/delete-shared` | admin | | `{ok}` |
 | `/api/admin/commands/list` | admin | `deviceId, from, to, beforeId?` | `[{id, timestamp, userId, command, detail, result}]`, newest first, at most 1,000. `result` is `ok`, the error, or null without an answer |
 | `/api/admin/shell/open` * | admin | `deviceId, password` | `{shellId}` once the phone is ready, else 409 with the reason. See `../proto/README.md`, "Remote shell" |
 | `/api/admin/browse/open` * | admin | `deviceId, password, key` | `{browseSessionId, unavailableReason}`. `unavailableReason` is why the phone did not open it, else null. See `../proto/README.md`, "Files, messages, calls, notifications and contacts" |
@@ -105,7 +108,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/connections/list` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
 | `/api/admin/updates/get` | admin | | `{version, newerVersion}`, the second null if none is known |
 
-- `POST /mcp/<token>` is not part of `/api`: JSON-RPC of the Model Context Protocol (versions 2025-03-26 to 2025-11-25), without a cookie. The token is the login. Newer clients fall back to `initialize` after the plain 400 they get. What an agent does is logged as the user `AI agent of <admin>`.
+- `GET /mcp/<token>` tells a person how to add the link to an agent. `POST /mcp/<token>` is not part of `/api`: JSON-RPC of the Model Context Protocol (versions 2025-03-26 to 2025-11-25), without a cookie. The token is the login. Newer clients fall back to `initialize` after the plain 400 they get. What an agent does is logged as the user `AI agent of <admin>`.
 - One request at a time on a connection: the next one before the answer closes it. A body may have 20 KB. Without these limits a client that never reads or never finishes could use up the memory.
 - Login attempts are limited per IPv4 address or IPv6 /64, and five times as many per /48.
 - Roles in JSON are lower case. Each role includes the ones before it: viewer, operator, admin.
@@ -122,7 +125,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 - `ServerHello` gives operators and admins the ids and names of the TURN servers, never an address. It is sent to browsers again when an admin changes them. Viewers get none, because they get no video.
 - TURN credentials leave the server only for a `start_stream`, encrypted once for the browser and once for the phone. `DeviceSession` looks the choice up, seals the same list twice on its event loop (about 2 ms each), and keeps the browser's box until the phone answers `Ok`. The phone's key comes with its `DeviceHello` and is neither stored nor passed on.
 - A download is never stored: `Download` reads the phone only while the browser takes the bytes. The rule that closes an HTTP connection after 60 s of silence does not count while it waits for the phone, whose own socket is watched.
-- What the server itself asks of a phone (`open_shell`, `open_browse_session`, `open_download`) goes through `DeviceSession.sendRequest`. Browsers may not send these.
+- What the server itself asks of a phone (`open_shell`, `open_browse_session`, `open_download`, `open_picture`) goes through `DeviceSession.sendRequest`. Browsers may not send these.
 - Close through `SocketHandler.close(...)`, never `channel.close()`: it waits up to 3 s so that the peer sees the code.
 - Phones get the request id as `original~n`, because two browsers may use the same one. The logs show the original, so one id can be followed on all three sides.
 - A stream whose owner is gone (server restart, or the phone was offline when the owner left) is ended by sending the phone `PeerDisconnected` when it reports its state.
@@ -178,7 +181,7 @@ flowchart LR
 - `settings` and `turn_servers` hold what admins change in the web UI. `SettingsStore` keeps the log settings in memory, `IceServerProvider` the TURN servers, which add to those of the config file. TURN passwords are stored as they are, because phones and browsers need them, or credentials made from them. An id is never used again, because browsers remember their choice.
 - `events` with the component `alert` are the alerts, with the time of the phone. `push_subscriptions` are the browsers that get them; they end with the user, a new password or Sign out, not with an expired login. The key that signs them is the setting `alerts.pushKey`; a new one would end all subscriptions.
 - `users.two_step_secret` is encrypted with `saved-data.key` and bound to the user. If it cannot be read, no code fits. `two_step_last` makes each code work once. `login.twoStepOff` in the config helps a locked-out admin.
-- `mcp_links` has one row per phone: the hash of the token to find it, and the token itself encrypted with `saved-data.key`, so that an admin can copy it again. It ends with the phone, and with the admin who made it or their password.
+- `mcp_links` has one row per phone: the hash of the token to find it, and the token itself encrypted with `saved-data.key`, so that an admin can copy it again. `mcp_shared` is the same for the one link to several phones, which are in `mcp_shared_devices`. A link ends with the phone, and with the admin who made it or their password.
 - `tunnel_tokens` holds one token per tunnel and user. It stays the same until the user is removed or gets a new password, or the phone is removed. Logging out does not end it, so that a ground control program keeps running.
 - `devices.android_id` tells people that two entries are the same phone (`DeviceStore.replacedDevices`). Never identify a phone, join its data or allow anything by it. It is not logged, and not sent to browsers.
 - A phone stays in its room. A login with another room's password gets a 401 until the phone is removed: otherwise one room's password would be enough to take over a phone of another room.

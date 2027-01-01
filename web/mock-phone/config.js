@@ -5,6 +5,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 
 /** Holds only the id. Its name ends in `.local`, which git ignores. */
 const ID_FILE = new URL('device-id.local', import.meta.url)
+/** Holds the event rules, as the app keeps them in its settings. */
+const RULES_FILE = new URL('event-rules.local', import.meta.url)
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 const versions = readFileSync(new URL('../../proto/version.properties', import.meta.url), 'utf8')
@@ -18,7 +20,7 @@ export const PROTOCOL = Number(version('protocol'))
 /**
  * Reads the settings. Takes the room password out of the environment, so that no child process gets it.
  * @returns {{server: URL, room: string, password: string, deviceId: string, name: string, controlPort: number,
- *   chrome: string}}
+ *   chrome: string, rulesFile: ?URL}}
  * @throws {Error} with a text for people when something is missing or wrong
  */
 export function readConfig() {
@@ -40,6 +42,7 @@ export function readConfig() {
     room: env.USSOI_ROOM,
     password,
     deviceId: deviceId(env.USSOI_DEVICE_ID),
+    rulesFile: env.USSOI_DEVICE_ID ? null : RULES_FILE, // another phone has its own rules
     name: env.USSOI_DEVICE_NAME || 'Mock phone',
     controlPort,
     chrome: env.USSOI_CHROME || 'google-chrome',

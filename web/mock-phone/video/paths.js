@@ -19,6 +19,8 @@ export class WebRtcPath {
   #sound = null
   #isPaused = false
   #isMuted = false
+  /** The last change of the sender. Chrome refuses one while another is not finished. */
+  #applied = Promise.resolve()
 
   constructor(canvas, settings) {
     this.#canvas = canvas
@@ -72,6 +74,10 @@ export class WebRtcPath {
 
   #apply() {
     if (this.#sound) this.#sound.track.enabled = !this.#isMuted && !this.#isPaused
+    this.#applied = this.#applied.then(() => this.#applyToSender()).catch(() => {}) // the connection was closed meanwhile
+  }
+
+  async #applyToSender() {
     const parameters = this.#videoSender?.getParameters()
     if (!parameters?.codecs.length) return // before the answer
     parameters.degradationPreference = 'maintain-resolution' // a sharp picture is easier to judge
@@ -84,7 +90,7 @@ export class WebRtcPath {
       encoding.maxBitrate = this.#settings.bitrateBps
       encoding.active = !this.#isPaused
     }
-    this.#videoSender.setParameters(parameters).catch(() => {}) // the connection was closed meanwhile
+    await this.#videoSender.setParameters(parameters)
   }
 }
 

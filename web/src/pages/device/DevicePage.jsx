@@ -105,7 +105,7 @@ function Device({ deviceId }) {
         </div>
         <Notices model={model} view={view} />
         <div className={css.video} hidden={showsEvents}>
-          <Controls {...parts} listening={listening} setListening={setListening} />
+          <Controls {...parts} listening={listening} setListening={setListening} onShow={closeEvents} />
         </div>
         <div className={css.status}>
           {showsEvents && reasons.recording && <State tone="bad">Recording</State>}

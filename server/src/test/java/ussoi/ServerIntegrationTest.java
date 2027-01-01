@@ -1866,6 +1866,9 @@ class ServerIntegrationTest {
         }
     }
 
+    private static final List<String> LOOK_TOOLS = List.of("get_guide", "get_status", "get_alerts", "wait_for_alert",
+            "get_history", "get_route", "get_device", "get_cameras", "get_commands");
+
     private Http mcp(String link, String method, Object params, String... headers) throws Exception {
         return post(link, null, Map.of("jsonrpc", "2.0", "id", 7, "method", method, "params", params), headers);
     }
@@ -1890,7 +1893,7 @@ class ServerIntegrationTest {
         assertEquals(409, post("/api/admin/mcp/create", admin, Map.of("deviceId", "nobody", "canControl", true)).status);
         assertEquals(200, post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", false)).status);
         assertEquals(409, post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", true)).status);
-        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get(0).get("token").asText();
+        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get("links").get(0).get("token").asText();
 
         JsonNode hello = mcp(link, "initialize", Map.of("protocolVersion", "2025-06-18", "capabilities", Map.of())).body;
         assertEquals(7, hello.get("id").asInt());
@@ -1906,7 +1909,7 @@ class ServerIntegrationTest {
         assertEquals(403, mcp(link, "ping", Map.of(), "Origin", "https://evil.example").status);
         assertEquals(404, mcp("/mcp/wrong", "ping", Map.of()).status);
 
-        assertEquals(List.of("get_status", "get_alerts"), names(mcp(link, "tools/list", Map.of())));
+        assertEquals(LOOK_TOOLS, names(mcp(link, "tools/list", Map.of())));
         JsonNode status = JSON.readTree(tool(link, "get_status", Map.of()).get("content").get(0).get("text").asText());
         assertTrue(status.get("online").asBoolean());
         assertEquals(55, status.get("reading").get("battery_percent").asInt());
@@ -1914,7 +1917,7 @@ class ServerIntegrationTest {
         assertEquals(-32602, mcp(link, "tools/call", Map.of("name", "stop_sos")).body.get("error").get("code").asInt());
 
         assertEquals(200, post("/api/admin/mcp/update", admin, Map.of("deviceId", DEVICE, "enabled", true, "canControl", true)).status);
-        assertEquals(7, names(mcp(link, "tools/list", Map.of())).size());
+        assertEquals(22, names(mcp(link, "tools/list", Map.of())).size());
         assertTrue(tool(link, "start_sos", Map.of()).get("isError").asBoolean());
         var answer = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
@@ -1933,6 +1936,339 @@ class ServerIntegrationTest {
         assertEquals(200, post("/api/admin/mcp/update", admin, Map.of("deviceId", DEVICE, "enabled", false, "canControl", true)).status);
         assertEquals(404, mcp(link, "ping", Map.of()).status);
         assertEquals(200, post("/api/admin/mcp/delete", admin, Map.of("deviceId", DEVICE)).status);
-        assertEquals(0, post("/api/admin/mcp/list", admin, Map.of()).body.size());
+        assertEquals(0, post("/api/admin/mcp/list", admin, Map.of()).body.get("links").size());
+    }
+
+    @Test
+    void aSharedLinkReachesOnlyTheChosenPhones() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.getDefaultInstance()));
+        assertEquals(400, post("/api/admin/mcp/create-shared", admin, Map.of("canControl", true)).status);
+        assertEquals(403, post("/api/admin/mcp/create-shared", addUser("op", "operator"), Map.of("deviceIds", List.of(DEVICE), "canControl", true)).status);
+        assertEquals(200, post("/api/admin/mcp/create-shared", admin, Map.of("deviceIds", List.of(DEVICE, "gone"), "canControl", false)).status);
+        assertEquals(409, post("/api/admin/mcp/create-shared", admin, Map.of("deviceIds", List.of(), "canControl", false)).status);
+        JsonNode shared = post("/api/admin/mcp/list", admin, Map.of()).body.get("shared");
+        assertEquals(1, shared.get("deviceIds").size());
+        String link = "/mcp/" + shared.get("token").asText();
+
+        assertEquals(LOOK_TOOLS.size() + 1, names(mcp(link, "tools/list", Map.of())).size());
+        JsonNode phones = JSON.readTree(tool(link, "list_phones", Map.of()).get("content").get(0).get("text").asText());
+        assertEquals(DEVICE, phones.get(0).get("phone_id").asText());
+        assertTrue(phones.get(0).get("online").asBoolean());
+        assertFalse(tool(link, "get_status", Map.of("phone_id", DEVICE)).get("isError").asBoolean());
+        assertTrue(tool(link, "get_status", Map.of()).get("isError").asBoolean());
+
+        assertEquals(200, post("/api/admin/mcp/update-shared", admin, Map.of("deviceIds", List.of(), "enabled", true, "canControl", true)).status);
+        assertTrue(tool(link, "get_status", Map.of("phone_id", DEVICE)).get("isError").asBoolean(), "not chosen any more");
+        assertEquals(23, names(mcp(link, "tools/list", Map.of())).size());
+        assertEquals(200, post("/api/admin/mcp/update-shared", admin, Map.of("deviceIds", List.of(DEVICE), "enabled", false, "canControl", true)).status);
+        assertEquals(404, mcp(link, "ping", Map.of()).status);
+        assertEquals(200, post("/api/admin/mcp/delete-shared", admin, Map.of()).status);
+        assertTrue(post("/api/admin/mcp/list", admin, Map.of()).body.get("shared").isNull());
+    }
+
+    private String text(String link, String name, Map<String, ?> arguments) throws Exception {
+        return tool(link, name, arguments).get("content").get(0).get("text").asText();
+    }
+
+    private HttpResponse<String> open(String link, String accept) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.httpPort() + link))
+                .header("Accept", accept).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void anAgentGetsSkillsWithItsLink() throws Exception {
+        phoneToken();
+        post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", false));
+        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get("links").get(0).get("token").asText();
+        JsonNode skills = mcp(link, "skills/list", Map.of()).body.get("result").get("skills");
+        assertEquals(3, skills.size(), "only those that need no control");
+        for (JsonNode skill : skills) {
+            String uri = skill.get("uri").asText();
+            String file = mcp(link, "resources/read", Map.of("uri", uri)).body.get("result").get("contents").get(0).get("text").asText();
+            byte[] bytes = file.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            assertEquals(bytes.length, skill.get("resources").get(0).get("size").asInt());
+            assertEquals("sha256:" + java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)),
+                    skill.get("resources").get(0).get("digest").asText());
+            assertEquals(skill, mcp(link, "skills/get", Map.of("uri", uri)).body.get("result").get("skill"));
+            String name = skill.get("frontmatter").get("name").asText();
+            assertEquals(file, text(link, "get_guide", Map.of("name", name)));
+            assertTrue(mcp(link, "prompts/get", Map.of("name", name)).body.get("result").get("messages").get(0)
+                    .get("content").get("text").asText().startsWith("# "));
+        }
+        assertEquals(-32602, mcp(link, "skills/get", Map.of("uri", "skill://find-phone/SKILL.md")).body.get("error").get("code").asInt());
+        assertTrue(tool(link, "get_guide", Map.of("name", "find-phone")).get("isError").asBoolean());
+
+        HttpResponse<String> page = open(link, "text/html");
+        assertEquals(200, page.statusCode());
+        assertTrue(page.body().contains(link) && page.body().contains("check-phone") && !page.body().contains("find-phone"));
+        assertEquals(405, open(link, "text/event-stream").statusCode());
+        assertEquals(404, open("/mcp/wrong", "text/html").statusCode());
+    }
+
+    @Test
+    void anAgentReadsHistoryAndChangesEvents() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().setEventRules(ussoi.v1.EventRules.newBuilder()
+                .addRules(EventRule.newBuilder().setRuleId("low").setTrigger(EventTrigger.EVENT_TRIGGER_BATTERY_LOW).setThreshold(20)
+                        .setEnabled(true).setBuiltIn(true)))));
+        phone.send(Envelope.newBuilder().setTelemetry(Telemetry.newBuilder().setBatteryPercent(55)
+                .setLocation(ussoi.v1.Location.newBuilder().setLatitude(1).setLongitude(2).setFixAtMs(5))));
+        post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", true));
+        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get("links").get(0).get("token").asText();
+        JsonNode history = JSON.readTree(text(link, "get_history", Map.of("points", 5)));
+        for (int i = 0; i < 50 && history.get("readings").isEmpty(); i++) {
+            Thread.sleep(50);
+            history = JSON.readTree(text(link, "get_history", Map.of("points", 5)));
+        }
+        assertEquals(55, history.get("readings").get(0).get("battery_percent").asInt());
+        assertEquals(2, JSON.readTree(text(link, "get_route", Map.of())).get("places").get(0).get("longitude").asInt());
+        assertTrue(tool(link, "get_route", Map.of("from", "2020-01-01T00:00:00Z")).get("isError").asBoolean());
+        assertTrue(tool(link, "get_history", Map.of("from", "yesterday")).get("isError").asBoolean());
+        assertEquals("[]", text(link, "wait_for_alert", Map.of("seconds", 1)));
+        assertTrue(tool(link, "remove_event", Map.of("event_id", "low")).get("isError").asBoolean(), "it came with the app");
+        assertTrue(tool(link, "save_event", Map.of("event_id", "low", "happens_when", "moved")).get("isError").asBoolean());
+
+        var saved = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return text(link, "save_event", Map.of("event_id", "low", "limit", 30));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Envelope asked = phone.await(Envelope.BodyCase.REQUEST);
+        assertEquals(30, asked.getRequest().getSaveEventRule().getRule().getThreshold());
+        assertTrue(asked.getRequest().getSaveEventRule().getRule().getEnabled());
+        phone.send(Envelope.newBuilder().setRequestId(asked.getRequestId()).setResponse(Response.newBuilder().setOk(Ok.getDefaultInstance())));
+        assertTrue(saved.get(5, TimeUnit.SECONDS).contains("low"));
+        assertEquals("agent", JSON.readTree(text(link, "get_commands", Map.of())).get(0).get("by").asText());
+
+        var details = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return text(link, "get_device", Map.of());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        asked = phone.await(Envelope.BodyCase.REQUEST);
+        assertTrue(asked.getRequest().hasGetDeviceInfo());
+        phone.send(Envelope.newBuilder().setRequestId(asked.getRequestId()).setResponse(Response.newBuilder()
+                .setDeviceInfo(ussoi.v1.DeviceInfo.newBuilder().setRamTotalBytes(8_000_000_000L))));
+        assertEquals(8000, JSON.readTree(details.get(5, TimeUnit.SECONDS)).get("memory_total_mb").asInt());
+    }
+
+    @Test
+    void anAgentRecordsWithChosenSettings() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        var size = ussoi.v1.VideoSize.newBuilder().setWidth(1280).setHeight(720).addFps(30).addFps(60);
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder()
+                .setCameraList(ussoi.v1.CameraList.newBuilder().addCameras(ussoi.v1.Camera.newBuilder().setCameraId("0").setLabel("Back").addSizes(size)))));
+        post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", true));
+        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get("links").get(0).get("token").asText();
+
+        assertEquals(60, JSON.readTree(text(link, "get_cameras", Map.of())).get("cameras").get(0).get("sizes").get(0).get("fps").get(1).asInt());
+        assertTrue(tool(link, "start_recording", Map.of("width", 1, "height", 1)).get("isError").asBoolean());
+        assertTrue(tool(link, "start_recording", Map.of("fps", 50)).get("isError").asBoolean());
+        var started = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return text(link, "start_recording", Map.of("camera_ids", List.of("0"), "fps", 60, "bitrate_kbps", 4000, "sound", false));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Envelope asked = phone.await(Envelope.BodyCase.REQUEST);
+        assertEquals(60, asked.getRequest().getStartRecording().getVideo().getFps());
+        assertEquals(4_000_000, asked.getRequest().getStartRecording().getVideo().getBitrateBps());
+        assertFalse(asked.getRequest().getStartRecording().getAudio());
+        phone.send(Envelope.newBuilder().setRequestId(asked.getRequestId()).setResponse(Response.newBuilder().setOk(Ok.getDefaultInstance())));
+        assertTrue(started.get(5, TimeUnit.SECONDS).contains("1280x720 at 60 fps"));
+    }
+
+    private static StreamState.Builder stream(StreamState.Phase phase, String owner) {
+        return StreamState.newBuilder().setPhase(phase).setOwnerPeerId(owner).setVideo(ussoi.v1.VideoConfig.newBuilder().setCameraId("1").setWidth(1280).setHeight(720).setFps(30));
+    }
+
+    @Test
+    void anAgentShowsVideoInThePageOfItsAdminOnly() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder()
+                .addCameras(ussoi.v1.Camera.newBuilder().setCameraId("0").setLabel("Back"))
+                .addCameras(ussoi.v1.Camera.newBuilder().setCameraId("1").setLabel("Front"))));
+        post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", true));
+        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get("links").get(0).get("token").asText();
+        TestSocket other = browser(addUser("op", "operator"));
+        String otherId = other.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getPeerId();
+        for (int i = 0; i < 50 && JSON.readTree(text(link, "get_status", Map.of())).get("cameras").size() < 2; i++) Thread.sleep(50);
+
+        JsonNode nobody = tool(link, "start_video", Map.of());
+        assertTrue(nobody.get("isError").asBoolean() && textOf(nobody).contains("no page"), "the page of somebody else does not count");
+        TestSocket page = browser(admin);
+        String pageId = page.await(Envelope.BodyCase.SERVER_HELLO).getServerHello().getPeerId();
+        assertTrue(tool(link, "start_video", Map.of("camera_ids", List.of("0", "1"))).get("isError").asBoolean(), "it shows one camera at a time");
+        assertTrue(tool(link, "change_video", Map.of("paused", true)).get("isError").asBoolean(), "nothing runs");
+
+        var started = later(link, "start_video", Map.of("camera_ids", List.of("1"), "sound", true));
+        var wish = page.await(Envelope.BodyCase.SHOW_VIDEO).getShowVideo();
+        assertTrue(wish.getOn() && wish.getAudio());
+        assertEquals(List.of("1"), wish.getView().getCameraIdsList());
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().setStream(stream(StreamState.Phase.PHASE_LIVE, pageId))));
+        assertTrue(textOf(started.get(5, TimeUnit.SECONDS)).contains("Front in 1280x720"));
+
+        var changed = later(link, "change_video", Map.of("camera_ids", List.of("0"), "rotation", 90));
+        Envelope asked = phone.await(Envelope.BodyCase.REQUEST);
+        assertEquals(pageId, asked.getPeerId(), "the phone obeys the owner only");
+        assertEquals("0", asked.getRequest().getUpdateStream().getCameraId());
+        assertEquals(90, asked.getRequest().getUpdateStream().getRotationDegrees());
+        ok(phone, asked);
+        assertFalse(changed.get(5, TimeUnit.SECONDS).get("isError").asBoolean());
+
+        var stopped = later(link, "stop_video", Map.of());
+        assertFalse(page.await(Envelope.BodyCase.SHOW_VIDEO).getShowVideo().getOn());
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().setStream(stream(StreamState.Phase.PHASE_OFF, ""))));
+        assertFalse(stopped.get(8, TimeUnit.SECONDS).get("isError").asBoolean());
+
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().setStream(stream(StreamState.Phase.PHASE_LIVE, otherId))));
+        for (int i = 0; i < 50 && !JSON.readTree(text(link, "get_status", Map.of())).get("live_video").get("is_watched").asBoolean(); i++) Thread.sleep(50);
+        for (String name : List.of("start_video", "stop_video")) assertTrue(textOf(tool(link, name, Map.of())).contains("Somebody else"), name);
+        assertTrue(textOf(tool(link, "change_video", Map.of("paused", true))).contains("Somebody else"));
+    }
+
+    @Test
+    void anAgentOpensSerialDevicesAndDrawsFences() throws Exception {
+        TestSocket phone = phone(phoneToken());
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setEventSupport(ussoi.v1.EventSupport.newBuilder()
+                .setAreaCorners(true).addTriggers(EventTrigger.EVENT_TRIGGER_AREA_LEFT))));
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().addTunnels(TunnelState.newBuilder().setTunnelId("usb-0").setName("GPS"))));
+        post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", true));
+        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get("links").get(0).get("token").asText();
+        for (int i = 0; i < 50 && JSON.readTree(text(link, "get_status", Map.of())).get("serial_devices").isEmpty(); i++) Thread.sleep(50);
+
+        assertTrue(tool(link, "open_serial_device", Map.of("serial_id", "usb-9")).get("isError").asBoolean());
+        var opened = later(link, "open_serial_device", Map.of("serial_id", "usb-0", "path", "websocket"));
+        Envelope asked = phone.await(Envelope.BodyCase.REQUEST);
+        assertEquals("usb-0", asked.getRequest().getStartTunnel().getTunnelId());
+        assertEquals(ussoi.v1.TunnelTransport.TUNNEL_TRANSPORT_WEBSOCKET, asked.getRequest().getStartTunnel().getTransport());
+        ok(phone, asked);
+        assertFalse(opened.get(5, TimeUnit.SECONDS).get("isError").asBoolean());
+
+        var a = Map.of("latitude", 10, "longitude", 179.999);
+        var b = Map.of("latitude", 10, "longitude", -179.999);
+        assertTrue(tool(link, "save_event", Map.of("happens_when", "area_left", "corners", List.of(a, b))).get("isError").asBoolean());
+        var saved = later(link, "save_event", Map.of("happens_when", "area_left", "corners", List.of(a, b, Map.of("latitude", 10.002, "longitude", 180))));
+        asked = phone.await(Envelope.BodyCase.REQUEST);
+        var area = asked.getRequest().getSaveEventRule().getRule().getArea();
+        assertEquals(3, area.getCornersCount());
+        assertEquals(180, Math.abs(area.getLongitude()), 0.0001);
+        assertEquals(134, area.getRadiusM(), 15);
+        ok(phone, asked);
+        assertFalse(saved.get(5, TimeUnit.SECONDS).get("isError").asBoolean());
+    }
+
+    /** Uses a tool while the test plays the phone. */
+    private java.util.concurrent.CompletableFuture<JsonNode> later(String link, String name, Map<String, ?> arguments) {
+        return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return tool(link, name, arguments);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private static void ok(TestSocket phone, Envelope asked) {
+        phone.send(Envelope.newBuilder().setRequestId(asked.getRequestId()).setResponse(Response.newBuilder().setOk(Ok.getDefaultInstance())));
+    }
+
+    private static String textOf(JsonNode result) {
+        JsonNode content = result.get("content");
+        return content.get(content.size() - 1).get("text").asText();
+    }
+
+    @Test
+    void anAgentGetsPicturesFilesAndTheShellOnlyIfAllowed() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setPictures(true)));
+        phone.send(Envelope.newBuilder().setDeviceState(DeviceState.newBuilder().setCameraList(ussoi.v1.CameraList.newBuilder()
+                .addCameras(ussoi.v1.Camera.newBuilder().setCameraId("0").setLabel("Back")))));
+        String[] bearer = {"Authorization", "Bearer " + token};
+        post("/api/admin/mcp/create", admin, Map.of("deviceId", DEVICE, "canControl", true));
+        String link = "/mcp/" + post("/api/admin/mcp/list", admin, Map.of()).body.get("links").get(0).get("token").asText();
+        for (String name : List.of("take_photo", "list_files", "read_file", "view_picture", "run_command")) {
+            assertEquals(-32602, mcp(link, "tools/call", Map.of("name", name)).body.get("error").get("code").asInt(), name);
+        }
+        assertEquals(200, post("/api/admin/mcp/update", admin, Map.of("deviceId", DEVICE, "enabled", true, "canControl", false,
+                "canTakePictures", true, "canReadFiles", true, "canUseShell", true)).status);
+        List<String> names = names(mcp(link, "tools/list", Map.of()));
+        assertTrue(names.containsAll(List.of("take_photo", "list_files", "read_file", "view_picture", "run_command")));
+        assertFalse(names.contains("start_recording"));
+
+        // A picture.
+        var photo = later(link, "take_photo", Map.of());
+        Envelope asked = phone.await(Envelope.BodyCase.REQUEST);
+        assertEquals("0", asked.getRequest().getOpenPicture().getCameraId());
+        TestSocket socket = socket("/ws/device/download?downloadId=" + asked.getRequest().getOpenPicture().getDownloadId(), bearer);
+        ok(phone, asked);
+        socket.sendBytes(ussoi.v1.DownloadHeader.newBuilder().setFileName("photo.jpg").setSizeBytes(3).build().toByteArray());
+        socket.sendBytes(new byte[]{1, 2, 3});
+        socket.sendBytes(new byte[0]);
+        JsonNode image = photo.get(5, TimeUnit.SECONDS).get("content").get(0);
+        assertEquals("image", image.get("type").asText());
+        assertArrayEquals(new byte[]{1, 2, 3}, java.util.Base64.getDecoder().decode(image.get("data").asText()));
+
+        // A part of a file.
+        var file = later(link, "read_file", Map.of("path", "/a.txt", "from_byte", 2));
+        asked = phone.await(Envelope.BodyCase.REQUEST);
+        assertEquals("/a.txt", asked.getRequest().getOpenDownload().getPath());
+        socket = socket("/ws/device/download?downloadId=" + asked.getRequest().getOpenDownload().getDownloadId(), bearer);
+        ok(phone, asked);
+        socket.sendBytes(ussoi.v1.DownloadHeader.newBuilder().setFileName("a.txt").setSizeBytes(5).build().toByteArray());
+        socket.sendBytes(new byte[]{'h', 'e', 'l', 'l', 'o'});
+        socket.sendBytes(new byte[0]);
+        assertEquals("llo", JSON.readTree(textOf(file.get(5, TimeUnit.SECONDS))).get("text").asText());
+
+        // Two folders at once: the second waits for the first. This phone has an app that does not encrypt.
+        for (int i = 0; i < 2; i++) {
+            var folder = later(link, "list_files", Map.of("path", "/f"));
+            asked = phone.await(Envelope.BodyCase.REQUEST);
+            socket = socket("/ws/device/browse?browseSessionId=" + asked.getRequest().getOpenBrowseSession().getBrowseSessionId(), bearer);
+            ok(phone, asked);
+            socket.sendBytes(ussoi.v1.BrowseMessage.newBuilder().setAccess(ussoi.v1.BrowseAccess.newBuilder()
+                    .setFiles(i == 0 ? ussoi.v1.BrowseAccess.State.STATE_READY : ussoi.v1.BrowseAccess.State.STATE_OFF)).build().toByteArray());
+            if (i == 0) {
+                var wanted = ussoi.v1.BrowseMessage.parseFrom(socket.nextBytes()).getRequest();
+                assertEquals("/f", wanted.getListFolder().getPath());
+                socket.sendBytes(ussoi.v1.BrowseMessage.newBuilder().setResponse(ussoi.v1.BrowseResponse.newBuilder().setId(wanted.getId()).setIsLast(true)
+                        .setFolder(ussoi.v1.FolderListing.newBuilder().addEntries(ussoi.v1.FolderEntry.newBuilder().setName("x").setPath("/f/x")))).build().toByteArray());
+                assertEquals("/f/x", JSON.readTree(textOf(folder.get(5, TimeUnit.SECONDS))).get("entries").get(0).get("path").asText());
+            } else {
+                assertTrue(textOf(folder.get(5, TimeUnit.SECONDS)).contains("Files are off"));
+            }
+        }
+
+        // The shell. The echo of what is typed must not be taken for the output.
+        var run = later(link, "run_command", Map.of("command", "echo hi; false"));
+        asked = phone.await(Envelope.BodyCase.REQUEST);
+        socket = socket("/ws/device/shell?shellId=" + asked.getRequest().getOpenShell().getShellId(), bearer);
+        ok(phone, asked);
+        assertTrue(ussoi.v1.ShellMessage.parseFrom(socket.nextBytes()).hasSize());
+        String typed = ussoi.v1.ShellMessage.parseFrom(socket.nextBytes()).getData().toStringUtf8();
+        print(socket, typed);
+        print(socket, typed.substring(typed.lastIndexOf("echo ") + 5).replace("\"\"", ""));
+        typed = ussoi.v1.ShellMessage.parseFrom(socket.nextBytes()).getData().toStringUtf8();
+        assertTrue(typed.contains("echo hi; false"));
+        String end = typed.substring(typed.lastIndexOf("echo ") + 5).replace("\"\"", "").replace("$?", "1").strip();
+        print(socket, "\u001b[32mhi\u001b[0m\r\n" + end.substring(0, 5));
+        print(socket, end.substring(5) + "\r\n");
+        JsonNode output = JSON.readTree(textOf(run.get(5, TimeUnit.SECONDS)));
+        assertEquals("hi", output.get("output").asText());
+        assertEquals(1, output.get("exit_code").asInt());
+        assertFalse(text(link, "get_commands", Map.of()).contains("echo hi"), "an agent does not see what was typed");
+        assertTrue(post("/api/admin/activity/list", admin, Map.of()).body.toString().contains("echo hi; false"));
+    }
+
+    private static void print(TestSocket shell, String text) {
+        shell.sendBytes(ussoi.v1.ShellMessage.newBuilder().setData(com.google.protobuf.ByteString.copyFromUtf8(text)).build().toByteArray());
     }
 }

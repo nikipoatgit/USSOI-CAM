@@ -1,6 +1,6 @@
 /** @file Which cameras of a phone with several are shown, and how: the operator's choice, and every change of it. */
 
-import { Camera_Kind as Kind, ViewLayout } from '../gen/ussoi/v1/ussoi_pb.js'
+import { Camera_Kind as Kind, StreamMode, ViewLayout } from '../gen/ussoi/v1/ussoi_pb.js'
 import { Rates, cameraName, fitVideo, isOneAtATime, sizesOf } from './videoSettings.js'
 
 /** One camera that fills the picture, or several joined in one picture. */
@@ -106,6 +106,28 @@ export function toSaved(cameras, choice, max, fits = anyFit) {
 export function viewOf({ mode, slide, cameraIds, layout }) {
   const ids = mode === ViewMode.GRID ? cameraIds : [slide].filter(Boolean)
   return ids.length ? { cameraIds: ids, layout: mode === ViewMode.GRID ? layout : ViewLayout.EQUAL } : null
+}
+
+/**
+ * The choices of the operator with what an AI agent asks for. What it leaves out stays.
+ * @param {object} choices from loadChoices()
+ * @param {object} wish a proto `ShowVideo`
+ * @returns {object} the changed choices only
+ */
+export function askedChoices(choices, { mode, highFrameRate, view, video, audio }) {
+  const ids = view?.cameraIds ?? []
+  const stream = { ...choices.stream }
+  if (video?.width && video.height) Object.assign(stream, { width: video.width, height: video.height })
+  if (video?.fps) stream.fps = video.fps
+  if (video?.bitrateBps) stream.bitrateBps = video.bitrateBps
+  if (ids.length) stream.cameraId = ids[0]
+  const changes = { stream }
+  if (mode === StreamMode.WEBRTC) changes.mode = 'webrtc'
+  if (mode === StreamMode.H264_UDP) changes.mode = highFrameRate ? 'h264High' : 'h264'
+  if (audio !== undefined) changes.audio = audio
+  if (ids.length === 1) changes.view = { ...choices.view, mode: ViewMode.SLIDE, slide: ids[0] }
+  if (ids.length > 1) changes.view = { ...choices.view, mode: ViewMode.GRID, cameraIds: ids, layout: layoutOf(view.layout) }
+  return changes
 }
 
 /** Whether two views give the same picture. The layout does not matter for one camera. Either may be missing. */

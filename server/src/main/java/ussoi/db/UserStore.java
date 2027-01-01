@@ -131,6 +131,7 @@ public final class UserStore {
             Sql.update(c, "DELETE FROM tunnel_tokens WHERE user_id=?", userId);
             Sql.update(c, "DELETE FROM push_subscriptions WHERE user_id=?", userId);
             Sql.update(c, "DELETE FROM mcp_links WHERE user_id=?", userId);
+            Sql.update(c, "DELETE FROM mcp_shared WHERE user_id=?", userId);
             return Sql.update(c, "UPDATE users SET password_hash=? WHERE user_id=?", passwordHash, userId) == 1;
         });
     }

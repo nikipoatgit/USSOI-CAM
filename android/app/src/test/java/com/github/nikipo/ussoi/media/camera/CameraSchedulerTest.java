@@ -245,4 +245,24 @@ public class CameraSchedulerTest implements CameraRules, CameraScheduler.Engines
         assertFalse(scheduler.ended(first, Role.RECORDING));
         assertTrue(scheduler.ended(second, Role.RECORDING));
     }
+
+    @Test
+    public void aPictureNeverClosesACamera() {
+        attach(Role.STREAM, "back");
+        log.clear();
+        attach(Role.PICTURE, "wide");
+        assertLog("failed [wide]");
+        log.clear();
+        attach(Role.PICTURE, "back");
+        attach(Role.PICTURE, "front");
+        assertLog("attach PICTURE back", "failed []", "attach PICTURE front", "failed []");
+    }
+
+    @Test
+    public void aPictureGivesWayToAStream() {
+        attach(Role.PICTURE, "wide");
+        log.clear();
+        attach(Role.STREAM, "back");
+        assertLog("detach PICTURE wide", "ended wide", "attach STREAM back", "failed []");
+    }
 }

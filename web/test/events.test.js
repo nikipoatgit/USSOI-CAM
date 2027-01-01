@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { activityText } from '../src/core/adminLogs.js'
+import { newArea } from '../src/core/area.js'
 import { addableKinds, distanceText, newRule, ruleDetail, ruleProblem, watchedAreas } from '../src/core/events.js'
 import { noticeOf } from '../src/core/notice.js'
 import { newSecret, setupUri } from '../src/core/twoStep.js'
@@ -26,6 +27,7 @@ it('makes rules that can be saved', () => {
   expect(ruleProblem(newRule(Trigger.AREA_LEFT))).toMatch(/map/)
   expect(ruleProblem({ ...newRule(Trigger.BATTERY_LOW), threshold: 0 })).toMatch(/1 to 100/)
   expect(ruleProblem(newRule(Trigger.MOVED))).toBeNull()
+  expect(ruleDetail({ trigger: Trigger.AREA_LEFT, area: newArea('square', HOME, 1000) })).toBe('square, 1 km around 45.0000, 9.0000')
   expect(watchedAreas([area, { ...area, enabled: false }, newRule(Trigger.MOVED)])).toEqual([area.area])
 })
 

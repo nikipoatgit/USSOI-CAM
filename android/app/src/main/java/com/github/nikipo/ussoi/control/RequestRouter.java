@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import ussoi.v1.Envelope;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.IceServer;
+import ussoi.v1.OpenPicture;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
 import ussoi.v1.StartStream;
@@ -63,6 +64,12 @@ public final class RequestRouter {
          * @param path       the path as the browser sent it, not checked yet
          */
         void download(String downloadId, String path, Consumer<Response> reply);
+
+        /** Like {@link #download} for a picture file, as a JPEG with at most {@code longSide} pixels. */
+        void sendPicture(String downloadId, String path, int longSide, Consumer<Response> reply);
+
+        /** Like {@link #download} for a picture that was just taken. It needs no access to files. */
+        void sendPhoto(String downloadId, byte[] jpeg, Consumer<Response> reply);
     }
 
     /** The rules for events and the alarm, as far as requests need them. */
@@ -143,6 +150,9 @@ public final class RequestRouter {
                 case OPEN_DOWNLOAD:
                     browse.download(request.getOpenDownload().getDownloadId(), request.getOpenDownload().getPath(), reply);
                     break;
+                case OPEN_PICTURE:
+                    picture(id, request.getOpenPicture(), reply);
+                    break;
                 case SAVE_EVENT_RULE:
                 case REMOVE_EVENT_RULE:
                 case SET_ALARM:
@@ -161,6 +171,18 @@ public final class RequestRouter {
                 reply.accept(Protocol.internalError());
             }
         }
+    }
+
+    private void picture(String id, OpenPicture wanted, Reply reply) {
+        int longSide = Math.max(200, Math.min(wanted.getLongSide(), 4096));
+        if (wanted.hasPath()) {
+            browse.sendPicture(wanted.getDownloadId(), wanted.getPath(), longSide, reply);
+            return;
+        }
+        media.takePicture(id, wanted.getCameraId(), longSide, (jpeg, error) -> {
+            if (error != null) reply.accept(Protocol.error(error));
+            else browse.sendPhoto(wanted.getDownloadId(), jpeg, reply);
+        });
     }
 
     /** Opens the ICE servers first. If that fails, nothing starts. */

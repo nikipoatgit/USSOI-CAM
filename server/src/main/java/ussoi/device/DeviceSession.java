@@ -27,18 +27,21 @@ import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.EventRule;
 import ussoi.v1.EventTrigger;
+import ussoi.v1.DeviceInfo;
 import ussoi.v1.GetDeviceInfo;
 import ussoi.v1.OpenBrowseSession;
 import ussoi.v1.PeerDisconnected;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
 import ussoi.v1.ServerHello;
+import ussoi.v1.ShowVideo;
 import ussoi.v1.StartStream;
 import ussoi.v1.StreamState;
 import ussoi.v1.Telemetry;
 import ussoi.v1.TunnelSignal;
 import ussoi.v1.TunnelState;
 import ussoi.v1.TunnelTransport;
+import ussoi.v1.UpdateStream;
 import ussoi.ws.CloseCode;
 
 import java.security.GeneralSecurityException;
@@ -97,6 +100,8 @@ public final class DeviceSession {
     private final PendingRequests pending = new PendingRequests();
     /** What the server itself asked the phone for, by request id. See {@link #sendRequest}. */
     private final Map<String, CompletableFuture<Optional<String>>> asked = new HashMap<>();
+    /** The newest answer to a get_device_info of the server itself. */
+    private volatile DeviceInfo ownInfo = DeviceInfo.getDefaultInstance();
     /** The connected browsers by peer id. */
     private final Map<String, Browser> browsers = new LinkedHashMap<>();
     /** Last stored name of each tunnel, by tunnel id. It avoids a database write for each state. */
@@ -345,6 +350,7 @@ public final class DeviceSession {
                     ? envelope.getResponse().getError().getMessage() : "ok");
         }
         if (asked.containsKey(phoneId)) {
+            if (envelope.getResponse().hasDeviceInfo()) ownInfo = envelope.getResponse().getDeviceInfo();
             askAnswered(phoneId, envelope.getResponse().hasError()
                     ? Optional.of(envelope.getResponse().getError().getMessage()) : Optional.empty());
             return;
@@ -429,6 +435,16 @@ public final class DeviceSession {
     }
 
     /**
+     * Asks the phone for its memory, storage and cells. It is not logged as a command, because it changes nothing.
+     *
+     * @return empty if the phone is offline or did not answer. It never fails
+     */
+    public CompletableFuture<Optional<DeviceInfo>> deviceInfo(String userId) {
+        return sendRequest(Request.newBuilder().setGetDeviceInfo(GetDeviceInfo.getDefaultInstance()).build(), userId, () -> {})
+                .thenApply(problem -> problem.isPresent() ? Optional.empty() : Optional.of(ownInfo));
+    }
+
+    /**
      * Asks the phone to let an admin look at its data, with a new key that only this phone can read. The same rules as
      * for {@link #sendRequest}.
      *
@@ -448,6 +464,57 @@ public final class DeviceSession {
         }, userId);
     }
 
+    /**
+     * Asks a page that this user has open for the phone to start or stop its video. Video goes from the phone to a
+     * browser, so nobody else can show it. The page that already shows it goes first, then the newest one.
+     *
+     * @param actor who wants it, for the log
+     * @return why no page was asked, as text for people, or empty once one was. Whether it did it shows the state of
+     *     the phone. It never fails
+     */
+    public CompletableFuture<Optional<String>> showVideo(String userId, String actor, ShowVideo wish) {
+        return CompletableFuture.supplyAsync(() -> {
+            if (phone == null) return Optional.of("The phone is offline.");
+            Browser page = ownerOfUser(userId).orElse(null);
+            if (page == null) {
+                for (Browser b : browsers.values()) if (b.userId().equals(userId) && b.role().atLeast(Role.OPERATOR)) page = b;
+            }
+            if (page == null) {
+                return Optional.of("Video needs a browser to show it, and " + userId + " has no page of this phone open. Ask the"
+                        + " user to open the phone in the web page of the server, then try again.");
+            }
+            String rid = "server-" + Tokens.random(6);
+            log.info("{}: show_video on={} asked of {} user={} rid={}", deviceId, wish.getOn(), page.peerId(), actor, rid);
+            events.addCommand("show_video", CommandFormatter.describe(wish), deviceId, actor, rid);
+            events.setResult(deviceId, rid, "ok");
+            page.peer().send(envelope().setPeerId(page.peerId()).setShowVideo(wish).build());
+            return Optional.empty();
+        }, loop);
+    }
+
+    /** Whether the stream of the phone belongs to a page of this user. */
+    public CompletableFuture<Boolean> isStreamOf(String userId) {
+        return CompletableFuture.supplyAsync(() -> ownerOfUser(userId).isPresent(), loop);
+    }
+
+    /**
+     * Changes the running stream in the name of the page that owns it. The same rules as for {@link #sendRequest}.
+     *
+     * @param userId whose page must own it
+     * @param actor who wants it, for the log
+     */
+    public CompletableFuture<Optional<String>> updateStream(String userId, String actor, UpdateStream update) {
+        return CompletableFuture.supplyAsync(() -> ownerOfUser(userId), loop).thenCompose(owner -> owner.isEmpty()
+                ? CompletableFuture.completedFuture(Optional.of("This user has no video of the phone running."))
+                : send(() -> Request.newBuilder().setUpdateStream(update).build(), actor, owner.get().peerId()));
+    }
+
+    /** The page that owns the stream, if it is one of this user. Event loop only. */
+    private Optional<Browser> ownerOfUser(String userId) {
+        if (state == null) return Optional.empty();
+        return Optional.ofNullable(browsers.get(state.getStream().getOwnerPeerId())).filter(b -> b.userId().equals(userId));
+    }
+
     /** Makes a request of the server itself. Called on the event loop, only while the phone is connected. */
     private interface OwnRequest {
         /** @throws GeneralSecurityException if the key of the phone is not usable */
@@ -455,6 +522,11 @@ public final class DeviceSession {
     }
 
     private CompletableFuture<Optional<String>> send(OwnRequest own, String userId) {
+        return send(own, userId, "");
+    }
+
+    /** @param peerId the browser in whose name it is sent, or empty */
+    private CompletableFuture<Optional<String>> send(OwnRequest own, String userId, String peerId) {
         CompletableFuture<Optional<String>> answer = new CompletableFuture<>();
         loop.execute(() -> {
             if (phone == null) {
@@ -472,10 +544,10 @@ public final class DeviceSession {
             String rid = "server-" + Tokens.random(6);
             asked.put(rid, answer);
             log.info("{}: {} user={} rid={}", deviceId, command, userId, rid);
-            events.addCommand(command, CommandFormatter.describe(request, ""), deviceId, userId, rid);
+            if (!request.hasGetDeviceInfo()) events.addCommand(command, CommandFormatter.describe(request, ""), deviceId, userId, rid);
             loop.schedule(() -> askFailed(rid, "The phone did not answer within " + REQUEST_TIMEOUT_S + " seconds."),
                     REQUEST_TIMEOUT_S, TimeUnit.SECONDS);
-            phone.send(envelope().setRequestId(rid).setRequest(request).build());
+            phone.send(envelope().setRequestId(rid).setPeerId(peerId).setRequest(request).build());
         });
         return answer;
     }
@@ -584,7 +656,8 @@ public final class DeviceSession {
         if (request.getCommandCase() == Request.CommandCase.COMMAND_NOT_SET) {
             throw new Refusal(ErrorCode.ERROR_CODE_UNSUPPORTED, "This server does not know that command.");
         }
-        if (request.hasOpenShell() || request.hasOpenBrowseSession() || request.hasOpenDownload()) {
+        if (request.hasOpenShell() || request.hasOpenBrowseSession() || request.hasOpenDownload()
+                || request.hasOpenPicture()) {
             throw new Refusal(ErrorCode.ERROR_CODE_FORBIDDEN, "This can only be opened on the admin page.");
         }
         if (!request.hasGetDeviceInfo() && !browser.role().atLeast(Role.OPERATOR)) {

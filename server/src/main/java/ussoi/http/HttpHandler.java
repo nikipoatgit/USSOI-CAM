@@ -87,7 +87,7 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
         } else if (shared.redirectPort != 0 && !client.secure()) {
             redirect(channel, request);
         } else if (path.startsWith(MCP)) {
-            mcp(channel, request, path.substring(MCP.length()));
+            mcp(channel, request, path.substring(MCP.length()), client);
         } else if (path.startsWith("/.well-known/oauth-") || path.startsWith("/.well-known/openid-")) {
             // AI agents ask here whether /mcp/ has a login. The page of the web UI would confuse them.
             HttpResponses.send(channel, request, HttpResponses.text(404, "Not found"));
@@ -120,10 +120,16 @@ public final class HttpHandler extends SimpleChannelInboundHandler<FullHttpReque
     }
 
     /** An AI agent. The path holds its secret, so it is never logged. */
-    private void mcp(Channel channel, FullHttpRequest request, String token) {
+    private void mcp(Channel channel, FullHttpRequest request, String token, ClientInfo client) {
         if (!ClientInfo.sameOrigin(request)) {
             HttpResponses.send(channel, request,
                     HttpResponses.json(ApiResponse.error(403, "Requests from other sites are not allowed.")));
+        } else if (request.method().equals(HttpMethod.GET)
+                && !request.headers().get(HttpHeaderNames.ACCEPT, "").contains("text/event-stream")) {
+            // A person who opened the link. Agents ask for an event stream here, which this server does not have.
+            String link = (client.secure() ? "https://" : "http://") + request.headers().get(HttpHeaderNames.HOST, "") + MCP + token;
+            respondLater(channel, request, shared.mcp.about(token, link).thenApply(text -> text.map(t -> HttpResponses.text(200, t))
+                    .orElseGet(() -> HttpResponses.text(404, "This MCP link does not exist or is off. Ask an admin of the server."))));
         } else if (!request.method().equals(HttpMethod.POST)) {
             FullHttpResponse response = HttpResponses.text(405, "This is a link for AI agents (MCP). Add it to your agent.");
             response.headers().set(HttpHeaderNames.ALLOW, "POST");

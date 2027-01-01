@@ -55,6 +55,8 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
     private final BiFunction<String, ServerSocket.Listener, ServerSocket> downloadSockets;
     private final Runnable onChange;
     private final List<DownloadSession> downloads = new ArrayList<>();
+    /** Those of them that are no files, so that the switch for files does not end them. */
+    private final List<DownloadSession> photos = new ArrayList<>();
     /** The session, also while it opens, or {@code null}. */
     private BrowseSession current;
     /** The current session is encrypted. Otherwise it gets only files. */
@@ -134,7 +136,22 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
 
     @Override
     public void download(String downloadId, String path, Consumer<Response> reply) {
-        Error refused = BrowseSession.refusal(access.get().getFiles(), "Files");
+        send(downloadId, () -> DownloadBody.of(files, path), true, reply);
+    }
+
+    @Override
+    public void sendPicture(String downloadId, String path, int longSide, Consumer<Response> reply) {
+        send(downloadId, () -> DownloadBody.ofPicture(files, path, longSide), true, reply);
+    }
+
+    @Override
+    public void sendPhoto(String downloadId, byte[] jpeg, Consumer<Response> reply) {
+        send(downloadId, () -> DownloadBody.of("photo.jpg", jpeg), false, reply);
+    }
+
+    /** @param isFile whether it needs the access to files */
+    private void send(String downloadId, DownloadSession.Source source, boolean isFile, Consumer<Response> reply) {
+        Error refused = isFile ? BrowseSession.refusal(access.get().getFiles(), "Files") : null;
         if (refused == null && downloads.size() >= MAX_DOWNLOADS) {
             refused = Protocol.errorOf(ErrorCode.ERROR_CODE_BUSY,
                     MAX_DOWNLOADS + " downloads from this phone are running. Try again when one is finished.");
@@ -144,9 +161,9 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
             return;
         }
         Download events = new Download(reply);
-        events.session = new DownloadSession(files, path, listener -> downloadSockets.apply(downloadId, listener),
-                events);
+        events.session = new DownloadSession(source, listener -> downloadSockets.apply(downloadId, listener), events);
         downloads.add(events.session);
+        if (!isFile) photos.add(events.session);
         events.session.start();
         watch();
     }
@@ -175,7 +192,7 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
         boolean slow = slowLink.getAsBoolean();
         boolean allowed = now.getFiles() == BrowseAccess.State.STATE_READY;
         for (DownloadSession download : downloads) {
-            if (allowed) download.tick(slow);
+            if (allowed || photos.contains(download)) download.tick(slow);
             else download.close();
         }
         watch();
@@ -273,6 +290,7 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
                             : Protocol.errorOf(ErrorCode.ERROR_CODE_INTERNAL, "It ended before it was ready.")));
                 }
                 downloads.remove(session);
+                photos.remove(session);
                 update();
             });
         }

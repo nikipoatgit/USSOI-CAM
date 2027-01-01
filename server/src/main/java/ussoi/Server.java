@@ -61,7 +61,10 @@ import ussoi.http.WebSocketUpgradeHandler;
 import ussoi.lan.LanAddresses;
 import ussoi.lan.LanAnnouncer;
 import ussoi.mcp.McpEndpoint;
+import ussoi.mcp.PhoneAccess;
+import ussoi.mcp.PhoneSockets;
 import ussoi.mcp.PhoneTools;
+import ussoi.mcp.Skills;
 import ussoi.relay.RelayRegistry;
 import ussoi.shell.Shell;
 import ussoi.tunnel.ToolPorts;
@@ -188,14 +191,16 @@ public final class Server implements AutoCloseable {
         new AlertApi(events, store, subscriptions, push).register(routes);
         McpStore links = new McpStore(db, cipher);
         new McpApi(links, events).register(routes);
-        McpEndpoint mcp = new McpEndpoint(links, new PhoneTools(store, devices, events), events);
+        PhoneSockets agentSockets = new PhoneSockets();
+        PhoneAccess access = new PhoneAccess(agentSockets, browseSessions, shells, events);
+        McpEndpoint mcp = new McpEndpoint(links, new PhoneTools(store, devices, events, telemetry, access, new Skills()), events);
 
         scheduleUpkeep(events, telemetry, logins);
         if (!Files.isRegularFile(config.webRoot().resolve("index.html"))) {
             log.warn("no web UI in {}. Run \"npm run build\" in web/ or set web.root.", config.webRoot().toAbsolutePath());
         }
         WebSocketUpgradeHandler sockets = new WebSocketUpgradeHandler(users, store, devices, tunnels, shells,
-                browseSessions, downloads, logins);
+                browseSessions, downloads, logins, agentSockets);
         StaticFiles site = new StaticFiles(config.webRoot(), fileReader);
         int tlsPort = 0;
         if (tls != null) {

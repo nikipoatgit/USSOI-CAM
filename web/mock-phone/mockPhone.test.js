@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { FrameAssembler } from '../src/core/FrameAssembler.js'
-import { ViewLayout } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import { newArea } from '../src/core/area.js'
+import { EventTrigger as Trigger, ViewLayout } from '../src/gen/ussoi/v1/ussoi_pb.js'
 import { Drive, FASTEST, SLOWEST } from './Drive.js'
+import { Events } from './Events.js'
 import { ratesFor, tilesFor } from './layout.js'
 import { FrameSender } from './video/packets.js'
 
@@ -118,4 +120,14 @@ describe('FrameSender', () => {
     expect(requests).toEqual([0, 300])
     expect(received.map(({ captureMs }) => captureMs)).toEqual([3])
   })
+})
+
+it('notices when it leaves and enters an area, once each time', () => {
+  const events = new Events()
+  const area = { ...newArea('triangle', { latitude: 45, longitude: 9 }, 100), name: 'Field' }
+  events.save({ ruleId: 'out', trigger: Trigger.AREA_LEFT, enabled: true, area, alertSound: true, alarmSound: true })
+  events.save({ ruleId: 'in', trigger: Trigger.AREA_ENTERED, enabled: true, area })
+  const at = (latitude) => events.watch({ batteryPercent: 80, batteryTemperatureC: 30, location: { latitude, longitude: 9, accuracyM: 4, speedMps: 5 } }).map(({ message }) => message)
+  expect([45, 45.01, 45.02, 45, 45.01].map(at)).toEqual([[], ['The phone is outside of Field.'], [], ['The phone has entered Field.'], ['The phone is outside of Field.']])
+  expect(events.alarm.sound).toBe(true)
 })

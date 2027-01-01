@@ -1,8 +1,9 @@
+import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import {
-  ViewMode, camerasOf, choiceFrom, fitChoice, hasSeveral, pictureSizes, pictureVideo, sameView, slideLabel, stepped, swapped, toSaved, togetherRule, viewOf, withCamera,
+  ViewMode, askedChoices, camerasOf, choiceFrom, fitChoice, hasSeveral, pictureSizes, pictureVideo, sameView, slideLabel, stepped, swapped, toSaved, togetherRule, viewOf, withCamera,
 } from '../src/core/cameraView.js'
-import { Camera_Kind as Kind, ViewLayout } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import { Camera_Kind as Kind, ShowVideoSchema, StreamMode, ViewLayout } from '../src/gen/ussoi/v1/ussoi_pb.js'
 
 const camera = (cameraId, more = {}) => ({ cameraId, label: `Cam ${cameraId}`, sizes: [{ width: 1280, height: 720, fps: [30] }], highSpeedSizes: [], ...more })
 const all = ['a', 'b', 'c', 'd'].map((id) => camera(id))
@@ -115,5 +116,26 @@ describe('the whole picture', () => {
     expect(pictureSizes([all[0], small, all[1]])).toEqual([{ width: 1280, height: 720, fps: [30] }, { width: 640, height: 480, fps: [15, 30] }])
     expect(pictureVideo([all[0], small], { width: 1280, height: 720, bitrateBps: 5 }, { cameraIds: ['u'] })).toEqual({ cameraId: 'u', width: 1280, height: 720, fps: 30, bitrateBps: 5 })
     expect(pictureVideo([], {}, null)).toBeNull()
+  })
+})
+
+describe('askedChoices', () => {
+  const choices = { mode: 'h264', audio: false, stream: { cameraId: '0', width: 1280, height: 720, fps: 30 }, view: { mode: ViewMode.GRID, cameraIds: ['0', 'u'], layout: 2 } }
+  it('shows one camera and keeps everything else', () => {
+    const wish = create(ShowVideoSchema, { on: true, view: { cameraIds: ['1'] } })
+    expect(askedChoices(choices, wish)).toEqual({
+      stream: { ...choices.stream, cameraId: '1' },
+      view: { ...choices.view, mode: ViewMode.SLIDE, slide: '1' },
+    })
+  })
+  it('takes mode, size, sound and several cameras', () => {
+    const wish = create(ShowVideoSchema, { on: true, mode: StreamMode.WEBRTC, audio: true, video: { width: 640, height: 480, fps: 15, bitrateBps: 9 }, view: { cameraIds: ['1', '0'], layout: 3 } })
+    expect(askedChoices(choices, wish)).toEqual({
+      mode: 'webrtc',
+      audio: true,
+      stream: { cameraId: '1', width: 640, height: 480, fps: 15, bitrateBps: 9 },
+      view: { mode: ViewMode.GRID, cameraIds: ['1', '0'], layout: 3 },
+    })
+    expect(askedChoices(choices, create(ShowVideoSchema, { mode: StreamMode.H264_UDP, highFrameRate: true })).mode).toBe('h264High')
   })
 })

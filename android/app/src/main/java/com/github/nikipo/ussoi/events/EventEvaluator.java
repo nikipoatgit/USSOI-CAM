@@ -21,7 +21,6 @@ final class EventEvaluator {
 
     /** How far a value must come back before its rule can fire again, in percent or degrees. */
     private static final int MARGIN = 3;
-    private static final double EARTH_M = 6_371_000;
 
     /** Gets the rule that fired and what happened, as a sentence for people. */
     private final BiConsumer<EventRule, String> onFired;
@@ -123,7 +122,7 @@ final class EventEvaluator {
     /** A rule for leaving also fires when the phone is outside from the start, because it may have left before. */
     private void locate(EventRule rule, Location at) {
         EventArea area = rule.getArea();
-        double beyond = meters(area, at) - area.getRadiusM();
+        double beyond = AreaMath.metersBeyond(area, at);
         boolean isOutside = beyond > 0;
         // What the accuracy can explain is no change.
         if (isOutside && beyond <= at.getAccuracyM()) return;
@@ -134,14 +133,5 @@ final class EventEvaluator {
         } else if (!isOutside && Boolean.TRUE.equals(before)) {
             onFired.accept(rule, "The phone has entered " + place + ".");
         }
-    }
-
-    private static double meters(EventArea a, Location b) {
-        double lat1 = Math.toRadians(a.getLatitude());
-        double lat2 = Math.toRadians(b.getLatitude());
-        double dLat = Math.sin((lat2 - lat1) / 2);
-        double dLon = Math.sin(Math.toRadians(b.getLongitude() - a.getLongitude()) / 2);
-        double h = dLat * dLat + Math.cos(lat1) * Math.cos(lat2) * dLon * dLon;
-        return 2 * EARTH_M * Math.asin(Math.min(1, Math.sqrt(h)));
     }
 }

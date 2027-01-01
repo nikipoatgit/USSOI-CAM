@@ -22,6 +22,7 @@ import ussoi.v1.ErrorCode;
  * one is closed first, but never one that records: then the change is refused.
  * Android wants all built-in cameras of a combination open before the first one is set up. So when one joins others that
  * only stream, those close for a moment and open again together with it. Beside one that records it is tried without.
+ * A single picture never closes a camera for itself, and gives way to everything else.
  * {@link Cameras} owns it and carries out what it says. Without Android code, so tests can use it. Not safe for
  * threads: everything runs on the camera thread.
  */
@@ -185,6 +186,12 @@ final class CameraScheduler {
             rules.requireTogether(wanted, recording);
             List<String> staying = new ArrayList<>(wanted);
             for (String id : recording) if (!wanted.contains(id)) staying.add(id);
+            if (role == Role.PICTURE) {
+                List<String> all = new ArrayList<>(inUse.keySet());
+                for (String id : wanted) if (!all.contains(id)) all.add(id);
+                if (rules.mayRunTogether(all)) return closing;
+                throw new MediaException(ErrorCode.ERROR_CODE_CAMERA_ERROR, "This phone cannot run this camera beside the one that is in use now.");
+            }
             for (String id : inUse.keySet()) {
                 if (id.equals(from)) {
                     closing.add(id);
@@ -200,6 +207,7 @@ final class CameraScheduler {
 
         /** The built-in cameras that stream now and get a new built-in one beside them. None if one of them records. */
         private List<String> toReopen(List<String> wanted, List<String> closing) {
+            if (role == Role.PICTURE) return Collections.emptyList();
             List<String> running = new ArrayList<>();
             for (String id : inUse.keySet()) {
                 if (rules.isExternal(id) || closing.contains(id)) continue;
@@ -216,8 +224,20 @@ final class CameraScheduler {
                 return;
             }
             String id = ids.next();
+            Output picture = output(id, Role.PICTURE);
+            if (picture == null) {
+                closeStream(id, ids);
+                return;
+            }
+            engines.detach(Role.PICTURE, id, requestId, () -> {
+                if (ended(picture, Role.PICTURE)) ends.onEnded(picture, Role.PICTURE, cameraError("The camera was needed for something else."));
+                closeStream(id, ids);
+            });
+        }
+
+        private void closeStream(String id, Iterator<String> ids) {
             Output output = output(id, Role.STREAM);
-            if (output == null) { // only "from", when its stream has ended meanwhile
+            if (output == null) { // a picture only, or "from" when its stream has ended meanwhile
                 close(ids);
                 return;
             }

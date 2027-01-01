@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.EventArea;
+import ussoi.v1.EventPoint;
 import ussoi.v1.EventRule;
 import ussoi.v1.EventRules;
 import ussoi.v1.EventSupport;
@@ -20,6 +21,8 @@ final class EventRuleBook {
 
     static final int MAX_RULES = 50;
     private static final int MAX_NAME = 40;
+    private static final int MIN_CORNERS = 3;
+    private static final int MAX_CORNERS = 20;
     private static final int MIN_RADIUS_M = 20;
     private static final int MAX_RADIUS_M = 1_000_000;
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
@@ -129,9 +132,19 @@ final class EventRuleBook {
     }
 
     private static boolean isValid(EventArea area) {
-        return Math.abs(area.getLatitude()) <= 90 && Math.abs(area.getLongitude()) <= 180  // false for NaN too
+        int corners = area.getCornersCount();
+        if (corners > 0 && (corners < MIN_CORNERS || corners > MAX_CORNERS)) return false;
+        for (EventPoint corner : area.getCornersList()) {
+            if (!isPlace(corner.getLatitude(), corner.getLongitude())) return false;
+        }
+        return isPlace(area.getLatitude(), area.getLongitude())
                 && area.getRadiusM() >= MIN_RADIUS_M && area.getRadiusM() <= MAX_RADIUS_M
                 && area.getName().length() <= MAX_NAME;
+    }
+
+    /** False for NaN too. */
+    private static boolean isPlace(double latitude, double longitude) {
+        return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
     }
 
     private static EventRule find(List<EventRule> rules, String id) {
