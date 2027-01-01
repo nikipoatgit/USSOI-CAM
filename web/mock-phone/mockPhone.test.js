@@ -1,12 +1,39 @@
 import { describe, expect, it } from 'vitest'
 import { FrameAssembler } from '../src/core/FrameAssembler.js'
 import { ViewLayout } from '../src/gen/ussoi/v1/ussoi_pb.js'
+import { Drive, FASTEST, SLOWEST } from './Drive.js'
 import { ratesFor, tilesFor } from './layout.js'
 import { FrameSender } from './video/packets.js'
 
 const { EQUAL, ONE_LARGE, SIDE_BY_SIDE } = ViewLayout
 const IDS = ['a', 'b', 'c', 'd']
 const area = ({ width, height }) => width * height
+
+describe('the drive', () => {
+  it('goes from Milan to Zurich and back on another way, at changing speeds and without jumps', () => {
+    let seed = 1
+    const random = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647
+    const drive = new Drive(random)
+    const meters = (a, b) => Math.hypot((b.latitude - a.latitude) * 111_320, (b.longitude - a.longitude) * 76_770)
+    const milan = { latitude: 45.4642, longitude: 9.19 }
+    const zurich = { latitude: 47.3769, longitude: 8.5417 }
+    const trips = [[]]
+    for (let i = 0; i < 40_000 && trips.length < 3; i++) {
+      const place = drive.advance(2)
+      trips.at(-1).push(place)
+      if (trips.at(-1).length > 500 && meters(place, trips.length % 2 ? zurich : milan) < 300) trips.push([])
+    }
+    expect(trips).toHaveLength(3)
+    const places = trips.flat()
+    const speeds = places.map(({ speedMps }) => speedMps)
+    expect(Math.min(...speeds)).toBeCloseTo(SLOWEST)
+    expect(Math.max(...speeds)).toBeLessThanOrEqual(FASTEST)
+    expect(Math.max(...speeds)).toBeGreaterThan(FASTEST * 0.9)
+    expect(Math.max(...places.slice(1).map((place, i) => meters(places[i], place)))).toBeLessThan(2 * FASTEST + 1)
+    const fromFirst = trips[1].filter((_, i) => i % 50 === 0).map((place) => Math.min(...trips[0].map((other) => meters(place, other))))
+    expect(Math.max(...fromFirst)).toBeGreaterThan(5000)
+  })
+})
 
 describe('places in the picture', () => {
   it('are inside it, even, and never cover each other', () => {

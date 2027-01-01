@@ -38,6 +38,7 @@ On the control page you can unplug and plug in the USB cameras, make the phone h
 - **Cameras.** Their pictures are drawn in code: a road, a ball, a radar and fish.
 - **Sound** is a quiet tone.
 - **A hot phone and a weak link.** They change what the phone does, not the computer or the network.
+- **The drive.** It travels on real roads from Milan to Zurich and back without an end, each time over another pass than the last. It goes 1 to 300 km/h: slowly in town, in bends and in traffic jams, which come by chance.
 - **Times** for opening a camera, a file or another view, and all readings.
 - Changes of the view that come quickly are done one after the other. The app may refuse one with "try again in a moment" instead.
 - Tunnels, remote shell and files are refused.
@@ -46,4 +47,4 @@ It says nothing about how fast a real phone is, or how many cameras it can handl
 
 ## Files
 
-`index.js` starts all. `Phone.js` joins `Connection.js`, `cameras.js`, `Stream.js` and `Recordings.js`. `video/` is the page that `ChromePage.js` runs in Chrome, `control/` the control page of `controlServer.js`. `mockPhone.test.js` runs with `npm test`.
+`index.js` starts all. `Phone.js` joins `Connection.js`, `cameras.js`, `Stream.js` and `Recordings.js`. `telemetry.js` makes the readings, and `Drive.js` the location, on the roads in `roads.json`. These were found with OSRM and are from [OpenStreetMap](https://www.openstreetmap.org/copyright), © OpenStreetMap contributors, under the Open Database License. `video/` is the page that `ChromePage.js` runs in Chrome, `control/` the control page of `controlServer.js`. `mockPhone.test.js` runs with `npm test`.
