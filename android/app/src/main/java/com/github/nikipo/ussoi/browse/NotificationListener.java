@@ -5,11 +5,14 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
 import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.storage.Settings;
+import com.github.nikipo.ussoi.system.Permissions;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,6 +27,9 @@ import java.util.Objects;
  */
 public final class NotificationListener extends NotificationListenerService {
 
+    /** Android usually connects within a second of the start of the process. */
+    private static final long CONNECT_MS = 10_000;
+
     /** The running listener, or {@code null}. Main thread only. */
     private static NotificationListener connected;
 
@@ -36,7 +42,30 @@ public final class NotificationListener extends NotificationListenerService {
      */
     public static void turnedOn(Context context) {
         if (connected != null) connected.readAll();
-        else requestRebind(new ComponentName(context, NotificationListener.class));
+        else connect(context);
+    }
+
+    /**
+     * Makes sure that Android passes on notifications, if the user allows it. Call it once when the process starts, on
+     * the main thread. After an update or a crash Android 7 often does not connect the listener by itself, and the
+     * history would then miss everything without a sign.
+     */
+    public static void checkSoon(Context context) {
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (connected == null && isWanted(context) && Permissions.has(context, Settings.Shared.NOTIFICATIONS)) {
+                AppLog.w("notifications", "Android has not connected the listener, asking again");
+                connect(context);
+            }
+        }, CONNECT_MS);
+    }
+
+    /** Asks Android to connect. Switching the component off and on makes old versions look for it again. */
+    private static void connect(Context context) {
+        ComponentName listener = new ComponentName(context, NotificationListener.class);
+        PackageManager packages = context.getPackageManager();
+        packages.setComponentEnabledSetting(listener, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+        packages.setComponentEnabledSetting(listener, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+        requestRebind(listener);
     }
 
     @Override
@@ -58,19 +87,19 @@ public final class NotificationListener extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification posted) {
-        if (!isWanted()) return;
+        if (!isWanted(this)) return;
         NotificationHistory.Posted read = read(posted);
         if (read != null) NotificationHistory.of(this).posted(read);
     }
 
     @Override
     public void onNotificationRemoved(StatusBarNotification removed) {
-        if (isWanted()) NotificationHistory.of(this).removed(removed.getKey());
+        if (isWanted(this)) NotificationHistory.of(this).removed(removed.getKey());
     }
 
     /** Gives the history all active notifications. */
     private void readAll() {
-        if (!isWanted()) return;
+        if (!isWanted(this)) return;
         try {
             List<NotificationHistory.Posted> all = new ArrayList<>();
             StatusBarNotification[] active = getActiveNotifications();
@@ -87,9 +116,9 @@ public final class NotificationListener extends NotificationListenerService {
     }
 
     /** True while the user allows notifications to be seen. */
-    private boolean isWanted() {
+    private static boolean isWanted(Context context) {
         try {
-            return Settings.get(this).isShared(Settings.Shared.NOTIFICATIONS);
+            return Settings.get(context).isShared(Settings.Shared.NOTIFICATIONS);
         } catch (Settings.Unavailable e) {
             return false;
         }
