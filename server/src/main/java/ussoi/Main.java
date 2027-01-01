@@ -25,7 +25,7 @@ public final class Main {
         if (InstalledApp.isInstalled()) {
             System.out.println("The data is in " + config.dataDir().toAbsolutePath());
         }
-        Server server = new Server(config);
+        Server server = new Server(config, UpdateChecker.GITHUB);
         try {
             server.start();
         } catch (Exception e) {

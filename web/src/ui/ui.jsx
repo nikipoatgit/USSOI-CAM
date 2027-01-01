@@ -128,9 +128,10 @@ export function Brand() {
 
 /**
  * The top line of a page, with the account menu. Without children it shows the brand. A page below home passes its own
- * title and gets a way back. It offers to load the page again when the server was updated meanwhile.
+ * title and gets a way back, and may add `actions` beside the account menu. It offers to load the page again when the
+ * server was updated meanwhile.
  */
-export function TopBar({ children }) {
+export function TopBar({ children, actions }) {
   const outdated = useOutdated()
   return (
     <header className={css.topbar}>
@@ -146,6 +147,7 @@ export function TopBar({ children }) {
       {children}
       <span className={css.spacer} />
       {outdated && <Button onClick={() => window.location.reload()}>Reload to update</Button>}
+      {actions}
       <AccountMenu />
     </header>
   )

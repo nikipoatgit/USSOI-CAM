@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { TopBar } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import Connections from './Connections.jsx'
+import Notifications from './Notifications.jsx'
 import Phones from './Phones.jsx'
 import Settings from './Settings.jsx'
 import Users from './Users.jsx'
@@ -14,7 +15,7 @@ export default function AdminPage() {
   const Tab = TABS[tab]
   return (
     <>
-      <TopBar>
+      <TopBar actions={<Notifications />}>
         <h1>Admin</h1>
       </TopBar>
       <main className={ui.page}>

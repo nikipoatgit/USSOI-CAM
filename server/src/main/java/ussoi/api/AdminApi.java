@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ussoi.UpdateChecker;
+import ussoi.Version;
 import ussoi.auth.Passwords;
 import ussoi.auth.Role;
 import ussoi.db.DeviceStore;
@@ -31,7 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 /**
- * Users, devices and live connections, for admins only. A change counts at once: it also ends the open connections that
+ * Users, devices, live connections and updates of the server, for admins only. A change counts at once: it also ends the open connections that
  * are no longer allowed.
  */
 public final class AdminApi {
@@ -45,9 +47,11 @@ public final class AdminApi {
     private final Passwords passwords;
     private final EventLog events;
     private final SealedRequests sealed;
+    private final UpdateChecker updates;
 
     public AdminApi(UserStore users, DeviceStore store, DeviceRegistry devices, TunnelRegistry tunnels,
-                    LoginSocketRegistry logins, Passwords passwords, EventLog events, SealedRequests sealed) {
+                    LoginSocketRegistry logins, Passwords passwords, EventLog events, SealedRequests sealed,
+                    UpdateChecker updates) {
         this.users = users;
         this.store = store;
         this.devices = devices;
@@ -56,6 +60,7 @@ public final class AdminApi {
         this.passwords = passwords;
         this.events = events;
         this.sealed = sealed;
+        this.updates = updates;
     }
 
     /** Adds the paths of this class to the table. Called once at the start. */
@@ -69,6 +74,13 @@ public final class AdminApi {
         routes.secured("/api/admin/users/set-rooms", Role.ADMIN, this::setRooms);
         routes.secured("/api/admin/devices/delete", Role.ADMIN, this::deleteDevice);
         routes.secured("/api/admin/connections/list", Role.ADMIN, this::listConnections);
+        routes.secured("/api/admin/updates/get", Role.ADMIN, this::showUpdate);
+    }
+
+    /** Answers with the version of this server and the newer one, null if none is known. */
+    private CompletableFuture<ApiResponse> showUpdate(ApiRequest request) {
+        return CompletableFuture.completedFuture(ApiResponse.of(ApiResponse.object()
+                .put("version", Version.SERVER).put("newerVersion", updates.newer())));
     }
 
     /** Answers with all users and the rooms they may enter. */

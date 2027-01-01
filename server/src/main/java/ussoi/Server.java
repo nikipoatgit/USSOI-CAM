@@ -64,6 +64,7 @@ import ussoi.ws.SocketHandler;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -87,6 +88,7 @@ public final class Server implements AutoCloseable {
     private final Config config;
     private final Database db = new Database();
     private final Passwords passwords = new Passwords();
+    private final UpdateChecker updates;
     /** Reads the files of the web UI, because reading a file blocks. */
     private final ExecutorService fileReader = Executors.newFixedThreadPool(2,
             Thread.ofPlatform().name("files-", 0).daemon().factory());
@@ -105,8 +107,10 @@ public final class Server implements AutoCloseable {
     private int httpPort;
     private boolean closed;
 
-    public Server(Config config) {
+    /** @param releases where to look for a newer server, see {@link UpdateChecker} */
+    Server(Config config, URI releases) {
         this.config = config;
+        this.updates = new UpdateChecker(releases);
     }
 
     /**
@@ -148,7 +152,7 @@ public final class Server implements AutoCloseable {
         SealedRequests sealed = new SealedRequests(passwords);
         sealed.register(routes);
         new UserApi(users, store, devices, tunnels, toolPorts, logins, passwords, events, sealed).register(routes);
-        new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed).register(routes);
+        new AdminApi(users, store, devices, tunnels, logins, passwords, events, sealed, updates).register(routes);
         new DeviceLoginApi(store, passwords, events, sealed).register(routes);
         new SettingsApi(settings, ice, devices, events, telemetry, sealed).register(routes);
         PasswordCheck check = new PasswordCheck(users, store, passwords, events);
@@ -172,6 +176,7 @@ public final class Server implements AutoCloseable {
                 config.proxy(), config.tlsRedirectHttp() ? tlsPort : 0));
         toolPorts.openSaved();
         if (!config.tlsRedirectHttp()) openToLan();
+        updates.start();
     }
 
     /** Deletes old logs every hour and closes the sockets of expired logins every minute. */
@@ -205,6 +210,7 @@ public final class Server implements AutoCloseable {
         if (closed) return;
         closed = true;
         log.info("stopping");
+        updates.close();
         if (lan != null) lan.stop();
         if (toolPorts != null) toolPorts.close();
         for (Channel channel : connections) {

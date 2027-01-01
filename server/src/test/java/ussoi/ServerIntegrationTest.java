@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.UnknownFieldSet;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -85,6 +87,8 @@ class ServerIntegrationTest {
     private final SealedBox phoneKey = new SealedBox();
     private final SealedBox pageKey = new SealedBox();
     private final Map<String, String> settings = new HashMap<>();
+    /** Nobody answers there, so most tests run as if without internet. */
+    private URI releases = URI.create("http://127.0.0.1:1/");
     private Server server;
     private String adminPassword;
     private String admin;
@@ -114,7 +118,7 @@ class ServerIntegrationTest {
         ByteArrayOutputStream printed = new ByteArrayOutputStream();
         System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
         try {
-            server = new Server(Config.parse(p, Map.of()));
+            server = new Server(Config.parse(p, Map.of()), releases);
             server.start();
         } finally {
             System.setOut(console);
@@ -357,6 +361,36 @@ class ServerIntegrationTest {
     }
 
     /** Runs a call that is answered only after the phone has done something. */
+    @Test
+    void adminsSeeANewerServer() throws Exception {
+        assertEquals(403, post("/api/admin/updates/get", addUser("op", "operator"), Map.of()).status);
+        JsonNode offline = post("/api/admin/updates/get", admin, Map.of()).body;
+        assertEquals(Version.SERVER, offline.path("version").asText());
+        assertTrue(offline.path("newerVersion").isNull());
+
+        HttpServer github = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        github.createContext("/", exchange -> {
+            byte[] list = "[{\"tag_name\":\"server-99.0.0\",\"prerelease\":false}]".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, list.length);
+            exchange.getResponseBody().write(list);
+            exchange.close();
+        });
+        github.start();
+        try {
+            server.close();
+            releases = URI.create("http://127.0.0.1:" + github.getAddress().getPort() + "/");
+            startServer();
+            String newer = null;
+            for (int i = 0; i < 100 && newer == null; i++) {
+                Thread.sleep(50);
+                newer = post("/api/admin/updates/get", admin, Map.of()).body.path("newerVersion").textValue();
+            }
+            assertEquals("99.0.0", newer);
+        } finally {
+            github.stop(0);
+        }
+    }
+
     private CompletableFuture<Http> later(Callable<Http> call) {
         return CompletableFuture.supplyAsync(() -> {
             try {

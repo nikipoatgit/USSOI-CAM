@@ -29,6 +29,7 @@ Java root: `src/main/java/ussoi/`
 | `Config` | `server.properties` plus `USSOI_*` variables. All problems are reported together; unknown keys are errors, and so is a `web.root` that would publish the database, TLS key or config file |
 | `InstalledApp` | What differs when started from an installer: folder of settings and data, web UI, a Terminal window on macOS |
 | `Version` | The versions from `../proto/version.properties`, and which apps the server takes |
+| `UpdateChecker` | Asks GitHub for a newer `server-x.y.z` at the start and daily, on its own thread. Logs it once; admins see it in the web UI. A failure is only a DEBUG line |
 | `http/HttpHandler` | Last handler of an HTTP connection: `/healthz`, redirect, origin check, then sockets, API or files |
 | `http/Routes` | The `/api` table: session and role check, errors to JSON |
 | `http/ConnectionLimit`, `http/RequestDeadline` | At most 2,000 connections, 100 from one address (loopback excepted), and 15 s for a request to arrive |
@@ -89,6 +90,7 @@ Paths marked * take their fields only encrypted, as `{sealed}`, see `../proto/RE
 | `/api/admin/browse/delete-saved-data` | admin | `browseSessionId` | `{ok}`. Deletes all that is saved of this phone and ends the browsing |
 | `GET /api/admin/browse/download-file?downloadId=` | admin | | The file, or a ZIP of the folder. Once, for the same login. A failure in the middle closes the connection |
 | `/api/admin/connections/list` | admin | | `[{deviceId, name, roomName, online, browsers: [{peerId, userId, role}]}]` |
+| `/api/admin/updates/get` | admin | | `{version, newerVersion}`, the second null if none is known |
 
 - One request at a time on a connection: the next one before the answer closes it. A body may have 20 KB. Without these limits a client that never reads or never finishes could use up the memory.
 - Login attempts are limited per IPv4 address or IPv6 /64, and five times as many per /48.
