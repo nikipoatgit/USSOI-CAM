@@ -13,7 +13,7 @@ const BITRATES = [0.5, 1, 2, 3, 4, 6, 8, 12, 20, 30, 50, 100].map((mbps) => mbps
  * @param {object} props.video `{ width, height, fps }` in use
  * @param {boolean} props.disabled
  * @param {function(object): void} props.onChange gets only the changed fields
- * @param {import('react').ReactNode} [props.children] a third field for the same row
+ * @param {import('react').ReactNode} [props.children] a third field, shown below the two
  */
 export function SizeFields({ sizes, video, disabled, onChange, children }) {
   const size = sizes.find((s) => sizeKey(s) === sizeKey(video))

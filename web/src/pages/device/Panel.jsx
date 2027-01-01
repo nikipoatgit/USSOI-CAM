@@ -13,8 +13,8 @@ import Tunnels from './Tunnels.jsx'
 
 const MapView = lazyPart(() => import('./MapView.jsx'))
 
-/** The tabs in their order, each with its component. Recording is only for a phone with several cameras. */
-const TABS = { Settings, Recording: Recordings, Network, Details, Tunnels, Log: EventLog, Map: Location }
+/** The tabs in their order after Events, each with its component: first what is used most, last what is only looked up. Recording is only for a phone with several cameras. */
+const TABS = { Settings, Recording: Recordings, Map: Location, Tunnels, Network, Details, Log: EventLog }
 
 /**
  * The buttons that open a tab of the panel; pressing one again closes the panel. Tunnels also shows how many failed or
@@ -35,6 +35,10 @@ export function PanelTabs({ open, onOpen, tunnels, several, alarm, showsEvents, 
   const running = count(Phase.OPEN)
   return (
     <nav className={several ? `${ui.tabs} ${css.tabs}` : ui.tabs} aria-label="More">
+      <button type="button" className={ui.tab} aria-expanded={showsEvents} onClick={onEvents}>
+        Events
+        {alarm && <span className={ui.bad}> SOS is on</span>}
+      </button>
       {Object.keys(TABS).filter((name) => several || name !== 'Recording').map((name) => (
         <button
           key={name}
@@ -49,19 +53,12 @@ export function PanelTabs({ open, onOpen, tunnels, several, alarm, showsEvents, 
           {name === 'Tunnels' && !failed && running > 0 && <span className={ui.good}> {running} open</span>}
         </button>
       ))}
-      <button type="button" className={ui.tab} aria-expanded={showsEvents} onClick={onEvents}>
-        Events
-        {alarm && <span className={ui.bad}> SOS is on</span>}
-      </button>
     </nav>
   )
 }
 
-/** The tabs that need more than the usual width. */
-const WIDTHS = { Map: css.wide, Recording: css.recording }
-
 /**
- * The side panel with one tab.
+ * The side panel with one tab. All tabs have the same width, only the map is wider.
  *
  * @param {object} props all other props go to the tab
  * @param {string} props.tab a name that PanelTabs gave to `onOpen`
@@ -71,7 +68,7 @@ export function Panel({ tab, ...parts }) {
   const Tab = TABS[tab]
   // Each tab opens at its top. Phones with one camera keep the place, as in 3.0.0.
   return (
-    <aside key={parts.choices.several ? tab : 'panel'} id="panel" className={WIDTHS[tab] ? `${css.panel} ${WIDTHS[tab]}` : css.panel} aria-label={tab}>
+    <aside key={parts.choices.several ? tab : 'panel'} id="panel" className={tab === 'Map' ? `${css.panel} ${css.wide}` : css.panel} aria-label={tab}>
       <Tab {...parts} />
     </aside>
   )

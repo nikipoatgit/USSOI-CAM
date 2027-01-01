@@ -1,13 +1,18 @@
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
+/** Tiles of Esri, by the name of their service. */
+const esri = (service) =>
+  L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/{z}/{y}/{x}`, {
+    maxZoom: 19,
+    attribution: 'Tiles &copy; Esri',
+  })
+
 /** The tiles to choose from. Each entry makes a new layer, because a Leaflet layer belongs to one map. */
 const LAYERS = {
-  Satellite: () =>
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      maxZoom: 19,
-      attribution: 'Tiles &copy; Esri',
-    }),
+  // Roads and names have a clear background and lie on top of the satellite images.
+  Hybrid: () => L.layerGroup([esri('World_Imagery'), esri('Reference/World_Transportation'), esri('Reference/World_Boundaries_and_Places')]),
+  Satellite: () => esri('World_Imagery'),
   Street: () =>
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -17,7 +22,7 @@ const LAYERS = {
 }
 
 /**
- * Makes a map with a choice of tiles that follows the size of its element. Satellite tiles show first.
+ * Makes a map with a choice of tiles that follows the size of its element. Hybrid shows first.
  *
  * @param {HTMLElement} element an empty element with a size
  * @param {object} [options] Leaflet map options
@@ -26,7 +31,7 @@ const LAYERS = {
 export function createMap(element, options) {
   const map = L.map(element, options).setView([0, 0], 17)
   const layers = Object.fromEntries(Object.entries(LAYERS).map(([name, make]) => [name, make()]))
-  layers.Satellite.addTo(map)
+  layers.Hybrid.addTo(map)
   L.control.layers(layers).addTo(map)
   const resized = new ResizeObserver(() => map.invalidateSize())
   resized.observe(element)

@@ -89,14 +89,14 @@ The buttons beside them open more. Press the same button again to close it.
 
 | Button | Contents |
 |---|---|
+| Events | [What the phone watches for, SOS and alerts](events.md), in place of the video |
 | Settings | [Video and recording](video-settings.md) |
 | Recording | Only with several cameras: [each camera's recording](recording.md#several-cameras) |
+| Map | Where the phone is, and the areas that events watch |
+| Tunnels | The serial devices of the phone |
 | Network | Which TURN servers the video may use |
 | Details | All telemetry, the running video, and the model, memory and storage of the phone |
-| Tunnels | The serial devices of the phone |
 | Log | What happened, newest first |
-| Map | Where the phone is, and the areas that events watch |
-| Events | [What the phone watches for, SOS and alerts](events.md), in place of the video |
 
 ## See where the phone was
 

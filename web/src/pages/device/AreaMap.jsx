@@ -4,7 +4,7 @@ import { DOT, createMap } from '../../ui/map.js'
 import css from './Events.module.css'
 
 /**
- * A map to choose an area: a press moves its middle. It shows the phone too, if it has a location.
+ * A map to choose an area: a press moves its middle. Names of places and roads show, to find the area. It shows the phone too, if it has a location.
  *
  * @param {object} props
  * @param {?{latitude: number, longitude: number, radiusM: number}} props.area
