@@ -40,11 +40,11 @@ export class Events {
     this.#rules = this.#rules.filter((one) => one.ruleId !== ruleId)
   }
 
-  /** @returns {?string} what to report, or null when no rule watches for it */
+  /** @returns {?{message: string, alertSound: boolean}} what to report, or null when no rule watches for it */
   fire(trigger) {
     const found = this.#rules.filter((one) => one.enabled && one.trigger === trigger)
     if (!found.length || !MESSAGES[trigger]) return null
     this.alarm = { sound: this.alarm.sound || found.some((one) => one.alarmSound), light: this.alarm.light || found.some((one) => one.alarmLight) }
-    return MESSAGES[trigger]
+    return { message: MESSAGES[trigger], alertSound: found.some((one) => one.alertSound) }
   }
 }

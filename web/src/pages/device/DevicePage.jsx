@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { socketUrl } from '../../api.js'
 import { CloseCode, Link, PROTOCOL_VERSION } from '../../core/ControlClient.js'
 import { DeviceModel } from '../../core/DeviceModel.js'
+import { soundAlert } from '../../core/alarmSound.js'
 import { controlReasons } from '../../core/controlReasons.js'
 import { Session } from '../../core/StreamSession.js'
 import { useApi, useUser } from '../../hooks.js'
@@ -42,7 +43,7 @@ export default function DevicePage() {
  */
 function Device({ deviceId }) {
   const { recheck } = useUser()
-  const [model] = useState(() => new DeviceModel({ url: socketUrl('/ws/browser/control', { deviceId, protocol: PROTOCOL_VERSION }) }))
+  const [model] = useState(() => new DeviceModel({ url: socketUrl('/ws/browser/control', { deviceId, protocol: PROTOCOL_VERSION }), onAlertSound: soundAlert }))
   const view = useSyncExternalStore(model.subscribe, model.getView)
   const { data: rooms } = useApi('/api/rooms/list')
   const [tab, setTab] = useState(null)
@@ -75,7 +76,7 @@ function Device({ deviceId }) {
   const [tone, text] = LINK_TEXT[link] ?? (online ? ['good', 'Online'] : ['bad', 'Phone offline'])
   const parts = { deviceId, model, view, reasons, choices, stats }
 
-  // While the events cover the page, this browser's own video is paused, and it goes on afterwards. A video that the
+  // While the events are in place of the video, this browser's own video is paused, and it goes on afterwards. A video that the
   // operator paused stays so.
   const openEvents = () => {
     setShowsEvents(true)
@@ -97,14 +98,19 @@ function Device({ deviceId }) {
           <State tone={tone}>{text}</State>
         </span>
       </TopBar>
-      {showsEvents && <Events {...parts} onClose={closeEvents} />}
-      <main className={css.main} hidden={showsEvents}>
-        <VideoStage {...parts} muted={!listening} />
+      <main className={css.main}>
+        {showsEvents && <Events {...parts} />}
+        <div className={css.video} hidden={showsEvents}>
+          <VideoStage {...parts} muted={!listening} />
+        </div>
         <Notices model={model} view={view} />
-        <Controls {...parts} listening={listening} setListening={setListening} />
+        <div className={css.video} hidden={showsEvents}>
+          <Controls {...parts} listening={listening} setListening={setListening} />
+        </div>
         <div className={css.status}>
+          {showsEvents && reasons.recording && <State tone="bad">Recording</State>}
           <KeyValues telemetry={view.telemetry} atMs={view.telemetryAtMs} online={online} />
-          <PanelTabs open={tab} onOpen={setTab} tunnels={state?.tunnels ?? []} several={Boolean(choices.several)} alarm={Boolean(state?.alarm?.sound || state?.alarm?.light)} onEvents={openEvents} />
+          <PanelTabs open={tab} onOpen={setTab} tunnels={state?.tunnels ?? []} several={Boolean(choices.several)} alarm={Boolean(state?.alarm?.sound || state?.alarm?.light)} showsEvents={showsEvents} onEvents={showsEvents ? closeEvents : openEvents} />
         </div>
         {tab && <Panel tab={tab} {...parts} />}
       </main>

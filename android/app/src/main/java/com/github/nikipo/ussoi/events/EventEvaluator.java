@@ -3,6 +3,7 @@ package com.github.nikipo.ussoi.events;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -29,6 +30,9 @@ final class EventEvaluator {
     private final Set<EventRule> active = new HashSet<>();
     /** Whether the phone is outside of the area of a rule. Nothing until a location says so clearly. */
     private final Map<EventRule, Boolean> outside = new HashMap<>();
+
+    private boolean hadWifi;
+    private int readingsWithoutWifi;
 
     EventEvaluator(List<EventRule> rules, BiConsumer<EventRule, String> onFired) {
         this.rules = rules;
@@ -57,8 +61,16 @@ final class EventEvaluator {
         }
     }
 
-    /** Compares battery and location with the rules. Values that are unknown change nothing. */
-    void read(Telemetry now) {
+    /**
+     * Compares the phone with the rules. Values that are unknown change nothing.
+     *
+     * @param freeGb free storage, below 0 if unknown
+     */
+    void read(Telemetry now, double freeGb) {
+        boolean onWifi = now.getNetworkType().equals("Wi-Fi");
+        // Two readings, because a change between two Wi-Fi stations takes a moment.
+        readingsWithoutWifi = onWifi ? 0 : readingsWithoutWifi + 1;
+        hadWifi |= onWifi;
         for (EventRule rule : rules) {
             if (!rule.getEnabled()) continue;
             switch (rule.getTrigger()) {
@@ -73,6 +85,26 @@ final class EventEvaluator {
                     float degrees = now.getBatteryTemperatureC();
                     compare(rule, degrees >= rule.getThreshold(), degrees <= rule.getThreshold() - MARGIN,
                             "The battery is hot: " + Math.round(degrees) + " °C.");
+                    break;
+                case EVENT_TRIGGER_BATTERY_CHARGED:
+                    if (!now.hasBatteryPercent()) break;
+                    int charge = now.getBatteryPercent();
+                    compare(rule, charge >= rule.getThreshold(), charge <= rule.getThreshold() - MARGIN,
+                            "The battery is charged: " + charge + " %.");
+                    break;
+                case EVENT_TRIGGER_SPEED_HIGH:
+                    if (!now.getLocation().hasSpeedMps()) break;
+                    double kmh = now.getLocation().getSpeedMps() * 3.6;
+                    compare(rule, kmh >= rule.getThreshold(), kmh <= Math.max(0.5, rule.getThreshold() - MARGIN),
+                            "The phone moves fast: " + Math.round(kmh) + " km/h.");
+                    break;
+                case EVENT_TRIGGER_STORAGE_LOW:
+                    if (freeGb < 0) break;
+                    compare(rule, freeGb <= rule.getThreshold(), freeGb >= rule.getThreshold() + 1,
+                            String.format(Locale.ROOT, "The storage is almost full: %.1f GB free.", freeGb));
+                    break;
+                case EVENT_TRIGGER_WIFI_LOST:
+                    compare(rule, hadWifi && readingsWithoutWifi >= 2, onWifi, "The phone lost the Wi-Fi.");
                     break;
                 case EVENT_TRIGGER_AREA_LEFT:
                 case EVENT_TRIGGER_AREA_ENTERED:

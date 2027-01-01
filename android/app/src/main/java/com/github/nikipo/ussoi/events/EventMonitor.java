@@ -8,8 +8,11 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.usb.UsbManager;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.StatFs;
 import android.os.SystemClock;
 import android.provider.Settings.Global;
 
@@ -50,7 +53,7 @@ public final class EventMonitor implements RequestRouter.EventHandler {
         void onEvent(DeviceEvent event);
     }
 
-    /** Battery and location change slowly. */
+    /** Nothing of this changes fast. */
     private static final long READ_MS = 5_000;
     private static final long RULE_ALARM_MS = 60_000;
     private static final long MAX_ALARM_MS = 10 * 60_000;
@@ -74,7 +77,7 @@ public final class EventMonitor implements RequestRouter.EventHandler {
 
     /**
      * @param control the looper of the control thread
-     * @param reader  gives battery and location at this moment
+     * @param reader  gives battery, network and location at this moment
      */
     public EventMonitor(Context context, Settings settings, Looper control, Supplier<Telemetry> reader, Listener listener) {
         this.context = context;
@@ -85,7 +88,7 @@ public final class EventMonitor implements RequestRouter.EventHandler {
         sensors = context.getSystemService(SensorManager.class);
         accelerometer = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         sos = new SosAlarm(context, state -> handler.post(() -> alarmChanged(state)),
-                () -> handler.post(() -> report(null, "The light cannot blink while a camera is in use.")));
+                () -> handler.post(() -> report(null, false, "The light cannot blink while a camera is in use.")));
         support = findSupport();
         book = new EventRuleBook(settings.eventRules(), support, settings::setEventRules);
         evaluator = new EventEvaluator(book.all().getRulesList(), this::fired);
@@ -120,6 +123,7 @@ public final class EventMonitor implements RequestRouter.EventHandler {
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_POWER_CONNECTED);
         filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         ContextCompat.registerReceiver(context, broadcasts, filter, null, handler, ContextCompat.RECEIVER_NOT_EXPORTED);
         noticeRestart();
         followMotion();
@@ -167,22 +171,31 @@ public final class EventMonitor implements RequestRouter.EventHandler {
     }
 
     private void fired(EventRule rule, String message) {
-        report(rule.getTrigger(), message);
+        report(rule.getTrigger(), rule.getAlertSound(), message);
         if (rule.getAlarmSound() || rule.getAlarmLight()) sos.add(rule.getAlarmSound(), rule.getAlarmLight(), RULE_ALARM_MS);
     }
 
     /** @param trigger {@code null} if it is only a problem for the operator to read */
-    private void report(EventTrigger trigger, String message) {
+    private void report(EventTrigger trigger, boolean withSound, String message) {
         if (!running) return;
         DeviceEvent.Builder event = DeviceEvent.newBuilder().setTimestampMs(System.currentTimeMillis())
-                .setLevel(DeviceEvent.Level.LEVEL_WARN).setComponent("events").setMessage(message);
+                .setLevel(DeviceEvent.Level.LEVEL_WARN).setComponent("events").setMessage(message).setAlertSound(withSound);
         if (trigger != null) event.setTrigger(trigger);
         listener.onEvent(event.build());
     }
 
     private void read() {
-        evaluator.read(reader.get());
+        evaluator.read(reader.get(), freeGb());
         handler.postDelayed(readAgain, READ_MS);
+    }
+
+    /** Free space of the storage for recordings and apps, in GB. Below 0 if Android does not say. */
+    private static double freeGb() {
+        try {
+            return new StatFs(Environment.getDataDirectory().getPath()).getAvailableBytes() / 1e9;
+        } catch (IllegalArgumentException e) {
+            return -1;
+        }
     }
 
     /** Compares how often Android has started with the last time. The very first time there is nothing to compare. */
@@ -234,6 +247,9 @@ public final class EventMonitor implements RequestRouter.EventHandler {
                     break;
                 case Intent.ACTION_POWER_DISCONNECTED:
                     evaluator.happened(EventTrigger.EVENT_TRIGGER_CHARGER_UNPLUGGED, "The charger was unplugged.");
+                    break;
+                case UsbManager.ACTION_USB_DEVICE_DETACHED:
+                    evaluator.happened(EventTrigger.EVENT_TRIGGER_USB_UNPLUGGED, "A USB device was unplugged.");
                     break;
                 default:
             }

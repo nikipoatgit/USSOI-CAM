@@ -12,7 +12,7 @@ import css from './Events.module.css'
 const AreaMap = lazyPart(() => import('./AreaMap.jsx'))
 
 /**
- * The events of a phone, in place of the video: SOS, what the phone watches for, and what happened. The rules are kept
+ * The events of a phone, in place of the video and its buttons: SOS, what the phone watches for, and what happened. The rules are kept
  * by the phone. Viewers only read.
  *
  * @param {object} props
@@ -20,17 +20,12 @@ const AreaMap = lazyPart(() => import('./AreaMap.jsx'))
  * @param {import('../../core/DeviceModel.js').DeviceModel} props.model takes the commands
  * @param {object} props.view snapshot of the model
  * @param {object} props.reasons from `controlReasons`
- * @param {function(): void} props.onClose back to the video
  */
-export default function Events({ deviceId, model, view, reasons, onClose }) {
+export default function Events({ deviceId, model, view, reasons }) {
   const support = view.deviceHello?.eventSupport
   return (
-    <main className={css.cover}>
+    <section className={css.events} aria-label="Events">
       <div className={ui.page}>
-        <div className={ui.pageHead}>
-          <h1>Events</h1>
-          <Button onClick={onClose}>Back to video</Button>
-        </div>
         {support ? (
           <>
             {!reasons.viewer && <Sos model={model} alarm={view.state?.alarm} support={support} reason={reasons.general} />}
@@ -42,7 +37,7 @@ export default function Events({ deviceId, model, view, reasons, onClose }) {
         <Alerts />
         <History deviceId={deviceId} events={view.events} />
       </div>
-    </main>
+    </section>
   )
 }
 
@@ -83,6 +78,7 @@ function Rules({ model, view, support, reasons }) {
   const [editing, setEditing] = useState(null) // the rule as it was when the form opened
   const rules = view.state?.eventRules?.rules ?? []
   const kinds = addableKinds(support, rules)
+  const areaKind = kinds.find((kind) => kind.hasArea)
   const location = view.telemetry?.location
   const save = async (rule) => (await model.command('Saving the event', 'saveEventRule', { rule })) !== undefined
   const form = editing && (
@@ -102,7 +98,7 @@ function Rules({ model, view, support, reasons }) {
       <h2>Tell me when</h2>
       <ul className={ui.list}>
         {rules.map((rule) => {
-          const { label, limit, hasArea, noAlarm } = kindOf(rule.trigger)
+          const { label } = kindOf(rule.trigger)
           return (
             <li key={rule.ruleId}>
               <div className={ui.row}>
@@ -119,11 +115,9 @@ function Rules({ model, view, support, reasons }) {
                         Remove
                       </Button>
                     )}
-                    {(limit || hasArea || !noAlarm) && (
-                      <Button kind="plain" reason={reasons.general} aria-label={`Change: ${label}`} onClick={() => setEditing(rule)}>
-                        Change
-                      </Button>
-                    )}
+                    <Button kind="plain" reason={reasons.general} aria-label={`Change: ${label}`} onClick={() => setEditing(rule)}>
+                      Change
+                    </Button>
                     <span className={css.toggle} title={reasons.general || undefined}>
                       <Check label={rule.enabled ? 'On' : 'Off'} checked={rule.enabled} disabled={Boolean(reasons.general)} onChange={(enabled) => save({ ...rule, enabled })} />
                     </span>
@@ -137,10 +131,15 @@ function Rules({ model, view, support, reasons }) {
       </ul>
       {editing && !rules.some((rule) => rule.ruleId === editing.ruleId) && form}
       {!editing && !reasons.viewer && kinds.length > 0 && (
-        <div>
+        <div className={ui.actions}>
           <Button reason={reasons.general} onClick={() => setEditing(newRule(kinds[0].trigger, location))}>
             Add event
           </Button>
+          {areaKind && (
+            <Button reason={reasons.general} onClick={() => setEditing(newRule(areaKind.trigger, location))}>
+              Add area on map
+            </Button>
+          )}
         </div>
       )}
     </section>
@@ -160,7 +159,7 @@ function RuleForm({ first, kinds, support, location, reason, onSave, onClose }) 
   const [error, setError] = useState(null)
   const change = (fields) => setRule((old) => ({ ...old, ...fields }))
   const moveArea = (fields) => change({ area: { radiusM: 500, name: '', ...rule.area, ...fields } })
-  const { label, unit, limit, hasArea, noAlarm } = kindOf(rule.trigger)
+  const { label, unit, limit, hasArea, noAlarm, highest = 100 } = kindOf(rule.trigger)
   const radii = RADII.includes(rule.area?.radiusM ?? 500) ? RADII : [...RADII, rule.area.radiusM].sort((a, b) => a - b)
 
   const save = async () => {
@@ -186,7 +185,7 @@ function RuleForm({ first, kinds, support, location, reason, onSave, onClose }) 
       )}
       {limit && (
         <Field label={`Limit in ${unit}`}>
-          <input type="number" min="1" max="100" value={rule.threshold || ''} onChange={(event) => change({ threshold: Number(event.target.value) })} />
+          <input type="number" min="1" max={highest} value={rule.threshold || ''} onChange={(event) => change({ threshold: Number(event.target.value) })} />
         </Field>
       )}
       {hasArea && (
@@ -209,10 +208,16 @@ function RuleForm({ first, kinds, support, location, reason, onSave, onClose }) 
           </Field>
         </>
       )}
+      <Field label="Alert">
+        <select value={rule.alertSound ? 'sound' : 'basic'} onChange={(event) => change({ alertSound: event.target.value === 'sound' })}>
+          <option value="basic">Basic</option>
+          <option value="sound">With sound</option>
+        </select>
+      </Field>
       {!noAlarm && (
         <div>
-          {support.alarmSound && <Check label="The phone sounds SOS for a minute" checked={rule.alarmSound} onChange={(alarmSound) => change({ alarmSound })} />}
-          {support.alarmLight && <Check label="The phone blinks SOS for a minute" checked={rule.alarmLight} onChange={(alarmLight) => change({ alarmLight })} />}
+          {support.alarmSound && <Check label="The phone itself also sounds SOS" checked={rule.alarmSound} onChange={(alarmSound) => change({ alarmSound })} />}
+          {support.alarmLight && <Check label="The phone itself also blinks SOS" checked={rule.alarmLight} onChange={(alarmLight) => change({ alarmLight })} />}
         </div>
       )}
       <ErrorText>{error}</ErrorText>

@@ -1,8 +1,8 @@
 /** @file Shows alerts while no page is open. The browser keeps this file and starts it by itself. It caches nothing. */
 
 self.addEventListener('push', (event) => {
-  const { title, body, deviceId, timestamp } = event.data.json()
-  event.waitUntil(self.registration.showNotification(title, { body, timestamp, icon: '/ussoilogo.png', data: { deviceId } }))
+  const { title, body, deviceId, timestamp, sound } = event.data.json()
+  event.waitUntil(self.registration.showNotification(title, { body, timestamp, silent: !sound, requireInteraction: Boolean(sound), icon: '/ussoilogo.png', data: { deviceId } }))
 })
 
 self.addEventListener('notificationclick', (event) => {

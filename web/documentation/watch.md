@@ -96,7 +96,7 @@ The buttons beside them open more. Press the same button again to close it.
 | Tunnels | The serial devices of the phone |
 | Log | What happened, newest first |
 | Map | Where the phone is, and the areas that events watch |
-| Events | [What the phone watches for, SOS and alerts](events.md). It covers the page |
+| Events | [What the phone watches for, SOS and alerts](events.md), in place of the video |
 
 ## See where the phone was
 

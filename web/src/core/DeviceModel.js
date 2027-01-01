@@ -20,8 +20,10 @@ export class DeviceModel {
    * @param {object} options
    * @param {string} options.url address of `/ws/browser/control` with the `deviceId`
    * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
+   * @param {() => void} [options.onAlertSound] an event came that asks for a sound
    */
-  constructor({ url, createSocket }) {
+  constructor({ url, createSocket, onAlertSound = () => {} }) {
+    this.onAlertSound = onAlertSound
     this.listeners = new Set()
     this.nextEventId = 1
     this.view = {
@@ -197,9 +199,10 @@ export class DeviceModel {
     this.#addEvent({ timestampMs: BigInt(Date.now()), level, component, message, requestId, command })
   }
 
-  #addEvent({ timestampMs, level, component, message, requestId, command, trigger = 0 }) {
+  #addEvent({ timestampMs, level, component, message, requestId, command, trigger = 0, alertSound = false }) {
     const id = this.nextEventId++
     const event = { id, timestampMs: Number(timestampMs), level, component, message, requestId, command, trigger }
+    if (alertSound) this.onAlertSound()
     this.#set({ events: [...this.view.events.slice(1 - MAX_EVENTS), event] })
   }
 

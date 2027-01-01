@@ -55,10 +55,11 @@ public final class TelemetryReader {
         return out.build();
     }
 
-    /** Reads only battery and location, which is cheap and does not disturb the speeds that {@link #read} measures. */
+    /** Reads only battery, network and location, which is cheap and does not disturb the speeds that {@link #read} measures. */
     public Telemetry readForEvents() {
         Telemetry.Builder out = Telemetry.newBuilder();
         add("power", power::read, out);
+        add("radio", radio::read, out);
         add("location", location::read, out);
         return out.build();
     }

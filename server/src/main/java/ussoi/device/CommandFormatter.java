@@ -61,6 +61,7 @@ final class CommandFormatter {
                     if (!area.getName().isEmpty()) parts.add(area.getName());
                     parts.add(String.format(Locale.ROOT, "%.5f %.5f within %d m", area.getLatitude(), area.getLongitude(), area.getRadiusM()));
                 }
+                if (rule.getAlertSound()) parts.add("alert with sound");
                 if (rule.getAlarmSound()) parts.add("with SOS sound");
                 if (rule.getAlarmLight()) parts.add("with SOS light");
             }

@@ -175,10 +175,10 @@ export class Phone {
 
   /** Something happens that an event may watch for. @param {number} trigger a proto `EventTrigger` */
   happen(trigger) {
-    const message = this.#events.fire(trigger)
-    if (!message) return
+    const fired = this.#events.fire(trigger)
+    if (!fired) return
     this.#publish()
-    this.#report(Level.WARN, 'events', message, '', trigger)
+    this.#report(Level.WARN, 'events', fired.message, '', { trigger, alertSound: fired.alertSound })
   }
 
   /** Loses the control connection for 10 s. A video that runs goes on, as it does on a real phone. */
@@ -346,9 +346,9 @@ export class Phone {
   }
 
   /** Tells the operator something, now or after the next connect. */
-  #report(level, component, message, requestId, trigger) {
+  #report(level, component, message, requestId, alert = {}) {
     log(component, message, requestId)
-    const event = { timestampMs: BigInt(Date.now()), level, component, message, requestId, trigger }
+    const event = { timestampMs: BigInt(Date.now()), level, component, message, requestId, ...alert }
     if (this.#connection.isOpen) this.#send('deviceEvent', event)
     else if (this.#keptEvents.push(event) > MAX_KEPT_EVENTS) this.#keptEvents.shift()
   }

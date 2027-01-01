@@ -107,10 +107,25 @@ final class EventRuleBook {
         if (old != null && old.getTrigger() != trigger) return "The kind of an event cannot be changed.";
         boolean alarm = rule.getAlarmSound() || rule.getAlarmLight();
         if (alarm && trigger == EventTrigger.EVENT_TRIGGER_PHONE_OFFLINE) return "A phone that is offline cannot give an alarm.";
-        boolean hasLimit = trigger == EventTrigger.EVENT_TRIGGER_BATTERY_LOW || trigger == EventTrigger.EVENT_TRIGGER_BATTERY_HOT;
-        if (hasLimit && (rule.getThreshold() < 1 || rule.getThreshold() > 100)) return "The limit must be from 1 to 100.";
+        int highest = highestLimit(trigger);
+        if (highest > 0 && (rule.getThreshold() < 1 || rule.getThreshold() > highest)) return "The limit must be from 1 to " + highest + ".";
         boolean hasArea = trigger == EventTrigger.EVENT_TRIGGER_AREA_LEFT || trigger == EventTrigger.EVENT_TRIGGER_AREA_ENTERED;
         return hasArea && !isValid(rule.getArea()) ? "The area is not valid. Choose it on the map." : null;
+    }
+
+    /** The highest threshold, or 0 for a trigger that has none. */
+    private static int highestLimit(EventTrigger trigger) {
+        switch (trigger) {
+            case EVENT_TRIGGER_BATTERY_LOW:
+            case EVENT_TRIGGER_BATTERY_HOT:
+            case EVENT_TRIGGER_BATTERY_CHARGED:
+                return 100;
+            case EVENT_TRIGGER_SPEED_HIGH:
+            case EVENT_TRIGGER_STORAGE_LOW:
+                return 1_000;
+            default:
+                return 0;
+        }
     }
 
     private static boolean isValid(EventArea area) {

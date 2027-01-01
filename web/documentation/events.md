@@ -1,12 +1,14 @@
 # Events and alerts
 
-The phone can watch itself and tell you when something happens. Press **Events** below the video. The events cover the page; your own video is paused meanwhile and goes on when you press **Back to video**.
+The phone can watch itself and tell you when something happens. Press **Events** below the video. They take the place of the video and its buttons; the line with the battery and the tabs stays. Your own video is paused meanwhile. Press **Events** again to go on with it.
 
 ## Choose what to watch
 
 Under *Tell me when* are the events of this phone. At first the phone tells you when it goes offline, when its battery is at 20 % or less, and when its battery has 45 °C or more. Use the box on the right to switch one on or off, and **Change** for its limit.
 
-**Add event** offers more: the phone leaves or enters an area, is moved, is restarted, its screen is turned on, or its charger is plugged in or unplugged. For an area, press on the map to choose its middle. Operators and admins can change events; viewers see them.
+**Add area on map** tells you when the phone leaves a place: press on the map to choose its middle, then the distance. **Add event** offers more: the phone enters an area, moves too fast, is moved or restarted, its screen is turned on, it loses the Wi-Fi, its storage is almost full, its battery is charged, or its charger or a USB device is unplugged.
+
+Each event has a kind of *Alert*. *Basic* shows a message. *With sound* also beeps for some seconds in every browser that has the page of the phone open, and lets the notification of a closed page make a sound. Operators and admins can change events; viewers see them.
 
 The phone keeps these choices itself. They stay when it was offline for long, or connects to another room or server. They are lost when the app is removed.
 
@@ -14,7 +16,7 @@ An event comes once, and again only after its cause was gone: a battery must cha
 
 ## SOS
 
-**Sound SOS** and **Blink SOS** start at once, as loud as the phone can, and end after 10 minutes or with **Stop SOS**. An event can start SOS too, for one minute: tick it under **Change**. The light cannot blink while a camera of the phone is in use. A phone in *Do not disturb* may stay silent.
+**Sound SOS** and **Blink SOS** start at once, as loud as the phone can, and end after 10 minutes or with **Stop SOS**. An event can start SOS too, for one minute: tick it under **Change**, *The phone itself*. The light cannot blink while a camera of the phone is in use. A phone in *Do not disturb* may stay silent.
 
 ## Alerts while the page is closed
 

@@ -94,35 +94,35 @@ public class EventRulesTest {
     @Test
     public void aLowBatteryFiresOnceUntilItWasCharged() {
         EventEvaluator evaluator = evaluator(rule("b", EventTrigger.EVENT_TRIGGER_BATTERY_LOW).setThreshold(20));
-        for (int percent : new int[]{21, 20, 19, 21, 20}) evaluator.read(battery(percent));
-        evaluator.read(Telemetry.getDefaultInstance());
+        for (int percent : new int[]{21, 20, 19, 21, 20}) evaluator.read(battery(percent), -1);
+        evaluator.read(Telemetry.getDefaultInstance(), -1);
         assertEquals(Collections.singletonList("The battery is low: 20 %."), fired);
-        evaluator.read(battery(23));
-        evaluator.read(battery(20));
+        evaluator.read(battery(23), -1);
+        evaluator.read(battery(20), -1);
         assertEquals(2, fired.size());
     }
 
     @Test
     public void leavingCountsOnlyBeyondTheAccuracy() {
         EventEvaluator evaluator = evaluator(area(EventTrigger.EVENT_TRIGGER_AREA_LEFT));
-        evaluator.read(at(50, 10));
-        evaluator.read(at(150, 80));
+        evaluator.read(at(50, 10), -1);
+        evaluator.read(at(150, 80), -1);
         assertEquals(0, fired.size());
-        evaluator.read(at(150, 10));
-        evaluator.read(at(300, 10));
+        evaluator.read(at(150, 10), -1);
+        evaluator.read(at(300, 10), -1);
         assertEquals(1, fired.size());
-        evaluator.read(at(50, 10));
-        evaluator.read(at(300, 10));
+        evaluator.read(at(50, 10), -1);
+        evaluator.read(at(300, 10), -1);
         assertEquals(2, fired.size());
     }
 
     @Test
     public void enteringNeedsToHaveBeenOutside() {
         EventEvaluator evaluator = evaluator(area(EventTrigger.EVENT_TRIGGER_AREA_ENTERED));
-        evaluator.read(at(0, 5));
+        evaluator.read(at(0, 5), -1);
         assertEquals(0, fired.size());
-        evaluator.read(at(300, 5));
-        evaluator.read(at(0, 5));
+        evaluator.read(at(300, 5), -1);
+        evaluator.read(at(0, 5), -1);
         assertEquals(1, fired.size());
     }
 
@@ -149,5 +149,31 @@ public class EventRulesTest {
         for (int i = 0; i < 400; i++) assertFalse(detector.add(now += 200, 0, 0, 9.8));
         for (int i = 0; i < 50; i++) if (detector.add(now += 200, i % 2 * 5, 0, 9.8)) begins++;
         assertEquals(2, begins);
+    }
+
+    @Test
+    public void wifiIsLostOnlyAfterItWasThere() {
+        EventEvaluator evaluator = evaluator(rule("w", EventTrigger.EVENT_TRIGGER_WIFI_LOST));
+        Telemetry wifi = Telemetry.newBuilder().setNetworkType("Wi-Fi").build();
+        Telemetry other = Telemetry.newBuilder().setNetworkType("LTE").build();
+        for (Telemetry now : Arrays.asList(other, other, other, wifi, other, wifi)) evaluator.read(now, -1);
+        assertEquals("one reading is a change of station", 0, fired.size());
+        for (Telemetry now : Arrays.asList(other, other, other)) evaluator.read(now, -1);
+        assertEquals(1, fired.size());
+    }
+
+    @Test
+    public void speedStorageAndChargeHaveLimits() {
+        EventEvaluator speed = evaluator(rule("s", EventTrigger.EVENT_TRIGGER_SPEED_HIGH).setThreshold(50));
+        for (float mps : new float[]{13, 14, 15}) {
+            speed.read(Telemetry.newBuilder().setLocation(Location.newBuilder().setSpeedMps(mps)).build(), -1);
+        }
+        assertEquals(Collections.singletonList("The phone moves fast: 50 km/h."), fired);
+        EventEvaluator storage = evaluator(rule("g", EventTrigger.EVENT_TRIGGER_STORAGE_LOW).setThreshold(2));
+        for (double free : new double[]{-1, 2.5, 1.9, 1.5}) storage.read(Telemetry.getDefaultInstance(), free);
+        assertEquals("The storage is almost full: 1.9 GB free.", fired.get(1));
+        EventEvaluator charged = evaluator(rule("c", EventTrigger.EVENT_TRIGGER_BATTERY_CHARGED).setThreshold(100));
+        for (int percent : new int[]{99, 100, 99, 100}) charged.read(battery(percent), -1);
+        assertEquals(3, fired.size());
     }
 }

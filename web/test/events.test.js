@@ -33,6 +33,8 @@ it('describes a rule', () => {
   expect(ruleDetail({ trigger: Trigger.BATTERY_LOW, threshold: 20, alarmSound: true, alarmLight: true })).toBe('At 20 % or less · SOS sound and light')
   expect(ruleDetail({ trigger: Trigger.AREA_LEFT, area: { ...HOME, radiusM: 500, name: 'Home' } })).toBe('Home, 500 m around 45.0000, 9.0000')
   expect(ruleDetail({ trigger: Trigger.MOVED })).toBe('')
+  expect(ruleDetail({ trigger: Trigger.STORAGE_LOW, threshold: 2, alertSound: true })).toBe('At 2 GB free or less · Alert with sound')
+  expect(ruleProblem({ ...newRule(Trigger.SPEED_HIGH), threshold: 120 })).toBeNull()
 })
 
 it('shows an alert above the controls, but not what the top line says', () => {

@@ -63,7 +63,7 @@ Decided:
 - Passwords and TURN credentials travel only encrypted, also without HTTPS.
 - Roles are viewer, operator and admin. Only admins add rooms, users and TURN servers, and choose which rooms a user may enter. Operators choose the TURN servers of a stream by name.
 - The phone can run unattended for a long time: *Stay connected* starts the app again after a reboot, an update or a kill.
-- **Events:** the phone watches itself by rules that it keeps in its own settings, so they are the same in every room. Operators and admins change them, in a page that covers the video. The server notices that a phone is offline, keeps all events and sends them to browsers by Web Push. SOS as sound or light, by hand or by an event.
+- **Events:** the phone watches itself by rules that it keeps in its own settings, so they are the same in every room. Operators and admins change them, in the browser only, in place of the video; the app has no settings for them and only keeps the last choice. An alert is basic or with sound. The server notices that a phone is offline, keeps all events and sends them to browsers by Web Push. SOS as sound or light, by hand or by an event.
 - **Two-step login** with an authenticator app, for admins who switch it on.
 - Remote shell on the phone: admins only, off by default in the app, on sockets of its own that give way to the control socket.
 - **Messages (SMS), calls, notifications and contacts are switched on** (owner, 2027-01-01; they were off from 2026-12-24): `personalData` in `android/app/build.gradle.kts` and `PERSONAL_DATA` in `web/src/core/features.js`, both `true`. Change both together. The owner wants to try new ways of signalling with them; this is experimental and not designed yet. Until then they are read only.

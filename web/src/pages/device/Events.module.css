@@ -1,5 +1,5 @@
-/* Covers the video page below the top line. */
-.cover { flex: 1; min-height: 0; overflow-y: auto; }
+/* In place of the video and its buttons, above the line with the battery and the tabs. */
+.events { grid-area: stage; flex: 1 1 200px; min-height: 0; overflow-y: auto; border-bottom: 1px solid var(--line); }
 .map { height: 300px; border-radius: var(--radius); isolation: isolate; }
 .form { max-width: 520px; padding: 4px 0 20px; }
 .toggle { min-width: 64px; }

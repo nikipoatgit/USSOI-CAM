@@ -39,8 +39,9 @@ public final class AlertService {
      *
      * @param happenedAt in ms since 1970, by the clock of the phone
      * @param message a sentence for people
+     * @param withSound whether the notification makes a sound and stays until somebody reads it
      */
-    public void raise(String deviceId, long happenedAt, String message) {
+    public void raise(String deviceId, long happenedAt, String message, boolean withSound) {
         long now = System.currentTimeMillis();
         long at = happenedAt > now || happenedAt < now - OLDEST_MS ? now : happenedAt;
         events.addAlert(at, message, deviceId);
@@ -56,7 +57,7 @@ public final class AlertService {
             }
             for (PushStore.Target target : found) {
                 byte[] payload = ApiResponse.object().put("title", target.deviceName()).put("body", message)
-                        .put("deviceId", deviceId).put("timestamp", at).toString().getBytes(StandardCharsets.UTF_8);
+                        .put("deviceId", deviceId).put("timestamp", at).put("sound", withSound).toString().getBytes(StandardCharsets.UTF_8);
                 push.send(target.subscription(), payload, () -> subscriptions.remove(target.subscription().endpoint()));
             }
         });

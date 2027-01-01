@@ -48,9 +48,10 @@ Load a part of a page later with `lazyPart` from `src/ui/lazyPart.js`, never wit
 | `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Activity, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useLocationTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
 | `src/pages/admin/Notifications.jsx` | The bell of the admin page: a newer server, if there is one |
 | `src/core/events.js` | What the rules of a phone watch for, in words, and new rules |
+| `src/core/alarmSound.js` | The beeps of an alert with sound |
 | `src/core/push.js`, `public/sw.js` | Web Push in this browser; the service worker only shows alerts and caches nothing |
 | `src/core/twoStep.js` | Secret and QR text of a two-step login, made in the browser |
-| `src/pages/device/Events.jsx` | The events of a phone. They cover the video page, which stays mounted but hidden, and its own stream is paused |
+| `src/pages/device/Events.jsx` | The events of a phone. They take the place of the video and its controls, which stay mounted but hidden, and its own stream is paused |
 | `src/pages/admin/Activity.jsx`, `TwoStep.jsx` | Who did what; the form that switches two-step login on |
 | `src/core/features.js` | `PERSONAL_DATA`: messages, calls, notifications and contacts, on. The app has the same switch |
 | `src/pages/admin/data/` | "Data" of a phone. Without `PERSONAL_DATA` it is called "Files" and has no other tabs. `DeviceData.jsx` asks for the password, then loads `BrowseSession.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu. Each tab shows what the server saved first (`savedData.js`, `useBrowseList.js`), then what the phone has new; without the phone, or with its switch off, only what is saved |

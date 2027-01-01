@@ -141,6 +141,11 @@ enum EventTrigger {
   EVENT_TRIGGER_CHARGER_UNPLUGGED = 8;
   EVENT_TRIGGER_CHARGER_PLUGGED_IN = 9;
   EVENT_TRIGGER_PHONE_RESTARTED = 10;
+  EVENT_TRIGGER_WIFI_LOST = 11;        // from Wi-Fi to another network or none
+  EVENT_TRIGGER_SPEED_HIGH = 12;       // threshold in km/h
+  EVENT_TRIGGER_STORAGE_LOW = 13;      // threshold in GB that are still free
+  EVENT_TRIGGER_BATTERY_CHARGED = 14;  // threshold in percent
+  EVENT_TRIGGER_USB_UNPLUGGED = 15;    // any USB device, such as a serial adapter or a camera
 }
 
 // One thing the phone watches for. The phone keeps them, also in its settings, so never reuse a number.
@@ -153,6 +158,7 @@ message EventRule {
   bool alarm_sound = 6;  // the phone also sounds SOS for a minute
   bool alarm_light = 7;  // the phone also blinks SOS for a minute
   bool built_in = 8;     // came with the app. It can be changed and switched off, not removed. Set by the phone
+  bool alert_sound = 9;  // the alert to people comes with a sound, in their browser
 }
 message EventArea {
   double latitude = 1;
@@ -428,6 +434,7 @@ message DeviceEvent {
   string message = 4;
   string request_id = 5;  // the request that caused it, if any
   EventTrigger trigger = 6;  // set when a rule noticed it. The server keeps these and alerts people
+  bool alert_sound = 7;      // from the rule
 }
 
 // ---- Remote shell, on sockets of its own ----

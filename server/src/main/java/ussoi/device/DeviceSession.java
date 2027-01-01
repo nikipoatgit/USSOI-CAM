@@ -25,6 +25,7 @@ import ussoi.v1.DeviceState;
 import ussoi.v1.Envelope;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
+import ussoi.v1.EventRule;
 import ussoi.v1.EventTrigger;
 import ussoi.v1.GetDeviceInfo;
 import ussoi.v1.OpenBrowseSession;
@@ -195,19 +196,17 @@ public final class DeviceSession {
      * @param connection the one that was lost. After a newer one there is nothing to tell
      */
     private void stillOffline(int connection) {
-        if (phone != null || removed || connection != connections || !alertsWhenOffline(state)) return;
+        if (phone != null || removed || connection != connections || state == null) return;
+        Optional<EventRule> rule = state.getEventRules().getRulesList().stream().filter(r -> r.getEnabled()
+                && r.getTrigger() == EventTrigger.EVENT_TRIGGER_PHONE_OFFLINE).findFirst();
+        if (rule.isEmpty()) return;
+        boolean withSound = rule.get().getAlertSound();
         long now = System.currentTimeMillis();
         String message = "The phone went offline.";
-        alerts.raise(deviceId, now - TimeUnit.SECONDS.toMillis(OFFLINE_ALERT_S), message);
+        alerts.raise(deviceId, now - TimeUnit.SECONDS.toMillis(OFFLINE_ALERT_S), message, withSound);
         broadcast(envelope().setDeviceEvent(DeviceEvent.newBuilder().setTimestampMs(now).setComponent("events")
                 .setLevel(DeviceEvent.Level.LEVEL_WARN).setMessage(message)
-                .setTrigger(EventTrigger.EVENT_TRIGGER_PHONE_OFFLINE)).build());
-    }
-
-    /** Whether the phone wants people to know when it is gone. */
-    static boolean alertsWhenOffline(DeviceState state) {
-        return state != null && state.getEventRules().getRulesList().stream().anyMatch(rule -> rule.getEnabled()
-                && rule.getTrigger() == EventTrigger.EVENT_TRIGGER_PHONE_OFFLINE);
+                .setTrigger(EventTrigger.EVENT_TRIGGER_PHONE_OFFLINE).setAlertSound(withSound)).build());
     }
 
     /**
@@ -303,7 +302,8 @@ public final class DeviceSession {
             default -> null;
         };
         if (event.getTrigger() != EventTrigger.EVENT_TRIGGER_UNSPECIFIED) {
-            alerts.raise(deviceId, event.getTimestampMs(), TextUtils.clean(event.getMessage(), 300));
+            alerts.raise(deviceId, event.getTimestampMs(), TextUtils.clean(event.getMessage(), 300),
+                    event.getAlertSound());
         } else if (level != null) {
             events.add(level, "phone." + TextUtils.clean(event.getComponent(), 32), event.getMessage(), deviceId, null,
                     rid);

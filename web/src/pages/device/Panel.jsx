@@ -26,9 +26,10 @@ const TABS = { Settings, Recording: Recordings, Network, Details, Tunnels, Log: 
  * @param {object[]} props.tunnels the tunnels in the phone's state
  * @param {boolean} props.several whether the phone uses several cameras at once
  * @param {boolean} props.alarm whether the phone gives an SOS alarm
- * @param {function(): void} props.onEvents opens the events, which cover the page
+ * @param {function(): void} props.onEvents shows the events in place of the video, or the video again
+ * @param {boolean} props.showsEvents
  */
-export function PanelTabs({ open, onOpen, tunnels, several, alarm, onEvents }) {
+export function PanelTabs({ open, onOpen, tunnels, several, alarm, showsEvents, onEvents }) {
   const count = (phase) => tunnels.filter((tunnel) => tunnel.phase === phase).length
   const failed = count(Phase.FAILED)
   const running = count(Phase.OPEN)
@@ -48,7 +49,7 @@ export function PanelTabs({ open, onOpen, tunnels, several, alarm, onEvents }) {
           {name === 'Tunnels' && !failed && running > 0 && <span className={ui.good}> {running} open</span>}
         </button>
       ))}
-      <button type="button" className={ui.tab} onClick={onEvents}>
+      <button type="button" className={ui.tab} aria-expanded={showsEvents} onClick={onEvents}>
         Events
         {alarm && <span className={ui.bad}> SOS is on</span>}
       </button>
