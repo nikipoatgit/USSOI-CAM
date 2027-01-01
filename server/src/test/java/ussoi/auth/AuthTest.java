@@ -82,6 +82,32 @@ class AuthTest {
     }
 
     @Test
+    void framesAreTheSameOnAllSidesAndOpenOnlyInOrder() throws Exception {
+        Properties shared = new Properties();
+        try (Reader file = Files.newBufferedReader(Path.of("../proto/browse-frames-test.properties"))) {
+            shared.load(file);
+        }
+        byte[] key = Base64.getDecoder().decode(shared.getProperty("key"));
+        byte[] first = Base64.getDecoder().decode(shared.getProperty("toServerFrame0"));
+        byte[] second = Base64.getDecoder().decode(shared.getProperty("toServerFrame1"));
+        FrameCipher server = new FrameCipher(key);
+        assertEquals(shared.getProperty("toServerText0"), new String(server.open(first)));
+        assertEquals(shared.getProperty("toServerText1"), new String(server.open(second)));
+        assertEquals(shared.getProperty("fromServerFrame0"),
+                Base64.getEncoder().encodeToString(server.seal(shared.getProperty("fromServerText0").getBytes())));
+        assertEquals(shared.getProperty("savedText"),
+                new String(new TestFrames(key).openSaved(Base64.getDecoder().decode(shared.getProperty("savedBox")))));
+        assertEquals("x", new String(new TestFrames(key).openSaved(FrameCipher.sealSaved(key, "x".getBytes()))));
+
+        assertThrows(GeneralSecurityException.class, () -> server.open(second), "repeated");
+        assertThrows(GeneralSecurityException.class, () -> new FrameCipher(key).open(second), "one left out");
+        assertThrows(GeneralSecurityException.class, () -> new FrameCipher(key).open(new FrameCipher(key).seal(first)), "sent back");
+        assertThrows(GeneralSecurityException.class, () -> new FrameCipher(FrameCipher.newKey()).open(first));
+        first[3] ^= 1;
+        assertThrows(GeneralSecurityException.class, () -> new FrameCipher(key).open(first), "changed");
+    }
+
+    @Test
     void sealsForAnyUsableKey() throws Exception {
         SealedBox receiver = new SealedBox();
         byte[] key = Base64.getDecoder().decode(receiver.publicKey());

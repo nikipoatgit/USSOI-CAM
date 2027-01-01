@@ -115,21 +115,11 @@ final class MessageReader {
         sender.finish();
     }
 
-    /**
-     * The id after which the page starts.
-     * On some phones the id of a deleted newest message is used again. Then later ones are found by their date.
-     */
     private long startOf(SyncMessages wanted) throws BrowseException {
-        long id = wanted.getAfterId();
-        String afterTimestamp = Long.toString(wanted.getAfterTimestampMs());
-        if (id == 0) return 0;
-        String[] columns = {"_id"};
-        try (Cursor row = query(Telephony.Sms.CONTENT_URI, columns, "_id=? AND date=?", new String[]{Long.toString(id), afterTimestamp}, null)) {
-            if (row.moveToFirst()) return id;
-        }
-        try (Cursor row = query(Telephony.Sms.CONTENT_URI, columns, "date>?", new String[]{afterTimestamp},
-                "_id ASC")) {
-            return row.moveToFirst() ? Math.min(id, row.getLong(0) - 1) : id;
+        try {
+            return SyncStart.of(resolver, Telephony.Sms.CONTENT_URI, wanted.getAfterId(), wanted.getAfterTimestampMs());
+        } catch (RuntimeException e) {
+            throw refused();
         }
     }
 

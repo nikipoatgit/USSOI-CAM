@@ -3,6 +3,7 @@ package ussoi.api;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
+import ussoi.auth.FrameCipher;
 import ussoi.auth.Role;
 import ussoi.browse.BrowseGrantRegistry;
 import ussoi.browse.BrowseGrantRegistry.Grant;
@@ -17,6 +18,7 @@ import ussoi.http.ApiResponse;
 import ussoi.http.Routes;
 import ussoi.relay.RelayRegistry;
 import ussoi.v1.BrowseResponse;
+import ussoi.v1.CallList;
 import ussoi.v1.ContactList;
 import ussoi.v1.ConversationList;
 import ussoi.v1.FolderListing;
@@ -29,13 +31,38 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * What was saved of a phone, for an admin who gave the password. The entries come as the phone would send them.
+ * What was saved of a phone, for an admin who gave the password. The entries come as the phone would send them,
+ * encrypted with the key of the browser.
  * It also works while the phone is offline. The {@code browseSessionId} of a request must belong to the same login, see
  * {@link BrowseGrantRegistry}. {@link BrowseApi} creates it.
  */
 final class SavedDataApi {
-    /** Messages or notifications in one answer. One more is read, to know whether there are more. */
+    /** Messages, calls or notifications in one answer. One more is read, to know whether there are more. */
     private static final int PAGE = 100;
+
+    /**
+     * What was found.
+     *
+     * @param savedAt in ms since 1970, or 0 if it does not apply
+     * @param last the last saved entry, from where the phone goes on, or {@code null} if it does not apply
+     */
+    private record Found(BrowseResponse.Builder response, long savedAt, boolean hasMore, Cursor last) {
+        Found(BrowseResponse.Builder response, long savedAt, boolean hasMore) {
+            this(response, savedAt, hasMore, null);
+        }
+
+        Found withLast(Optional<Cursor> last) {
+            return new Found(response, savedAt, hasMore, last.orElse(new Cursor(0, 0)));
+        }
+
+        /** Makes the JSON answer. The message goes in encrypted, as base64. */
+        ApiResponse answer(byte[] browserKey) {
+            ObjectNode json = ApiResponse.object()
+                    .put("response", Base64.getEncoder().encodeToString(FrameCipher.sealSaved(browserKey, response.build().toByteArray())))
+                    .put("savedAt", savedAt).put("hasMore", hasMore);
+            return ApiResponse.of(last == null ? json : json.put("lastId", last.id()).put("lastTimestamp", last.timestamp()));
+        }
+    }
 
     private final BrowseGrantRegistry grants;
     private final SavedDataStore saved;
@@ -57,17 +84,18 @@ final class SavedDataApi {
     }
 
     /**
-     * Answers with one saved list, or with a page of messages or notifications, and logs what was looked at. The field
+     * Answers with one saved list, or with a page of messages, calls or notifications, and logs what was looked at. The field
      * {@code type} chooses. {@code beforeTimestamp} and {@code beforeId} ask for older entries.
      */
     private CompletableFuture<ApiResponse> read(ApiRequest request) {
-        String deviceId = grant(request).deviceId();
+        Grant grant = grant(request);
+        String deviceId = grant.deviceId();
         String id = request.text("browseSessionId", ApiRequest.MAX_NAME);
         String type = request.text("type", ApiRequest.MAX_NAME);
         Cursor before = request.body().hasNonNull("beforeId")
                 ? new Cursor(request.body().path("beforeTimestamp").asLong(), request.body().path("beforeId").asLong())
                 : Cursor.NEWEST;
-        return switch (type) {
+        CompletableFuture<Found> found = switch (type) {
             case "folder" -> {
                 String path = request.body().path("path").asText("");
                 if (path.length() > BrowseApi.MAX_PATH) throw new ApiException(400, "\"path\" is too long.");
@@ -75,22 +103,30 @@ final class SavedDataApi {
             }
             case "contacts" -> list(id, "contacts", deviceId, SavedDataStore.CONTACTS, "");
             case "conversations" -> list(id, "messages", deviceId, SavedDataStore.CONVERSATIONS, "")
-                    .thenCombine(saved.lastMessage(deviceId), SavedDataApi::withLast);
+                    .thenCombine(saved.lastMessage(deviceId), Found::withLast);
             case "messages" -> {
                 grants.logAccess(id, "messages");
                 yield saved.messages(deviceId, request.body().path("conversationId").asLong(), before, PAGE + 1)
-                        .thenApply(found -> answer(BrowseResponse.newBuilder().setMessages(MessageList.newBuilder()
-                                .addAllMessages(page(found)).setHasMore(found.size() > PAGE)), 0));
+                        .thenApply(messages -> new Found(BrowseResponse.newBuilder().setMessages(MessageList.newBuilder()
+                                .addAllMessages(page(messages)).setHasMore(messages.size() > PAGE)), 0, messages.size() > PAGE));
+            }
+            case "calls" -> {
+                grants.logAccess(id, "calls");
+                yield saved.calls(deviceId, before, PAGE + 1)
+                        .thenApply(calls -> new Found(BrowseResponse.newBuilder().setCalls(CallList.newBuilder()
+                                .addAllCalls(page(calls))), 0, calls.size() > PAGE))
+                        .thenCombine(saved.lastCall(deviceId), Found::withLast);
             }
             case "notifications" -> {
                 grants.logAccess(id, "notifications");
                 yield saved.notifications(deviceId, before, PAGE + 1)
-                        .thenApply(found -> answer(BrowseResponse.newBuilder().setNotifications(
-                                NotificationList.newBuilder().addAllNotifications(page(found))), 0, found.size() > PAGE))
-                        .thenCombine(saved.lastNotification(deviceId), SavedDataApi::withLast);
+                        .thenApply(notes -> new Found(BrowseResponse.newBuilder().setNotifications(
+                                NotificationList.newBuilder().addAllNotifications(page(notes))), 0, notes.size() > PAGE))
+                        .thenCombine(saved.lastNotification(deviceId), Found::withLast);
             }
             default -> throw new ApiException(400, "\"type\" is not valid.");
         };
+        return found.thenApply(data -> data.answer(grant.browserKey()));
     }
 
     /** Deletes all that is saved of the phone and ends the browsing. */
@@ -114,11 +150,11 @@ final class SavedDataApi {
      * @param seen the kind of data for the log
      * @param kind the kind of list in {@link SavedDataStore}
      */
-    private CompletableFuture<ApiResponse> list(String id, String seen, String deviceId, String kind, String key) {
+    private CompletableFuture<Found> list(String id, String seen, String deviceId, String kind, String key) {
         grants.logAccess(id, seen);
         return saved.list(deviceId, kind, key).thenApply(found -> found
-                .map(list -> answer(response(kind, list), list.savedAt()))
-                .orElseGet(() -> answer(BrowseResponse.newBuilder(), 0)));
+                .map(list -> new Found(response(kind, list), list.savedAt(), false))
+                .orElseGet(() -> new Found(BrowseResponse.newBuilder(), 0, false)));
     }
 
     /** Puts a saved list into the message that the phone would send. */
@@ -138,27 +174,5 @@ final class SavedDataApi {
 
     private static <T> List<T> page(List<T> found) {
         return found.subList(0, Math.min(PAGE, found.size()));
-    }
-
-    private static ApiResponse answer(BrowseResponse.Builder response, long savedAt) {
-        return answer(response, savedAt, response.getMessages().getHasMore());
-    }
-
-    /**
-     * Makes the JSON answer. The message goes in as base64.
-     *
-     * @param savedAt in ms since 1970, or 0 if it does not apply
-     */
-    private static ApiResponse answer(BrowseResponse.Builder response, long savedAt, boolean hasMore) {
-        return ApiResponse.of(ApiResponse.object()
-                .put("response", Base64.getEncoder().encodeToString(response.build().toByteArray()))
-                .put("savedAt", savedAt).put("hasMore", hasMore));
-    }
-
-    /** Adds the last saved entry, from where the phone goes on. */
-    private static ApiResponse withLast(ApiResponse response, Optional<Cursor> last) {
-        ((ObjectNode) response.body()).put("lastId", last.map(Cursor::id).orElse(0L))
-                .put("lastTimestamp", last.map(Cursor::timestamp).orElse(0L));
-        return response;
     }
 }

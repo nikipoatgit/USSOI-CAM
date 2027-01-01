@@ -5,9 +5,9 @@ plugins {
     alias(libs.plugins.protobuf)
 }
 
-// Messages, notifications and contacts for an admin. Off: this app does not have them, neither their switches nor their
-// permissions. The code stays as the reference for an app of its own. The website has the same switch in core/features.js.
-val personalData = false
+// Messages (SMS), calls, notifications and contacts for an admin. If false, the app has neither their switches nor their
+// permissions. The website has the same switch in core/features.js; change both together.
+val personalData = true
 
 // Only the version numbers are shared with the other parts, see proto/README.md.
 val versions = Properties().apply {

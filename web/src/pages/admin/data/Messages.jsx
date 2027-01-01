@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { mergeNewestFirst, participantName, syncMessages } from '../../../core/browseUtils.js'
+import { mergeNewestFirst, participantName, syncNew } from '../../../core/browseUtils.js'
 import { dateTime } from '../../../core/format.js'
 import { Button, ErrorText } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
@@ -17,7 +17,7 @@ const titleOf = ({ participants }) => participants.map(participantName).join(', 
  * the phone. The tab exists only with PERSONAL_DATA.
  *
  * @param {object} props
- * @param {{browseSessionId: string, live: ?object}} props.data the visit, and the connection to the phone if there is
+ * @param {{visit: object, live: ?object}} props.data the visit, and the connection to the phone if there is
  *   one
  */
 export default function Messages({ data }) {
@@ -64,19 +64,19 @@ export default function Messages({ data }) {
 /**
  * Lets the server save the messages that are new on the phone. It runs once for each `round`, so again on Reload.
  *
- * @param {{browseSessionId: string, live: ?object}} data
+ * @param {{visit: object, live: ?object}} data
  * @param {number} round
  * @returns {{running: boolean, count: number, error: ?string}} `count` grows with each part that is saved
  */
-function useSync({ browseSessionId, live }, round) {
+function useSync({ visit, live }, round) {
   const [state, setState] = useState({ running: false, count: 0, error: null })
   useEffect(() => {
     if (!live) return undefined
     let current = true
     const run = async () => {
       setState({ running: true, count: 0, error: null })
-      const { lastId, lastTimestamp } = await loadSavedData(browseSessionId, 'conversations')
-      await syncMessages(live, { lastId, lastTimestamp }, (count) => {
+      const { lastId, lastTimestamp } = await loadSavedData(visit, 'conversations')
+      await syncNew(live, 'syncMessages', { lastId, lastTimestamp }, (count) => {
         if (current) setState({ running: true, count, error: null })
         return current
       })
@@ -88,7 +88,7 @@ function useSync({ browseSessionId, live }, round) {
     return () => {
       current = false
     }
-  }, [browseSessionId, live, round])
+  }, [visit, live, round])
   return state
 }
 
@@ -96,7 +96,7 @@ function useSync({ browseSessionId, live }, round) {
  * The messages of one conversation, always from the server. They are read again when `count` changes, because more was
  * saved then.
  */
-function Conversation({ data: { browseSessionId }, conversation, count, onBack }) {
+function Conversation({ data: { visit }, conversation, count, onBack }) {
   const [messages, setMessages] = useState(null)
   const [hasMore, setHasMore] = useState(false)
   const [error, setError] = useState(null)
@@ -104,7 +104,7 @@ function Conversation({ data: { browseSessionId }, conversation, count, onBack }
 
   useEffect(() => {
     let current = true
-    loadSavedData(browseSessionId, 'messages', { conversationId }).then(
+    loadSavedData(visit, 'messages', { conversationId }).then(
       (page) => {
         if (!current) return
         // Older ones may have come after this page was read first, so it starts again with the newest.
@@ -117,10 +117,10 @@ function Conversation({ data: { browseSessionId }, conversation, count, onBack }
     return () => {
       current = false
     }
-  }, [browseSessionId, conversationId, count])
+  }, [visit, conversationId, count])
   const showOlder = async () => {
     try {
-      const page = await loadSavedData(browseSessionId, 'messages', { conversationId, ...olderThan(messages.at(-1)) })
+      const page = await loadSavedData(visit, 'messages', { conversationId, ...olderThan(messages.at(-1)) })
       setMessages((known) => mergeNewestFirst(known, page.entries))
       setHasMore(page.hasMore)
       setError(null)

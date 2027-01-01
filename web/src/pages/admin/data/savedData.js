@@ -8,19 +8,19 @@ const asking = new Map()
  * Reads what the ground station saved from a phone. Parts of the page that ask for the same at the same moment share
  * one answer; a later call always asks again.
  *
- * @param {string} browseSessionId id of the visit
- * @param {('folder'|'contacts'|'conversations'|'messages'|'notifications')} type
+ * @param {{{browseSessionId: string, key: Uint8Array}}} visit its id, and the key that opens the answers
+ * @param {('folder'|'contacts'|'conversations'|'messages'|'calls'|'notifications')} type
  * @param {object} [args] `path` of a folder, `conversationId` of messages, and `olderThan(...)` for the next page
  * @returns {Promise<object>} `{ entries, fingerprint, savedAt, hasMore, lastId, lastTimestamp }`. `savedAt` is 0 if
  *   nothing was saved. `hasMore` means there are older entries. `lastId` and `lastTimestamp` (bigint) belong to the
  *   newest saved entry.
  * @throws {ApiError} with text for the admin
  */
-export function loadSavedData(browseSessionId, type, args) {
+export function loadSavedData({ browseSessionId, key: visitKey }, type, args) {
   const body = { browseSessionId, type, ...args }
   const key = JSON.stringify(body)
   if (!asking.has(key)) {
-    asking.set(key, api('/api/admin/browse/saved-data', body).then(parseSavedData))
+    asking.set(key, api('/api/admin/browse/saved-data', body).then((answer) => parseSavedData(answer, visitKey)))
     queueMicrotask(() => asking.delete(key))
   }
   return asking.get(key)

@@ -34,7 +34,8 @@ Load a part of a page later with `lazyPart` from `src/ui/lazyPart.js`, never wit
 | `src/core/locationTrack.js` | The way of a phone from saved locations: rests, gaps, speeds and their colours, lines for the map, playing |
 | `src/core/MessageSocket.js` | A socket beside the control socket, used once: open, send, one reason for its end |
 | `src/core/ShellClient.js` | The browser end of a remote shell |
-| `src/core/BrowseClient.js` | Files, messages, notifications and contacts of a phone: requests matched by id, access, live notifications. It keeps no data |
+| `src/core/BrowseClient.js` | Files, messages, calls, notifications and contacts of a phone: requests matched by id, access, live notifications. It keeps no data |
+| `src/core/FrameCipher.js` | Encrypts that socket and opens saved answers, with a key for each visit |
 | `src/core/browseUtils.js` | Pure parts of that page: reading what the server saved, joining it with what is new, sorting, the way to a folder, menu keys, search, why something is off |
 | `src/core/roomAccess.js` | Which rooms a user may enter: the admin's choice as request fields, and in words |
 | `src/core/errors.js` | Plain-language errors, including why there is no UDP path |
@@ -46,8 +47,8 @@ Load a part of a page later with `lazyPart` from `src/ui/lazyPart.js`, never wit
 | `src/pages/` | `LoginPage`, `HomePage`, `device/`, `admin/` |
 | `src/pages/admin/` | Tabs Users (with the rooms each may enter; admins have all), Phones, Connections, Settings (log telemetry, days to keep, TURN servers). `Logs.jsx` opens from a phone: `Readings` draws with `Graph.jsx`, `Map history` is `MapHistory.jsx` with `PathMap.jsx`, loaded only when opened. `useLocationTrack.js` loads the way in parts and then asks every 2 s for what is new, which is also how it is live. `Shell.jsx` asks for the password, then loads `Terminal.jsx` with xterm.js only when needed |
 | `src/pages/admin/Notifications.jsx` | The bell of the admin page: a newer server, if there is one |
-| `src/core/features.js` | `PERSONAL_DATA`: messages, notifications and contacts, off. Keep their code |
-| `src/pages/admin/data/` | "Files" of a phone, or "Data" with `PERSONAL_DATA`, which also adds the other tabs. `DeviceData.jsx` asks for the password, then loads `BrowseSession.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu. Each tab shows what the server saved first (`savedData.js`, `useBrowseList.js`), then what the phone has new; without the phone, or with its switch off, only what is saved |
+| `src/core/features.js` | `PERSONAL_DATA`: messages, calls, notifications and contacts, on. The app has the same switch |
+| `src/pages/admin/data/` | "Data" of a phone. Without `PERSONAL_DATA` it is called "Files" and has no other tabs. `DeviceData.jsx` asks for the password, then loads `BrowseSession.jsx` with its tabs. `RowMenu` is the menu of a right click; the Download button of a row does the same, also where a long press opens no menu. Each tab shows what the server saved first (`savedData.js`, `useBrowseList.js`), then what the phone has new; without the phone, or with its switch off, only what is saved |
 | `src/pages/device/Panel.jsx` | The side panel and its tabs: Settings, Recording (only with several cameras), Network (TURN servers of the stream), Details, Tunnels (with the path of the bytes to the server, only if phone and server can choose, and for admins the TCP and UDP port for programs), Log, Map |
 | `src/pages/device/useVideoChoices.js` | The operator's settings fitted to the phone; camera, view and bitrate apply at once while live. `several` is null for a phone or mode with one camera, and then nothing of the next two rows is drawn |
 | `src/pages/device/CameraOverlay.jsx`, `CameraTiles.jsx`, `ViewControls.jsx` | Over the picture: arrows and name, or the tiles that change places by dragging or selecting. Below it: Slide, Grid and the Layout menu |

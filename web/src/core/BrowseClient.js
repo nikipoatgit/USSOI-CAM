@@ -1,14 +1,15 @@
 import { BrowseMessageSchema } from '../gen/ussoi/v1/ussoi_pb.js'
 import { entriesOf } from './browseUtils.js'
 import { fromProtoError } from './errors.js'
+import { FrameCipher } from './FrameCipher.js'
 import { MessageSocket } from './MessageSocket.js'
 
 /** The phone answers one request after the other, so this counts from its last sign of life. */
 const SILENCE_LIMIT_MS = 30_000
 
 /**
- * The browser end of a look at files, messages, notifications and contacts, used once. The snapshot
- * for useSyncExternalStore is what the phone allows, or null until it has said so.
+ * The browser end of a look at files, messages, calls, notifications and contacts, used once. The
+ * snapshot for useSyncExternalStore is what the phone allows, or null until it has said so.
  */
 export class BrowseClient {
   #socket
@@ -25,14 +26,16 @@ export class BrowseClient {
    * Opens the socket at once.
    * @param {object} options
    * @param {string} options.url address of the browse socket, with its `browseSessionId`
+   * @param {Uint8Array} options.key the key of the visit. It may be used for one client only
    * @param {(text: string) => void} options.onEnd called once with why the connection ended, unless close() was called
    * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
    */
-  constructor({ url, onEnd, createSocket }) {
+  constructor({ url, key, onEnd, createSocket }) {
     this.#onEnd = onEnd
     this.#socket = new MessageSocket({
       url,
       schema: BrowseMessageSchema,
+      cipher: new FrameCipher(key),
       createSocket,
       onMessage: (payload) => this.#receive(payload),
       onEnd: (text) => {

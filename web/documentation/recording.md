@@ -51,7 +51,7 @@ Here the USB camera was unplugged and came back at 15:32. A camera that you star
 
 Recordings from version 3.0.0 stay where they are, directly in `videos`.
 
-Copy them from the phone, or let an admin download them under [Files](../../server/documentation/shell-and-files.md#files).
+Copy them from the phone, or let an admin download them under [Data](../../server/documentation/shell-and-files.md#files-messages-calls-notifications-and-contacts).
 
 ## If it fails
 

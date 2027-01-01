@@ -32,13 +32,13 @@ function save(downloadId) {
  * list of storages offers no download.
  *
  * @param {object} props
- * @param {{browseSessionId: string, live: ?object}} props.data the visit, and the connection to the phone if there is
+ * @param {{visit: object, live: ?object}} props.data the visit, and the connection to the phone if there is
  *   one
  */
 export default function Files({ data }) {
   const [trail, setTrail] = useState([STORAGES])
   const { path } = trail.at(-1)
-  const { browseSessionId, live } = data
+  const { visit, live } = data
   const { entries, error, savedAt, reload } = useBrowseList(data, 'folder', 'listFolder', path)
   const sorted = useMemo(() => entries && sortEntries(entries), [entries])
   const [menu, setMenu] = useState(null)
@@ -55,7 +55,7 @@ export default function Files({ data }) {
     setFailed(null)
     setAsking(entry.name)
     try {
-      save((await api('/api/admin/browse/start-download', { browseSessionId, path: entry.path })).downloadId)
+      save((await api('/api/admin/browse/start-download', { browseSessionId: visit.browseSessionId, path: entry.path })).downloadId)
     } catch (failure) {
       setFailed(`"${entry.name}" was not downloaded. ${failure.message}`)
     } finally {

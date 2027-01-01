@@ -1,5 +1,6 @@
 package ussoi;
 
+import ussoi.auth.TestFrames;
 import ussoi.v1.Envelope;
 
 import java.io.ByteArrayOutputStream;
@@ -23,6 +24,8 @@ final class TestSocket implements WebSocket.Listener {
     /** Everything that came, also what await skipped. */
     private final ByteArrayOutputStream all = new ByteArrayOutputStream();
     private WebSocket socket;
+    /** Encrypts what this side sends and opens what it gets, or {@code null}. */
+    private TestFrames frames;
 
     static TestSocket open(HttpClient client, String uri, String... headers) {
         TestSocket test = new TestSocket();
@@ -57,18 +60,27 @@ final class TestSocket implements WebSocket.Listener {
         closeCode.completeExceptionally(error);
     }
 
+    TestSocket with(TestFrames frames) {
+        this.frames = frames;
+        return this;
+    }
+
     void send(Envelope.Builder envelope) {
         sendBytes(envelope.setProtocolVersion(Version.PROTOCOL).build().toByteArray());
     }
 
     void sendBytes(byte[] bytes) {
-        socket.sendBinary(ByteBuffer.wrap(bytes), true).join();
+        try {
+            socket.sendBinary(ByteBuffer.wrap(frames == null ? bytes : frames.seal(bytes)), true).join();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     byte[] nextBytes() throws Exception {
         byte[] bytes = messages.poll(5, TimeUnit.SECONDS);
         if (bytes == null) throw new AssertionError("no message within 5 s");
-        return bytes;
+        return frames == null ? bytes : frames.open(bytes);
     }
 
     /** Skips messages until one matches. */

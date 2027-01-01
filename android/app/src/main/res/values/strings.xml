@@ -67,6 +67,9 @@
     <string name="share_messages">Messages</string>
     <string name="share_messages_need">Access to SMS</string>
     <string name="share_messages_why">Without it the admin sees no messages.</string>
+    <string name="share_calls">Calls</string>
+    <string name="share_calls_need">Access to the call log</string>
+    <string name="share_calls_why">Without it the admin sees no calls.</string>
     <string name="share_notifications">Notifications</string>
     <string name="share_notifications_need">Notification access</string>
     <string name="share_notifications_why">Choose USSOI in the list. Without it the admin sees no notifications.</string>

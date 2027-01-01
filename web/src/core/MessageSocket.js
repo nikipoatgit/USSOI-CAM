@@ -7,6 +7,7 @@ import { CloseCode } from './ControlClient.js'
  */
 export class MessageSocket {
   #schema
+  #cipher
   #socket
   #onEnd
   #over = false
@@ -17,13 +18,15 @@ export class MessageSocket {
    * @param {object} options
    * @param {string} options.url
    * @param {object} options.schema the protobuf schema of every message. It has one oneof, named `payload`
+   * @param {import('./FrameCipher.js').FrameCipher} [options.cipher] encrypts both ways
    * @param {() => void} [options.onOpen]
    * @param {(payload: {case: string, value: *}) => void} options.onMessage
    * @param {(text: string) => void} options.onEnd
    * @param {(url: string) => WebSocket} [options.createSocket] replaces the real socket in tests
    */
-  constructor({ url, schema, onOpen, onMessage, onEnd, createSocket = (u) => new WebSocket(u) }) {
+  constructor({ url, schema, cipher, onOpen, onMessage, onEnd, createSocket = (u) => new WebSocket(u) }) {
     this.#schema = schema
+    this.#cipher = cipher
     this.#onEnd = onEnd
     this.#socket = createSocket(url)
     this.#socket.binaryType = 'arraybuffer'
@@ -32,7 +35,16 @@ export class MessageSocket {
       onOpen?.()
     }
     this.#socket.onmessage = (event) => {
-      if (!this.#over) onMessage(fromBinary(schema, new Uint8Array(event.data)).payload)
+      if (this.#over) return
+      let bytes = new Uint8Array(event.data)
+      try {
+        if (cipher) bytes = cipher.open(bytes)
+      } catch {
+        this.end('A message could not be decrypted. Open it again.')
+        this.#socket.close()
+        return
+      }
+      onMessage(fromBinary(schema, bytes).payload)
     }
     this.#socket.onclose = (event) =>
       this.end(event.code === CloseCode.SIGNED_OUT ? 'Your session has ended. Sign in again.' : event.reason || 'The connection was lost.')
@@ -45,7 +57,8 @@ export class MessageSocket {
    */
   send(payloadCase, value) {
     if (this.#over) return
-    const message = toBinary(this.#schema, create(this.#schema, { payload: { case: payloadCase, value } }))
+    const plain = toBinary(this.#schema, create(this.#schema, { payload: { case: payloadCase, value } }))
+    const message = this.#cipher ? this.#cipher.seal(plain) : plain
     if (this.#socket.readyState === 0) this.#waiting.push(message)
     else this.#socket.send(message)
   }

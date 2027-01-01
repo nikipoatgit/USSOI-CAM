@@ -1,5 +1,6 @@
 package ussoi.api;
 
+import ussoi.auth.FrameCipher;
 import ussoi.auth.Role;
 import ussoi.auth.Tokens;
 import ussoi.browse.BrowseGrantRegistry;
@@ -14,14 +15,14 @@ import ussoi.http.ApiRequest;
 import ussoi.http.ApiResponse;
 import ussoi.http.Routes;
 import ussoi.relay.RelayRegistry;
-import ussoi.v1.OpenBrowseSession;
 import ussoi.v1.OpenDownload;
 import ussoi.v1.Request;
 
+import java.util.Base64;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Opens the files, messages, notifications and contacts of a phone, and starts downloads. For admins only.
+ * Opens the files, messages, calls, notifications and contacts of a phone, and starts downloads. For admins only.
  * It only prepares: the browser and the phone then open sockets with the id from the answer, see proto/README.md.
  * Reading what is saved is in {@link SavedDataApi}.
  */
@@ -59,21 +60,32 @@ public final class BrowseApi {
 
     /**
      * Checks the password and asks the phone to open the browsing. Without the phone the answer has a problem beside
-     * the id, which then is good for what is saved.
+     * the id, which then is good for what is saved. The browser sends the key for all that it gets.
      */
     private CompletableFuture<ApiResponse> open(ApiRequest request) {
+        byte[] browserKey = key(request);
         return check.verifyAndFindPhone(request, "the data of a phone").thenCompose(device -> {
             String id = Tokens.random(24);
-            grants.open(id, device.deviceId(), request.session());
-            Request command = Request.newBuilder()
-                    .setOpenBrowseSession(OpenBrowseSession.newBuilder().setBrowseSessionId(id)).build();
-            return devices.session(device).sendRequest(command, request.session().userId(),
-                    () -> browseSessions.open(id, device.deviceId(), request.session())).thenApply(problem -> {
+            grants.open(id, device.deviceId(), request.session(), browserKey);
+            return devices.session(device).openBrowseSession(id, request.session().userId(), phoneKey -> {
+                grants.usePhoneKey(id, phoneKey);
+                browseSessions.open(id, device.deviceId(), request.session());
+            }).thenApply(problem -> {
                 if (problem.isPresent()) browseSessions.cancel(id);
                 return ApiResponse.of(ApiResponse.object().put("browseSessionId", id)
                         .put("unavailableReason", problem.orElse(null)));
             });
         });
+    }
+
+    private static byte[] key(ApiRequest request) {
+        try {
+            byte[] key = Base64.getDecoder().decode(request.body().path("key").asText());
+            if (key.length == FrameCipher.KEY_BYTES) return key;
+        } catch (IllegalArgumentException e) {
+            // the same answer as for a wrong length
+        }
+        throw new ApiException(400, "This page is out of date. Reload it.");
     }
 
     /**

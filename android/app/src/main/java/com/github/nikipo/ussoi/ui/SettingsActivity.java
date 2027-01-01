@@ -104,6 +104,8 @@ public final class SettingsActivity extends AppCompatActivity {
         addShare(Settings.Shared.FILES, R.string.share_files, R.string.all_files, R.string.share_files_why, this::askForAllFiles);
         addShare(Settings.Shared.MESSAGES, R.string.share_messages, R.string.share_messages_need, R.string.share_messages_why,
                 () -> permissions.launch(new String[]{Manifest.permission.READ_SMS}));
+        addShare(Settings.Shared.CALLS, R.string.share_calls, R.string.share_calls_need, R.string.share_calls_why,
+                () -> permissions.launch(new String[]{Manifest.permission.READ_CALL_LOG}));
         addShare(Settings.Shared.NOTIFICATIONS, R.string.share_notifications, R.string.share_notifications_need,
                 R.string.share_notifications_why, this::askForNotificationAccess);
         addShare(Settings.Shared.CONTACTS, R.string.share_contacts, R.string.share_contacts_need, R.string.share_contacts_why,
@@ -297,7 +299,8 @@ public final class SettingsActivity extends AppCompatActivity {
             }
             showShares();
             // The other two open a screen of Android, which should not come as a surprise.
-            boolean isQuestion = what == Settings.Shared.MESSAGES || what == Settings.Shared.CONTACTS;
+            boolean isQuestion = what == Settings.Shared.MESSAGES || what == Settings.Shared.CALLS
+                    || what == Settings.Shared.CONTACTS;
             if (on && isQuestion && !Permissions.has(this, what)) ask.run();
         });
         row.need.title.setText(need);
@@ -314,7 +317,8 @@ public final class SettingsActivity extends AppCompatActivity {
         }
         // From Android 13 on, apps that do not come from a store need this first.
         boolean mayBeRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && (isMissing(Settings.Shared.MESSAGES) || isMissing(Settings.Shared.NOTIFICATIONS));
+                && (isMissing(Settings.Shared.MESSAGES) || isMissing(Settings.Shared.CALLS)
+                || isMissing(Settings.Shared.NOTIFICATIONS));
         view.restricted.getRoot().setVisibility(mayBeRestricted ? View.VISIBLE : View.GONE);
     }
 

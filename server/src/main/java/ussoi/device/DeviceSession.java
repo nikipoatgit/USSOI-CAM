@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
 import ussoi.TextUtils;
 import ussoi.Version;
+import ussoi.auth.FrameCipher;
 import ussoi.auth.Role;
 import ussoi.auth.SealedBox;
 import ussoi.auth.Tokens;
@@ -24,6 +25,7 @@ import ussoi.v1.Envelope;
 import ussoi.v1.Error;
 import ussoi.v1.ErrorCode;
 import ussoi.v1.GetDeviceInfo;
+import ussoi.v1.OpenBrowseSession;
 import ussoi.v1.PeerDisconnected;
 import ussoi.v1.Request;
 import ussoi.v1.Response;
@@ -44,6 +46,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * One phone and the browsers that watch it. It passes messages between them, checks what each may do, and keeps the
@@ -363,14 +366,53 @@ public final class DeviceSession {
      *     answered within the time of {@link #REQUEST_TIMEOUT_S}
      */
     public CompletableFuture<Optional<String>> sendRequest(Request request, String userId, Runnable register) {
+        return send(() -> {
+            register.run();
+            return request;
+        }, userId);
+    }
+
+    /**
+     * Asks the phone to let an admin look at its data, with a new key that only this phone can read. The same rules as
+     * for {@link #sendRequest}.
+     *
+     * @param register gets the key, or {@code null} for an app that does not encrypt
+     */
+    public CompletableFuture<Optional<String>> openBrowseSession(String id, String userId, Consumer<byte[]> register) {
+        return send(() -> {
+            OpenBrowseSession.Builder open = OpenBrowseSession.newBuilder().setBrowseSessionId(id);
+            byte[] key = null;
+            if (phoneKey == null) throw new GeneralSecurityException("no hello yet");
+            if (hello.getEncryptedBrowse()) {
+                key = FrameCipher.newKey();
+                open.setSealedKey(ByteString.copyFrom(SealedBox.seal(phoneKey.toByteArray(), "browse for phone " + id, key)));
+            }
+            register.accept(key);
+            return Request.newBuilder().setOpenBrowseSession(open).build();
+        }, userId);
+    }
+
+    /** Makes a request of the server itself. Called on the event loop, only while the phone is connected. */
+    private interface OwnRequest {
+        /** @throws GeneralSecurityException if the key of the phone is not usable */
+        Request make() throws GeneralSecurityException;
+    }
+
+    private CompletableFuture<Optional<String>> send(OwnRequest own, String userId) {
         CompletableFuture<Optional<String>> answer = new CompletableFuture<>();
-        String command = commandName(request);
         loop.execute(() -> {
             if (phone == null) {
                 answer.complete(Optional.of("The phone is offline."));
                 return;
             }
-            register.run();
+            Request request;
+            try {
+                request = own.make();
+            } catch (GeneralSecurityException e) {
+                answer.complete(Optional.of("The phone sent no usable key. Restart the app on the phone."));
+                return;
+            }
+            String command = commandName(request);
             String rid = "server-" + Tokens.random(6);
             asked.put(rid, answer);
             log.info("{}: {} user={} rid={}", deviceId, command, userId, rid);

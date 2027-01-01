@@ -60,6 +60,6 @@ Then:
 |---|---|
 | viewer | See phones, telemetry and events. No video |
 | operator | Also stream, record and open tunnels |
-| admin | Also manage rooms, users, devices and TURN servers, choose which rooms each user may enter, take over a stream, open a shell on a phone, and see its files |
+| admin | Also manage rooms, users, devices and TURN servers, choose which rooms each user may enter, take over a stream, open a shell on a phone, and see its files, messages, calls, notifications and contacts |
 
 One operator at a time can stream from a phone.

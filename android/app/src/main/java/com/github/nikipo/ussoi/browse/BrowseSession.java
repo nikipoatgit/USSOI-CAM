@@ -7,6 +7,7 @@ import com.github.nikipo.ussoi.network.ServerSocket;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -66,6 +67,8 @@ final class BrowseSession {
 
     private final Function<ServerSocket.Listener, ServerSocket> connector;
     private final Listener listener;
+    /** Null for a server that does not encrypt. */
+    private final FrameCipher cipher;
     private final BlockingQueue<Job> jobs = new LinkedBlockingQueue<>();
     private final AtomicInteger waitingRequests = new AtomicInteger();
     /** The empty job wakes the thread, so that it sees the end. */
@@ -80,11 +83,13 @@ final class BrowseSession {
 
     /**
      * @param access    what is allowed at the start; {@link #setAccess} changes it
+     * @param cipher    encrypts this session, or null for a server that cannot; then only files may be allowed
      * @param connector opens the socket and gives it the listener
      */
-    BrowseSession(SourceFactory sources, BrowseAccess access, Function<ServerSocket.Listener, ServerSocket> connector,
+    BrowseSession(SourceFactory sources, BrowseAccess access, FrameCipher cipher, Function<ServerSocket.Listener, ServerSocket> connector,
               Listener listener) {
         this.access = access;
+        this.cipher = cipher;
         this.connector = connector;
         this.listener = listener;
         source = sources.create(notification -> add(() -> {
@@ -138,14 +143,14 @@ final class BrowseSession {
         else jobs.add(job);
     }
 
-    /** Takes a request from the socket, on its thread. A message that cannot be parsed ends the session. */
+    /** Takes a request from the socket, on its thread. A message that cannot be read ends the session. */
     private void onMessage(ByteString bytes) {
         BrowseRequest request;
         try {
-            BrowseMessage message = BrowseMessage.parseFrom(bytes.toByteArray());
+            BrowseMessage message = BrowseMessage.parseFrom(cipher == null ? bytes.toByteArray() : cipher.open(bytes));
             if (!message.hasRequest()) return;
             request = message.getRequest();
-        } catch (InvalidProtocolBufferException e) {
+        } catch (InvalidProtocolBufferException | GeneralSecurityException e) {
             socket.end();
             return;
         }
@@ -195,6 +200,8 @@ final class BrowseSession {
             case LIST_CONVERSATIONS:
             case SYNC_MESSAGES:
                 return refusal(access.getMessages(), "Messages");
+            case SYNC_CALLS:
+                return refusal(access.getCalls(), "Calls");
             case LIST_NOTIFICATIONS:
                 return refusal(access.getNotifications(), "Notifications");
             case LIST_CONTACTS:
@@ -233,7 +240,8 @@ final class BrowseSession {
 
     /** Waits while the network is busy. */
     private void send(BrowseMessage.Builder message) throws IOException, InterruptedException {
-        socket.send(ByteString.of(message.build().toByteArray()), MAX_QUEUED);
+        byte[] bytes = message.build().toByteArray();
+        socket.send(cipher == null ? ByteString.of(bytes) : cipher.seal(bytes), MAX_QUEUED);
     }
 
     /** Sends the responses to one request with its id. */

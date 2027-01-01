@@ -53,7 +53,7 @@ Generated code: `android/` and `server/` generate at build time. `web/` commits 
 | `/ws/admin/shell?shellId=` | browser | session cookie of the admin login that opened the shell | the same |
 | `/ws/device/browse?browseSessionId=` | phone | Bearer | binary frames, one `BrowseMessage` each, at most 256 KB |
 | `/ws/admin/browse?browseSessionId=` | browser | session cookie of the admin login that opened it | the same, at most 32 KB from a browser |
-| `/ws/device/download?downloadId=` | phone | Bearer | one `DownloadHeader`, then raw bytes, see "Files, messages, notifications and contacts" |
+| `/ws/device/download?downloadId=` | phone | Bearer | one `DownloadHeader`, then raw bytes, see "Files, messages, calls, notifications and contacts" |
 
 No video passes through the server. Query parameters may come in any order.
 
@@ -255,39 +255,58 @@ An admin can run commands on a phone whose user has turned on *Allow remote shel
 - The server logs the lines typed, not the output. It sees keys only, so lines finished with Tab or taken from the history are marked as incomplete. **A password typed into the shell is logged too.**
 - On plain HTTP the content can be read and changed on the way. Use HTTPS outside a trusted network.
 
-## Files, messages, notifications and contacts
+## Files, messages, calls, notifications and contacts
 
-The apps of this repository are built with files only: messages, notifications and contacts are always `STATE_OFF`, and the website does not show them. The contract and the server still have them.
+The app and the website can be built with files only, as 3.0.0 was. In such an app the others are always `STATE_OFF`, and calls are unspecified in an app that is too old for them.
 
-An admin can look at these on a phone and download files and folders. Nothing can be changed, sent or deleted. The user of the phone allows each of the four with its own switch in the app; all are off by default.
+An admin can look at these on a phone and download files and folders. Nothing can be changed, sent or deleted. The user of the phone allows each of the five with its own switch in the app; all are off by default.
 
 **Opening**
 
-1. The browser calls `/api/admin/browse/open` with `{deviceId, password}`, always sealed, for the reason given under "Remote shell". The password is asked once and holds until the page is closed. An id is also good for `/api/admin/browse/saved-data` as long as the login lasts.
+1. The browser calls `/api/admin/browse/open` with `{deviceId, password, key}`, always sealed, for the reason given under "Remote shell". `key` is explained under "Encrypted browsing". The password is asked once and holds until the page is closed. An id is also good for `/api/admin/browse/saved-data` as long as the login lasts.
 2. The server sends `open_browse_session` with a new id to the phone. Only the server sends it; from a browser it gets `FORBIDDEN`, and so does `open_download`.
-3. The phone refuses with `ANDROID_PERMISSION` if all four switches are off. Otherwise it opens `/ws/device/browse` and only then answers `Ok`. The call returns `{browseSessionId, unavailableReason}`. If the phone is offline or refused, `unavailableReason` says why, and the id is good only for what is saved.
+3. The phone refuses with `ANDROID_PERMISSION` if all five switches are off. Otherwise it opens `/ws/device/browse` and only then answers `Ok`. The call returns `{browseSessionId, unavailableReason}`. If the phone is offline or refused, `unavailableReason` says why, and the id is good only for what is saved.
 4. The browser opens `/ws/admin/browse`. Both sockets must be there within 20 s of the request.
 
 - The phone's first message is `access`, which it sends again whenever a switch or an Android permission changes. A request for something not `READY` gets an error `ANDROID_PERMISSION`.
 - The phone answers requests one after the other. Long lists come in several responses, each with at most 200 entries, the last one marked `is_last`. A new `list_folder` ends an older one that is still running, whose last response then has no entries. At most 16 requests may wait; more get `BUSY`.
 - An id works once, for one phone and one login. One at a time per phone: a new one ends the old with `4409`.
 - It ends when either socket closes, the login ends, or the phone loses its control connection.
-- The server logs who opened it, the first time each of the four is looked at, and every download with its path.
+- The server logs who opened it, the first time each of the five is looked at, and every download with its path.
 
 **What there is**
 
 - Files: the shared storage and SD cards, never the app's own data. The phone checks the real path, after links, for lists and downloads.
 - Messages: SMS. MMS and chat messages (RCS) are not included.
+- Calls: the call log, without recordings. Android keeps only the newest, often 500; the server keeps all it has seen. The number is empty if the caller hides it.
 - Notifications: those showing now and the last 2,000 since the switch was turned on, kept on the phone and deleted when it is turned off. After `list_notifications` new and changed ones follow by themselves. Those of this app, ongoing ones and group summaries are left out.
 - Contacts: names, numbers and e-mail addresses.
 
 **What is saved**
 
-The server reads the answers of the phone on their way to the browser and saves them: folder lists, contacts and conversations as they were last, and every message and notification, also those later deleted on the phone. The phone sends nothing by itself while nobody looks. The browser shows what is saved first and then asks the phone for the rest:
+The server reads the answers of the phone on their way to the browser and saves them: folder lists, contacts and conversations as they were last, and every message, call and notification, also those later deleted on the phone. The phone sends nothing by itself while nobody looks. The browser shows what is saved first and then asks the phone for the rest:
 
 - Folders, contacts, conversations: the request carries `known_fingerprint`, the fingerprint of the saved list. If it still fits, the phone answers `unchanged` without the list. Only a finished list has a fingerprint, and only such a list is saved.
-- Messages: `sync_messages` gives up to 500 after the last saved one, oldest first; while `has_more` is set the browser asks again. If that message is no longer on the phone, later ones are found by date, because some phones use an id again. The server therefore keeps messages apart by id and time.
+- Messages: `sync_messages` gives up to 500 after the last saved one, oldest first; while `has_more` is set the browser asks again. If that message is no longer on the phone, later ones are found by date, because some phones use an id again. The server therefore keeps messages apart by id and time. Calls work the same way with `sync_calls`.
 - Notifications: `list_notifications` gives those after the last saved id. `active_ids` names all that are still on the phone; the server marks the others as dismissed.
+
+**Encrypted browsing**
+
+Every frame on `/ws/device/browse` and `/ws/admin/browse` is encrypted, also over HTTPS, so that nobody on the network can read messages, calls, notifications, contacts or folder lists on plain HTTP. Each side has a key of its own (32 random bytes) for one session. The server decrypts and encrypts again, because it saves what it passes on.
+
+| Side | Who makes the key | How it travels |
+|---|---|---|
+| browser | the browser | `key` in base64 inside the sealed `/api/admin/browse/open`, see "Encrypted passwords" |
+| phone | the server | `OpenBrowseSession.sealed_key`: a box as under "Encrypted TURN credentials", with the additional data `browse for phone ` followed by the session id |
+
+- A frame is the AES-256-GCM output with its 16 byte tag, and holds one `BrowseMessage`. There is no additional data.
+- The nonce (12 bytes) is not sent: one byte for the direction (1 to the server, 2 from the server), three zero bytes, then the number of the frame in that direction, from 0, in 8 bytes, big-endian. So a frame that is changed, left out, repeated or sent back does not open, and then the socket is closed.
+- `response` of `/api/admin/browse/saved-data` uses the key of the browser too: base64 of the nonce (3, then 11 random bytes), then the output with its tag.
+- A phone that can do this sets `DeviceHello.encrypted_browse`. Apps without it, such as 3.0.0, get no key and send files unencrypted. An app that gets no key, because the server is older, offers files only: everything else is `STATE_OFF`.
+- **Downloads are not encrypted** beyond HTTPS: the browser saves them itself. The paths of downloads and of saved folders are readable too.
+- `browse-frames-test.properties` holds frames that the tests of all three sides make and open.
+
+The limits are those under "Encrypted passwords": it protects from those who listen, not from someone who can change the page or swap the key of the server. The server itself can read everything.
 
 **Downloads**
 

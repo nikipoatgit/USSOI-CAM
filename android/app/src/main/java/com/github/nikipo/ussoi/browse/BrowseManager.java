@@ -9,6 +9,7 @@ import com.github.nikipo.ussoi.logging.AppLog;
 import com.github.nikipo.ussoi.network.ServerSocket;
 import com.github.nikipo.ussoi.storage.Settings;
 
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
@@ -22,13 +23,22 @@ import ussoi.v1.ErrorCode;
 import ussoi.v1.Response;
 
 /**
- * What an admin may look at, if the user of this phone allows it: files, messages, notifications and contacts. One
+ * What an admin may look at, if the user of this phone allows it: files, messages, calls, notifications and contacts. One
  * session at a time, and a few downloads, which go on without it. Control thread only.
  * {@code control.Session} creates one, and {@link RequestRouter} calls it for {@code open_browse_session} and
  * {@code open_download}. While anything is open it asks for the access again on every tick, so that a switch counts at
  * once.
  */
 public final class BrowseManager implements RequestRouter.BrowseHandler {
+
+    /** Opens the key of a session, which the server encrypted for this phone. */
+    public interface KeyOpener {
+        /**
+         * @param browseSessionId the session that the key must be for
+         * @throws GeneralSecurityException if it was made for another phone, connection or session
+         */
+        byte[] open(String browseSessionId, com.google.protobuf.ByteString sealedKey) throws GeneralSecurityException;
+    }
 
     /** Downloads at the same time. More are refused with {@code BUSY}. */
     static final int MAX_DOWNLOADS = 3;
@@ -37,6 +47,7 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
 
     private final Scheduler control;
     private final Supplier<BrowseAccess> access;
+    private final KeyOpener keys;
     private final BooleanSupplier slowLink;
     private final BrowseSession.SourceFactory sources;
     private final SharedFiles files;
@@ -46,6 +57,8 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
     private final List<DownloadSession> downloads = new ArrayList<>();
     /** The session, also while it opens, or {@code null}. */
     private BrowseSession current;
+    /** The current session is encrypted. Otherwise it gets only files. */
+    private boolean encrypted;
     /** The current session is connected. */
     private boolean sessionOpen;
     /** What {@link #onChange} was told last. */
@@ -54,26 +67,28 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
     private boolean ticking;
 
     /**
+     * @param keys            opens the key that comes with each session
      * @param slowLink        whether something more urgent waits for the network
      * @param browseSockets   opens the socket for a browse session id
      * @param downloadSockets opens the socket for a download id
      * @param onChange        {@link #isOpen} changed
      */
-    public BrowseManager(Context context, Settings settings, Scheduler control, BooleanSupplier slowLink,
+    public BrowseManager(Context context, Settings settings, Scheduler control, KeyOpener keys, BooleanSupplier slowLink,
                         BiFunction<String, ServerSocket.Listener, ServerSocket> browseSockets,
                         BiFunction<String, ServerSocket.Listener, ServerSocket> downloadSockets, Runnable onChange) {
-        this(control, () -> BrowseAccessReader.of(context, settings), slowLink, SharedFiles.of(context),
+        this(control, () -> BrowseAccessReader.of(context, settings), keys, slowLink, SharedFiles.of(context),
                 later -> new PhoneSource(context, settings, SharedFiles.of(context), later),
                 browseSockets, downloadSockets, onChange);
     }
 
     /** For tests, which have their own access and data. */
-    BrowseManager(Scheduler control, Supplier<BrowseAccess> access, BooleanSupplier slowLink, SharedFiles files,
+    BrowseManager(Scheduler control, Supplier<BrowseAccess> access, KeyOpener keys, BooleanSupplier slowLink, SharedFiles files,
                  BrowseSession.SourceFactory sources,
                  BiFunction<String, ServerSocket.Listener, ServerSocket> browseSockets,
                  BiFunction<String, ServerSocket.Listener, ServerSocket> downloadSockets, Runnable onChange) {
         this.control = control;
         this.access = access;
+        this.keys = keys;
         this.slowLink = slowLink;
         this.files = files;
         this.sources = sources;
@@ -83,20 +98,33 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
     }
 
     @Override
-    public void open(String browseSessionId, Consumer<Response> reply) {
-        BrowseAccess now = access.get();
-        if (isOff(now.getFiles()) && isOff(now.getMessages()) && isOff(now.getNotifications()) && isOff(now.getContacts())) {
+    public void open(String browseSessionId, com.google.protobuf.ByteString sealedKey, Consumer<Response> reply) {
+        FrameCipher cipher;
+        try {
+            cipher = sealedKey.isEmpty() ? null : new FrameCipher(keys.open(browseSessionId, sealedKey));
+        } catch (GeneralSecurityException e) {
+            reply.accept(Protocol.error(ErrorCode.ERROR_CODE_INTERNAL, "The phone could not read the key for this. Try again."));
+            return;
+        }
+        BrowseAccess now = access(cipher != null);
+        if (isOff(now.getFiles()) && isOff(now.getMessages()) && isOff(now.getCalls()) && isOff(now.getNotifications())
+                && isOff(now.getContacts())) {
             reply.accept(Protocol.error(ErrorCode.ERROR_CODE_ANDROID_PERMISSION,
                     "Phone data is off on this phone. Turn on what you need under \"Phone data\" in the settings of the app."));
             return;
         }
         closeSession();
         Joined events = new Joined(reply);
-        events.session = new BrowseSession(sources, now, listener -> browseSockets.apply(browseSessionId, listener),
+        events.session = new BrowseSession(sources, now, cipher, listener -> browseSockets.apply(browseSessionId, listener),
                 events);
         current = events.session;
+        encrypted = cipher != null;
         current.start();
         watch();
+    }
+
+    private BrowseAccess access(boolean encrypted) {
+        return encrypted ? access.get() : BrowseAccessReader.onlyFiles(access.get());
     }
 
     /** A missing permission is not off: the browser then shows what is missing. */
@@ -143,7 +171,7 @@ public final class BrowseManager implements RequestRouter.BrowseHandler {
         ticking = false;
         if (current == null && downloads.isEmpty()) return;
         BrowseAccess now = access.get();
-        if (current != null) current.setAccess(now);
+        if (current != null) current.setAccess(encrypted ? now : BrowseAccessReader.onlyFiles(now));
         boolean slow = slowLink.getAsBoolean();
         boolean allowed = now.getFiles() == BrowseAccess.State.STATE_READY;
         for (DownloadSession download : downloads) {

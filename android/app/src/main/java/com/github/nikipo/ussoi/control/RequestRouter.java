@@ -52,8 +52,9 @@ public final class RequestRouter {
          * Starts a session and connects it to the server, then replies.
          *
          * @param browseSessionId id from the server, for the session's own socket
+         * @param sealedKey       its key, encrypted for this phone. Empty from a server that does not encrypt
          */
-        void open(String browseSessionId, Consumer<Response> reply);
+        void open(String browseSessionId, ByteString sealedKey, Consumer<Response> reply);
 
         /**
          * Starts to send a file or folder over a socket of its own, then replies.
@@ -128,7 +129,7 @@ public final class RequestRouter {
                     shell.open(request.getOpenShell().getShellId(), reply);
                     break;
                 case OPEN_BROWSE_SESSION:
-                    browse.open(request.getOpenBrowseSession().getBrowseSessionId(), reply);
+                    browse.open(request.getOpenBrowseSession().getBrowseSessionId(), request.getOpenBrowseSession().getSealedKey(), reply);
                     break;
                 case OPEN_DOWNLOAD:
                     browse.download(request.getOpenDownload().getDownloadId(), request.getOpenDownload().getPath(), reply);

@@ -55,6 +55,7 @@ public final class Settings {
     public enum Shared {
         FILES("share_files", true),
         MESSAGES("share_messages", BuildConfig.PERSONAL_DATA),
+        CALLS("share_calls", BuildConfig.PERSONAL_DATA),
         NOTIFICATIONS("share_notifications", BuildConfig.PERSONAL_DATA),
         CONTACTS("share_contacts", BuildConfig.PERSONAL_DATA);
 

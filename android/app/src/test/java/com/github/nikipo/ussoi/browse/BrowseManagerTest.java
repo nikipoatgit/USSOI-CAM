@@ -11,6 +11,8 @@ import com.github.nikipo.ussoi.control.Scheduler;
 import com.github.nikipo.ussoi.network.ServerAddress;
 import com.github.nikipo.ussoi.network.ServerSocket;
 
+import com.google.protobuf.ByteString;
+
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -22,7 +24,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
+import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
@@ -39,12 +43,15 @@ import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
 import okhttp3.OkHttpClient;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
-import okio.ByteString;
 import ussoi.v1.BrowseAccess;
 import ussoi.v1.BrowseMessage;
 import ussoi.v1.BrowseRequest;
@@ -66,6 +73,7 @@ public class BrowseManagerTest {
     private static final int WAIT_S = 5;
     private static final BrowseAccess.State OFF = BrowseAccess.State.STATE_OFF;
     private static final BrowseAccess.State READY = BrowseAccess.State.STATE_READY;
+    private static final byte[] KEY = random(32);
 
     @Rule
     public final Timeout timeout = Timeout.seconds(30);
@@ -79,7 +87,7 @@ public class BrowseManagerTest {
     private final BlockingQueue<Boolean> changes = new LinkedBlockingQueue<>();
     private final CountDownLatch sourceClosed = new CountDownLatch(1);
     private final CountDownLatch slowFolder = new CountDownLatch(1);
-    private volatile BrowseAccess access = BrowseAccess.newBuilder().setFiles(READY).setMessages(OFF)
+    private volatile BrowseAccess access = BrowseAccess.newBuilder().setFiles(READY).setMessages(OFF).setCalls(READY)
             .setNotifications(READY).setContacts(READY).build();
     private volatile Consumer<Notification> later;
     private File storage;
@@ -95,7 +103,7 @@ public class BrowseManagerTest {
             File file = new File(path);
             return FolderEntry.newBuilder().setIsFolder(file.isDirectory()).setSizeBytes(file.length());
         });
-        browse = new BrowseManager(new Direct(), () -> access, () -> false, files, notifications -> {
+        browse = new BrowseManager(new Direct(), () -> access, BrowseManagerTest::openKey, () -> false, files, notifications -> {
             later = notifications;
             return new FakeSource(files);
         }, (id, events) -> new ServerSocket(client, address.browseUrl(id), "secret", events),
@@ -116,7 +124,7 @@ public class BrowseManagerTest {
 
     @Test
     public void refusesWhileEverythingIsOff() throws Exception {
-        access = BrowseAccess.newBuilder().setFiles(OFF).setMessages(OFF).setNotifications(OFF).setContacts(OFF).build();
+        access = BrowseAccess.newBuilder().setFiles(OFF).setMessages(OFF).setCalls(OFF).setNotifications(OFF).setContacts(OFF).build();
         open("b1");
         assertEquals(ErrorCode.ERROR_CODE_ANDROID_PERMISSION, answer().getError().getCode());
         download("/x");
@@ -134,6 +142,39 @@ public class BrowseManagerTest {
         assertEquals(OFF, remote.next().getAccess().getContacts());
         remote.ask(BrowseRequest.newBuilder().setId(1).setListContacts(ListContacts.getDefaultInstance()));
         assertEquals(ErrorCode.ERROR_CODE_ANDROID_PERMISSION, remote.next().getResponse().getError().getCode());
+    }
+
+    @Test
+    public void aServerThatDoesNotEncryptGetsOnlyFiles() throws Exception {
+        Remote remote = expectSocket();
+        remote.encrypted = false;
+        open("b1", "");
+        assertTrue(answer().hasOk());
+        BrowseAccess told = remote.next().getAccess();
+        assertEquals(READY, told.getFiles());
+        assertEquals(OFF, told.getCalls());
+        assertEquals(OFF, told.getNotifications());
+        access = access.toBuilder().setMessages(READY).build();
+        Thread.sleep(700);
+        remote.ask(BrowseRequest.newBuilder().setId(1).setListContacts(ListContacts.getDefaultInstance()));
+        assertEquals(ErrorCode.ERROR_CODE_ANDROID_PERMISSION, remote.next().getResponse().getError().getCode());
+        later.accept(Notification.newBuilder().setId(7).build());
+        assertNull(remote.received.poll(300, TimeUnit.MILLISECONDS));
+    }
+
+    @Test
+    public void aKeyThatDoesNotOpenStartsNothing() throws Exception {
+        open("b1", "sealed for b2");
+        assertEquals(ErrorCode.ERROR_CODE_INTERNAL, answer().getError().getCode());
+        assertEquals(0, server.getRequestCount());
+    }
+
+    @Test
+    public void endsWhenARequestIsNotEncrypted() throws Exception {
+        Remote remote = opened();
+        remote.encrypted = false;
+        remote.ask(BrowseRequest.newBuilder().setId(1).setListContacts(ListContacts.getDefaultInstance()));
+        assertTrue(remote.ended.await(WAIT_S, TimeUnit.SECONDS));
     }
 
     @Test
@@ -319,7 +360,7 @@ public class BrowseManagerTest {
         access = access.toBuilder().setFiles(OFF).build();
         assertEquals(false, changes.poll(WAIT_S, TimeUnit.SECONDS));
         assertTrue(remote.ended.await(WAIT_S, TimeUnit.SECONDS));
-        for (ByteString frame : remote.received) assertTrue(frame.size() > 0);
+        for (okio.ByteString frame : remote.received) assertTrue(frame.size() > 0);
     }
 
     @Test
@@ -364,8 +405,18 @@ public class BrowseManagerTest {
         return remote;
     }
 
+    /** What the server does with the key of the phone, without the encryption. */
+    private static byte[] openKey(String id, ByteString sealed) throws GeneralSecurityException {
+        if (!sealed.toStringUtf8().equals("sealed for " + id)) throw new GeneralSecurityException("another session");
+        return KEY;
+    }
+
     private void open(String id) {
-        control.execute(() -> browse.open(id, answers::add));
+        open(id, "sealed for " + id);
+    }
+
+    private void open(String id, String sealedKey) {
+        control.execute(() -> browse.open(id, ByteString.copyFromUtf8(sealedKey), answers::add));
     }
 
     private void download(String path) {
@@ -425,9 +476,13 @@ public class BrowseManagerTest {
     }
 
     private static final class Remote extends WebSocketListener {
-        final BlockingQueue<ByteString> received = new LinkedBlockingQueue<>();
+        final BlockingQueue<okio.ByteString> received = new LinkedBlockingQueue<>();
         final CountDownLatch opened = new CountDownLatch(1);
         final CountDownLatch ended = new CountDownLatch(1);
+        /** Whether the messages of a session are encrypted. Downloads never are. */
+        boolean encrypted = true;
+        private long sent;
+        private long read;
         private volatile WebSocket ws;
 
         @Override
@@ -437,7 +492,7 @@ public class BrowseManagerTest {
         }
 
         @Override
-        public void onMessage(WebSocket socket, ByteString bytes) {
+        public void onMessage(WebSocket socket, okio.ByteString bytes) {
             received.add(bytes);
         }
 
@@ -457,23 +512,32 @@ public class BrowseManagerTest {
             return ws;
         }
 
-        void ask(BrowseRequest.Builder request) throws InterruptedException {
-            socket().send(ByteString.of(BrowseMessage.newBuilder().setRequest(request).build().toByteArray()));
+        void ask(BrowseRequest.Builder request) throws Exception {
+            byte[] message = BrowseMessage.newBuilder().setRequest(request).build().toByteArray();
+            socket().send(okio.ByteString.of(encrypted ? run(Cipher.ENCRYPT_MODE, 2, sent++, message) : message));
         }
 
-        ByteString frame() throws InterruptedException {
-            ByteString frame = received.poll(WAIT_S, TimeUnit.SECONDS);
+        okio.ByteString frame() throws InterruptedException {
+            okio.ByteString frame = received.poll(WAIT_S, TimeUnit.SECONDS);
             assertNotNull(frame);
             return frame;
         }
 
         BrowseMessage next() throws Exception {
-            return BrowseMessage.parseFrom(frame().toByteArray());
+            byte[] frame = frame().toByteArray();
+            return BrowseMessage.parseFrom(encrypted ? run(Cipher.DECRYPT_MODE, 1, read++, frame) : frame);
+        }
+
+        private static byte[] run(int mode, int use, long number, byte[] input) throws GeneralSecurityException {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            byte[] nonce = ByteBuffer.allocate(12).put(0, (byte) use).putLong(4, number).array();
+            cipher.init(mode, new SecretKeySpec(KEY, "AES"), new GCMParameterSpec(128, nonce));
+            return cipher.doFinal(input);
         }
 
         byte[] rest() throws Exception {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            for (ByteString frame = frame(); frame.size() > 0; frame = frame()) {
+            for (okio.ByteString frame = frame(); frame.size() > 0; frame = frame()) {
                 assertTrue(frame.size() <= 64 * 1024);
                 out.write(frame.toByteArray());
             }

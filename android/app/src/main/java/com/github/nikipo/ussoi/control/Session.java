@@ -144,7 +144,7 @@ public final class Session {
                 this::onShellChanged);
         OkHttpClient downloadClient = client.newBuilder()
                 .socketFactory(new LowPrioritySocketFactory(DOWNLOAD_SEND_BUFFER)).build();
-        browse = new BrowseManager(this.context, settings, control, this::isLinkSlow,
+        browse = new BrowseManager(this.context, settings, control, this::openBrowseKey, this::isLinkSlow,
                 (id, events) -> new ServerSocket(lowPriorityClient, config.server.browseUrl(id), fsm.token(), events),
                 (id, events) -> new ServerSocket(downloadClient, config.server.downloadUrl(id), fsm.token(), events),
                 this::onBrowseChanged);
@@ -274,6 +274,12 @@ public final class Session {
         }
     }
 
+    /** Decrypts the key of one browse session with the key of this connection. */
+    private byte[] openBrowseKey(String browseSessionId, com.google.protobuf.ByteString sealed) throws GeneralSecurityException {
+        if (iceKeyPair == null) throw new GeneralSecurityException("Not connected");
+        return iceKeyPair.open("browse for phone " + browseSessionId, sealed.toByteArray());
+    }
+
     /**
      * Runs on every new connection: sends the greeting with a new key, the state, what was kept and a first reading,
      * then
@@ -297,6 +303,7 @@ public final class Session {
                 .setAppVersion(BuildConfig.VERSION_NAME)
                 .setIdentity(DeviceDetails.identity(context))
                 .addAllCameras(media.cameras())
+                .setEncryptedBrowse(true)
                 .setIcePublicKey(com.google.protobuf.ByteString.copyFrom(iceKeyPair.publicKey()));
         sentLimits = media.multiCamera();
         if (sentLimits != null) hello.setMultiCamera(sentLimits);

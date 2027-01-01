@@ -9,7 +9,7 @@ import { useBrowseList } from './useBrowseList.js'
  * The contacts of the phone, with a search by name, e-mail address or number.
  *
  * @param {object} props
- * @param {{browseSessionId: string, live: ?object}} props.data the visit, and the connection to the phone if there is
+ * @param {{visit: object, live: ?object}} props.data the visit, and the connection to the phone if there is
  *   one
  */
 export default function Contacts({ data }) {

@@ -42,7 +42,7 @@ doxygen                        # website of the code comments, in build/docs/htm
 | `media/record/` | `RecordingService` (all recordings), and for each camera a `RecordingFsm` and a `Recorder` (MediaRecorder, MP4 parts) |
 | `tunnel/` | `TunnelManager`, `Tunnel`, `TunnelFsm`, `TunnelAttempt`, `UsbLink`, `BluetoothLink`. `SwitchedConnection` carries the bytes over UDP and WebSocket, `SwitchedStream` decides between them, `WebRtcUdpPaths` makes the UDP ones |
 | `shell/` | Remote shell: `ShellManager` (one at a time, only if allowed), `ShellSession` (joins shell and socket), `ShellProcess` (the terminal, behind the interface `Terminal`), `LowPrioritySocketFactory` (low priority). `com.termux.terminal.Pty` opens the native calls of Termux's terminal library, because an app cannot make a terminal in Java |
-| `browse/` | Files, messages, notifications and contacts for an admin: `BrowseManager` (the session and the downloads), `BrowseSession` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadSession`, `DownloadBody` (a file, or a folder as ZIP), `DownloadThrottle`, `NotificationListener` and `NotificationHistory` |
+| `browse/` | Files, messages, calls, notifications and contacts for an admin: `BrowseManager` (the session and the downloads), `BrowseSession` (one session), `PhoneSource` with a reader for each kind, `SharedFiles` (which paths are open), `DownloadSession`, `DownloadBody` (a file, or a folder as ZIP), `DownloadThrottle`, `NotificationListener` and `NotificationHistory` |
 | `system/` | telemetry readers, device details, runtime permissions |
 | `storage/` | `Settings` (encrypted preferences), `Switch` (a yes or no of them kept in memory, because decrypting is slow; its key must be written nowhere else), `StorageFolder` (folder the user chose) |
 | `logging/` | `AppLog` to logcat and rotating files |
@@ -128,14 +128,15 @@ any -> CLOSED                                        stop
 - It ends with the control connection, because then nobody could see or stop it.
 - The native library is built for 4 KB memory pages. On a phone with 16 KB pages the shell may refuse to start, with an error; everything else works.
 
-**Files, messages, notifications and contacts** (`browse/`)
-- Only files are in this app. The rest is off with `personalData` in `app/build.gradle.kts`: `Settings.isShared` is then always false, the switches are left out, and the permissions and the listener, which are in `src/personalData/AndroidManifest.xml`, are not in the app. Keep the code, and build once with `true` after changing it.
+**Files, messages, calls, notifications and contacts** (`browse/`)
+- Messages, calls, notifications and contacts are on with `personalData` in `app/build.gradle.kts`, which adds their permissions and the listener from `src/personalData/AndroidManifest.xml`. With `false` the app has only files: `Settings.isShared` is then always false for the rest, and their switches are left out.
 - Read only. `Settings.Shared` has one switch for each, off by default, asked every 500 ms while a session or download is open. The Android permission is asked for only when the switch is on.
 - A session ends with the control connection; downloads go on and end with the switch, the service or their own socket. An empty frame is sent only when nothing is missing: a failed download just loses its socket.
 - `SharedFiles.resolve` is the only way from a path of the browser to a file. It checks the real path, after links, and leaves out this app's own folder.
 - `DownloadThrottle` starts a download gently and quarters its speed on every tick with a slow link, so that it gives way before `LinkCongestionController` lowers the video.
 - `NotificationHistory` keeps the last 2,000 in a plain file of the app, written at most every 30 s and deleted when the switch is turned off. A changed text is a new entry. Ids follow the clock and never come again, because the server has saved the old ones.
 - `ChunkedListSender` with a `known_fingerprint` reads the whole list first and does not send it if nothing changed.
+- `FrameCipher` encrypts a session with the key from the server. Without a key, from a server that is too old, `BrowseAccessReader.onlyFiles` turns the rest off: never send it unencrypted.
 - `NotificationListener` is started by Android, also while the service is stopped.
 - Messages come from providers that Android does not document (`content://mms-sms/`); a phone that refuses them gets a plain error.
 
@@ -188,7 +189,7 @@ Rules:
 ## Errors and logs
 
 - Failures reach the operator as a proto `Error` in plain language, either as the answer or, if nobody waits, inside `DeviceState` and as a `DeviceEvent`. Never answer `Ok` for work that did not happen.
-- **Never log passwords, tokens, keys, sealed boxes, TURN credentials or SDP**, so never a whole `Envelope`, `Request`, `StartStream` or `IceServers`. The same goes for paths, messages, notifications and contacts, and for the text of exceptions from reading them. Nor put them, or the text of an exception about them, into an `Error` or `DeviceEvent`: viewers see those.
+- **Never log passwords, tokens, keys, sealed boxes, TURN credentials or SDP**, so never a whole `Envelope`, `Request`, `StartStream`, `OpenBrowseSession` or `IceServers`. The same goes for paths, messages, calls, notifications and contacts, and for the text of exceptions from reading them. Nor put them, or the text of an exception about them, into an `Error` or `DeviceEvent`: viewers see those.
 - `AppLog` writes to `log/` in the chosen folder, or to app storage without one. Media code logs through `MediaLog`, which `UssoiApp` connects to `AppLog`.
 
 ## Android specifics

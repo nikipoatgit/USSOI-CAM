@@ -5,23 +5,24 @@ import { accessProblem, isReady } from '../../../core/browseUtils.js'
 import { PERSONAL_DATA } from '../../../core/features.js'
 import { Button, ErrorText } from '../../../ui/ui.jsx'
 import ui from '../../../ui/ui.module.css'
+import Calls from './Calls.jsx'
 import Contacts from './Contacts.jsx'
 import Files from './Files.jsx'
 import Messages from './Messages.jsx'
 import Notifications from './Notifications.jsx'
 
 /** The tabs, which are also the names of the switches in the phone app. Only files without PERSONAL_DATA. */
-const TABS = PERSONAL_DATA ? { Files, Messages, Notifications, Contacts } : { Files }
+const TABS = PERSONAL_DATA ? { Files, Messages, Calls, Notifications, Contacts } : { Files }
 
 /**
  * Owns the connection to the phone for one visit. When it ends, what the server saved stays readable.
  *
  * @param {object} props
- * @param {string} props.browseSessionId id of the visit from `/api/admin/browse/open`; its socket can be opened once
+ * @param {{{browseSessionId: string, key: Uint8Array}}} props.visit from `/api/admin/browse/open`; its socket can be opened once
  * @param {?string} props.unavailableReason why the phone did not open it, or null
  * @param {function(): void} props.onAgain asks for the password again
  */
-export default function BrowseSession({ browseSessionId, unavailableReason, onAgain }) {
+export default function BrowseSession({ visit, unavailableReason, onAgain }) {
   const [client, setClient] = useState(null)
   const [ended, setEnded] = useState(unavailableReason)
 
@@ -30,14 +31,14 @@ export default function BrowseSession({ browseSessionId, unavailableReason, onAg
     let made
     // A moment later, because an id works once and React may mount twice while developing.
     const timer = setTimeout(() => {
-      made = new BrowseClient({ url: socketUrl('/ws/admin/browse', { browseSessionId }), onEnd: setEnded })
+      made = new BrowseClient({ url: socketUrl('/ws/admin/browse', { browseSessionId: visit.browseSessionId }), key: visit.key, onEnd: setEnded })
       setClient(made)
     })
     return () => {
       clearTimeout(timer)
       made?.close()
     }
-  }, [browseSessionId, unavailableReason])
+  }, [visit, unavailableReason])
 
   return (
     <>
@@ -49,7 +50,7 @@ export default function BrowseSession({ browseSessionId, unavailableReason, onAg
           </div>
         </>
       )}
-      <Tabs client={ended ? null : client} browseSessionId={browseSessionId} ended={Boolean(ended)} />
+      <Tabs client={ended ? null : client} visit={visit} ended={Boolean(ended)} />
     </>
   )
 }
@@ -59,15 +60,15 @@ const NOTHING = { subscribe: () => () => {}, getSnapshot: () => null }
 
 /**
  * The tabs of the visit. A tab that was opened stays, so that nobody loses the place when changing tabs. Each tab gets
- * `data`: `{ browseSessionId, live }`, where `live` is null when the phone or its switch does not allow access.
+ * `data`: `{ visit, live }`, where `live` is null when the phone or its switch does not allow access.
  */
-function Tabs({ client, browseSessionId, ended }) {
+function Tabs({ client, visit, ended }) {
   const { subscribe, getSnapshot } = client ?? NOTHING
   const access = useSyncExternalStore(subscribe, getSnapshot)
   const [tab, setTab] = useState('Files')
   const [opened, setOpened] = useState(['Files'])
-  const saved = useMemo(() => ({ browseSessionId, live: null }), [browseSessionId])
-  const live = useMemo(() => ({ browseSessionId, live: client }), [browseSessionId, client])
+  const saved = useMemo(() => ({ visit, live: null }), [visit])
+  const live = useMemo(() => ({ visit, live: client }), [visit, client])
   if (!access && !ended) return <p className={ui.muted}>Connecting…</p>
 
   const open = (name) => {

@@ -12,10 +12,10 @@ import { loadSavedData, olderThan } from './savedData.js'
  * arrives. The tab exists only with PERSONAL_DATA.
  *
  * @param {object} props
- * @param {{browseSessionId: string, live: ?object}} props.data the visit, and the connection to the phone if there is
+ * @param {{visit: object, live: ?object}} props.data the visit, and the connection to the phone if there is
  *   one
  */
-export default function Notifications({ data: { browseSessionId, live } }) {
+export default function Notifications({ data: { visit, live } }) {
   const [notes, setNotes] = useState(null)
   const [hasMore, setHasMore] = useState(false)
   const [error, setError] = useState(null)
@@ -23,7 +23,7 @@ export default function Notifications({ data: { browseSessionId, live } }) {
     let current = true
     let stop
     const load = async () => {
-      const saved = await loadSavedData(browseSessionId, 'notifications')
+      const saved = await loadSavedData(visit, 'notifications')
       if (!current) return
       // One that is known already may be newer than the saved one.
       if (saved.entries.length || !live) setNotes((known) => mergeNewestFirst(saved.entries, known ?? []))
@@ -41,10 +41,10 @@ export default function Notifications({ data: { browseSessionId, live } }) {
       current = false
       stop?.()
     }
-  }, [browseSessionId, live])
+  }, [visit, live])
   const showOlder = async () => {
     try {
-      const older = await loadSavedData(browseSessionId, 'notifications', olderThan(notes.at(-1)))
+      const older = await loadSavedData(visit, 'notifications', olderThan(notes.at(-1)))
       setNotes((known) => mergeNewestFirst(older.entries, known))
       setHasMore(older.hasMore)
       setError(null)

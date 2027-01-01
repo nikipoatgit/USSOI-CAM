@@ -4,6 +4,7 @@
 
     <!-- Asked for only when the user has turned the switch for it on. -->
     <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <application>

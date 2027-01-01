@@ -14,16 +14,23 @@ final class BrowseAccessReader {
     }
 
     /**
-     * Reads the current state of all four kinds.
+     * Reads the current state of all kinds.
      * Off wins over a missing permission. Without {@code personalData} all but files are always off.
      */
     static BrowseAccess of(Context context, Settings settings) {
         return BrowseAccess.newBuilder()
                 .setFiles(state(context, settings, Settings.Shared.FILES))
                 .setMessages(state(context, settings, Settings.Shared.MESSAGES))
+                .setCalls(state(context, settings, Settings.Shared.CALLS))
                 .setNotifications(state(context, settings, Settings.Shared.NOTIFICATIONS))
                 .setContacts(state(context, settings, Settings.Shared.CONTACTS))
                 .build();
+    }
+
+    /** What is left for a server that cannot encrypt: files, as in 3.0.0, and nothing personal. */
+    static BrowseAccess onlyFiles(BrowseAccess access) {
+        BrowseAccess.State off = BrowseAccess.State.STATE_OFF;
+        return access.toBuilder().setMessages(off).setCalls(off).setNotifications(off).setContacts(off).build();
     }
 
     /** The state of one kind. */

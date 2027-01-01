@@ -4,7 +4,8 @@
  */
 
 import { fromBinary } from '@bufbuild/protobuf'
-import { BrowseAccess_State as Access, BrowseResponseSchema } from '../gen/ussoi/v1/ussoi_pb.js'
+import { BrowseAccess_State as Access, BrowseResponseSchema, Call_Type as CallType } from '../gen/ussoi/v1/ussoi_pb.js'
+import { openSaved } from './FrameCipher.js'
 
 /**
  * Whether the phone lets admins read this kind of data.
@@ -14,7 +15,7 @@ import { BrowseAccess_State as Access, BrowseResponseSchema } from '../gen/ussoi
 export const isReady = (state) => state === Access.READY
 
 /** The field of a response that holds its entries. */
-const ENTRIES = { folder: 'entries', conversations: 'conversations', messages: 'messages', notifications: 'notifications', contacts: 'contacts' }
+const ENTRIES = { folder: 'entries', conversations: 'conversations', messages: 'messages', calls: 'calls', notifications: 'notifications', contacts: 'contacts' }
 
 /**
  * The entries of a response, whatever kind of list it is.
@@ -33,18 +34,19 @@ function fromBase64(text) {
 
 /**
  * Reads an answer of the ground station with saved entries.
- * @param {object} answer the JSON of the server. `response` is a `BrowseResponse` in base64
+ * @param {object} answer the JSON of the server. `response` is an encrypted `BrowseResponse` in base64
+ * @param {Uint8Array} key the key of the visit
  * @returns {{entries: object[], fingerprint: Uint8Array, savedAt: *, hasMore: *, lastId: bigint, lastTimestamp: bigint}}
- *   `lastId` and `lastTimestamp` are where syncMessages() goes on
+ *   `lastId` and `lastTimestamp` are where syncNew() goes on
  */
-export function parseSavedData({ response, savedAt, hasMore, lastId = 0, lastTimestamp = 0 }) {
-  const { result, fingerprint } = fromBinary(BrowseResponseSchema, fromBase64(response))
+export function parseSavedData({ response, savedAt, hasMore, lastId = 0, lastTimestamp = 0 }, key) {
+  const { result, fingerprint } = fromBinary(BrowseResponseSchema, openSaved(key, fromBase64(response)))
   const last = { lastId: BigInt(lastId), lastTimestamp: BigInt(lastTimestamp) }
   return { entries: entriesOf(result), fingerprint, savedAt, hasMore, ...last }
 }
 
 /**
- * Messages or notifications as one list, the newest first. With the same id and time the one in `winning` counts.
+ * Messages, calls or notifications as one list, the newest first. With the same id and time the one in `winning` counts.
  * @param {object[]} entries
  * @param {object[]} winning
  * @returns {object[]} a new list
@@ -67,16 +69,17 @@ export function mergeListedNotifications(known, { entries, activeIds }) {
 }
 
 /**
- * Asks for all messages after the last saved one, part by part. The server saves them on the way.
+ * Asks for all messages or calls after the last saved one, part by part. The server saves them on the way.
  * @param {BrowseClient} client
- * @param {{lastId: bigint, lastTimestamp: bigint}} last the last saved message
- * @param {(count: number) => boolean} onPart gets the number of messages so far, and returns false to stop
+ * @param {('syncMessages'|'syncCalls')} request
+ * @param {{lastId: bigint, lastTimestamp: bigint}} last the last saved one
+ * @param {(count: number) => boolean} onPart gets their number so far, and returns false to stop
  * @returns {Promise<void>} rejects when a request fails
  */
-export async function syncMessages(client, { lastId, lastTimestamp }, onPart) {
+export async function syncNew(client, request, { lastId, lastTimestamp }, onPart) {
   let count = 0
   for (;;) {
-    const { entries, hasMore } = await client.request('syncMessages', { afterId: lastId, afterTimestampMs: lastTimestamp })
+    const { entries, hasMore } = await client.request(request, { afterId: lastId, afterTimestampMs: lastTimestamp })
     count += entries.length
     if (!onPart(count) || !hasMore || !entries.length) return
     lastId = entries.at(-1).id
@@ -85,13 +88,14 @@ export async function syncMessages(client, { lastId, lastTimestamp }, onPart) {
 }
 
 /**
- * Why one of Files, Messages, Notifications and Contacts cannot be shown.
+ * Why one of Files, Messages, Calls, Notifications and Contacts cannot be shown.
  * @param {string} name the name of the tab, for example `Files`
  * @param {number} state a `BrowseAccess_State`
  * @returns {string | null} text for the admin, or null when it can be shown
  */
 export function accessProblem(name, state) {
   if (state === Access.READY) return null
+  if (!state) return `This version of the phone app cannot show ${name.toLowerCase()}. Update the app.`
   if (state === Access.NO_PERMISSION) return `Android does not allow access to ${name.toLowerCase()} yet. On the phone, open the settings of the app and allow it.`
   return `${name} are off on this phone. Turn on ${name} in the settings of the app.`
 }
@@ -131,7 +135,26 @@ export function nextMenuIndex(key, current, count) {
   return key === 'End' ? count - 1 : null
 }
 
-/** What to call the other person of a conversation: the name, else the number. */
+const CALL_WORDS = {
+  [CallType.INCOMING]: 'Received',
+  [CallType.MISSED]: 'Missed',
+  [CallType.REJECTED]: 'Declined',
+  [CallType.BLOCKED]: 'Blocked',
+  [CallType.VOICEMAIL]: 'Voicemail',
+  [CallType.ANSWERED_ELSEWHERE]: 'Answered on another device',
+}
+
+/**
+ * What happened with a call, as a word.
+ * @param {{type: number, durationS: number}} call
+ * @returns {string}
+ */
+export function callWord({ type, durationS }) {
+  if (type === CallType.OUTGOING) return durationS ? 'Made' : 'Made, not answered'
+  return CALL_WORDS[type] ?? 'Call'
+}
+
+/** What to call the other person of a conversation or call: the name, else the number. */
 export const participantName = ({ name, phoneNumber }) => name || phoneNumber || 'Unknown'
 
 /** Only the digits and plus signs of a number, so that numbers compare without spaces and dashes. */

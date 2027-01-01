@@ -23,10 +23,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ussoi.auth.FrameCipher;
 import ussoi.auth.SealedBox;
+import ussoi.auth.TestFrames;
 import ussoi.auth.TestSealer;
 import ussoi.v1.*;
 import ussoi.v1.BrowseResponse;
+import ussoi.v1.Call;
+import ussoi.v1.CallList;
 import ussoi.v1.Conversation;
 import ussoi.v1.ConversationList;
 import ussoi.v1.FolderEntry;
@@ -35,6 +39,7 @@ import ussoi.v1.ListConversations;
 import ussoi.v1.MessageList;
 import ussoi.v1.Notification;
 import ussoi.v1.NotificationList;
+import ussoi.v1.SyncCalls;
 import ussoi.v1.TextMessage;
 
 import java.io.BufferedReader;
@@ -187,7 +192,7 @@ class ServerIntegrationTest {
     private TestSocket phone(String token) throws Exception {
         TestSocket phone = socket("/ws/device/control?protocol=3", "Authorization", "Bearer " + token);
         phone.await(Envelope.BodyCase.SERVER_HELLO);
-        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setAppVersion("3.0.0").setIcePublicKey(bytes(phoneKey))));
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setAppVersion("3.0.0").setIcePublicKey(bytes(phoneKey)).setEncryptedBrowse(true)));
         return phone;
     }
 
@@ -410,7 +415,8 @@ class ServerIntegrationTest {
     }
 
     private Http openBrowseSession(String cookie, String password) throws Exception {
-        return postSealed("/api/admin/browse/open", cookie, Map.of("deviceId", DEVICE, "password", password));
+        return postSealed("/api/admin/browse/open", cookie, Map.of("deviceId", DEVICE, "password", password,
+                "key", Base64.getEncoder().encodeToString(BROWSE_KEY)));
     }
 
     private record Opened(TestSocket phone, TestSocket page, String id) {}
@@ -418,12 +424,19 @@ class ServerIntegrationTest {
     private Opened browse(TestSocket phone, String token) throws Exception {
         CompletableFuture<Http> asked = later(() -> openBrowseSession(admin, adminPassword));
         Envelope request = phone.await(Envelope.BodyCase.REQUEST);
-        String id = request.getRequest().getOpenBrowseSession().getBrowseSessionId();
+        OpenBrowseSession wanted = request.getRequest().getOpenBrowseSession();
+        String id = wanted.getBrowseSessionId();
         TestSocket phoneSide = socket("/ws/device/browse?browseSessionId=" + id, "Authorization", "Bearer " + token);
+        if (!wanted.getSealedKey().isEmpty()) {
+            phoneSide.with(new TestFrames(phoneKey.open("browse for phone " + id, Base64.getEncoder().encodeToString(wanted.getSealedKey().toByteArray()))));
+        }
         answer(phone, request, ok());
         assertEquals(id, asked.get(5, TimeUnit.SECONDS).body.get("browseSessionId").asText());
-        return new Opened(phoneSide, socket("/ws/admin/browse?browseSessionId=" + id, "Cookie", admin), id);
+        return new Opened(phoneSide, socket("/ws/admin/browse?browseSessionId=" + id, "Cookie", admin).with(new TestFrames(BROWSE_KEY)), id);
     }
+
+    /** The key that the page makes for a visit. */
+    private static final byte[] BROWSE_KEY = FrameCipher.newKey();
 
     private static byte[] asks(int id, BrowseRequest.Builder what) {
         return BrowseMessage.newBuilder().setRequest(what.setId(id)).build().toByteArray();
@@ -471,6 +484,7 @@ class ServerIntegrationTest {
         TestSocket phone = phone(token);
         assertEquals(403, openBrowseSession(operator, "password-op").status);
         assertEquals(400, post("/api/admin/browse/open", admin, Map.of("deviceId", DEVICE, "password", adminPassword)).status, "only encrypted");
+        assertEquals(400, postSealed("/api/admin/browse/open", admin, Map.of("deviceId", DEVICE, "password", adminPassword)).status, "a page without a key");
         assertEquals(403, openBrowseSession(admin, "wrong-password").status);
         TestSocket page = browser(admin);
         assertEquals(ErrorCode.ERROR_CODE_FORBIDDEN,
@@ -552,7 +566,8 @@ class ServerIntegrationTest {
     }
 
     private BrowseResponse savedResponse(String browseSessionId, Map<String, Object> what) throws Exception {
-        return BrowseResponse.parseFrom(Base64.getDecoder().decode(saved(admin, browseSessionId, what).body.get("response").asText()));
+        return BrowseResponse.parseFrom(new TestFrames(BROWSE_KEY).openSaved(
+                Base64.getDecoder().decode(saved(admin, browseSessionId, what).body.get("response").asText())));
     }
 
     /** The phone answers and the browser has seen it. */
@@ -592,6 +607,12 @@ class ServerIntegrationTest {
         pass(open, BrowseMessage.newBuilder().setNotification(one.toBuilder().setId(2).setTimestampMs(2).setTitle("two")).build().toByteArray());
         pass(open, responses(12, true, BrowseResponse.newBuilder().setNotifications(NotificationList.newBuilder().addActiveIds(2))));
 
+        open.page.sendBytes(asks(13, BrowseRequest.newBuilder().setSyncCalls(SyncCalls.getDefaultInstance())));
+        open.phone.nextBytes();
+        CallList.Builder calls = CallList.newBuilder();
+        for (int i = 1; i <= 120; i++) calls.addCalls(Call.newBuilder().setId(i).setTimestampMs(i * 10).setType(Call.Type.TYPE_MISSED));
+        pass(open, responses(13, true, BrowseResponse.newBuilder().setCalls(calls)));
+
         phone.close();
         Http offline = openBrowseSession(admin, adminPassword);
         assertEquals("The phone is offline.", offline.body.get("unavailableReason").asText());
@@ -616,6 +637,13 @@ class ServerIntegrationTest {
         List<Notification> notes = savedResponse(id, Map.of("type", "notifications")).getNotifications().getNotificationsList();
         assertEquals(List.of("two true", "one false"), notes.stream().map(n -> n.getTitle() + " " + n.getIsActive()).toList());
 
+        JsonNode call = saved(admin, id, Map.of("type", "calls")).body;
+        assertEquals(List.of(120L, 1200L), List.of(call.get("lastId").asLong(), call.get("lastTimestamp").asLong()));
+        assertTrue(call.get("hasMore").asBoolean());
+        CallList rest = savedResponse(id, Map.of("type", "calls", "beforeTimestamp", 210, "beforeId", 21)).getCalls();
+        assertEquals(20, rest.getCallsCount());
+        assertEquals(20, rest.getCalls(0).getId());
+
         assertEquals(404, saved(login("admin", adminPassword), id, Map.of("type", "contacts")).status, "only this login");
         assertEquals(403, saved(addUser("op", "operator"), id, Map.of("type", "contacts")).status);
         assertEquals(400, saved(admin, id, Map.of("type", "secrets")).status);
@@ -623,6 +651,30 @@ class ServerIntegrationTest {
         assertEquals(0, savedResponse(id, Map.of("type", "notifications")).getNotifications().getNotificationsCount());
         assertEquals(0, savedResponse(id, Map.of("type", "messages", "conversationId", 1)).getMessages().getMessagesCount());
         assertEquals(0, saved(admin, id, Map.of("type", "folder", "path", "/sd")).body.get("savedAt").asLong());
+    }
+
+    @Test
+    void browsingIsEncryptedOnBothSides() throws Exception {
+        String token = phoneToken();
+        TestSocket phone = phone(token);
+        Opened open = browse(phone, token);
+        open.page.sendBytes(asks(1, BrowseRequest.newBuilder().setListFolder(ListFolder.newBuilder().setPath("/private-folder"))));
+        open.phone.nextBytes();
+        pass(open, responses(1, true, BrowseResponse.newBuilder().setMessages(MessageList.newBuilder()
+                .addMessages(TextMessage.newBuilder().setId(1).setText("private-text")))));
+        assertFalse(open.phone.received("private-folder") || open.page.received("private-text"));
+        open.phone.with(null).sendBytes(responses(2, true, BrowseResponse.newBuilder()));
+        assertEquals(1002, open.page.closeCode(), "an unencrypted answer ends it");
+
+        // An app from before, such as 3.0.0, knows no keys and sends files only.
+        TestSocket page = browser(admin);
+        page.await(Envelope.BodyCase.SERVER_HELLO);
+        phone.send(Envelope.newBuilder().setDeviceHello(DeviceHello.newBuilder().setAppVersion("3.0.0").setIcePublicKey(bytes(phoneKey))));
+        page.await(Envelope.BodyCase.DEVICE_HELLO);
+        open = browse(phone, token);
+        open.page.sendBytes(asks(1, BrowseRequest.newBuilder().setListFolder(ListFolder.newBuilder().setPath("/sd"))));
+        open.phone.nextBytes();
+        pass(open, responses(1, true, BrowseResponse.newBuilder().setFolder(FolderListing.getDefaultInstance())));
     }
 
     @Test

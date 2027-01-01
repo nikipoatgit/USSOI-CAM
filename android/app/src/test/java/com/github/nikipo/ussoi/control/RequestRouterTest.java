@@ -117,9 +117,10 @@ public class RequestRouterTest {
 
     @Test
     public void routesBrowsingAndDownloads() {
-        ask(Request.newBuilder().setOpenBrowseSession(OpenBrowseSession.newBuilder().setBrowseSessionId("b1")));
+        ask(Request.newBuilder().setOpenBrowseSession(OpenBrowseSession.newBuilder().setBrowseSessionId("b1")
+                .setSealedKey(ByteString.copyFromUtf8("key"))));
         ask(Request.newBuilder().setOpenDownload(OpenDownload.newBuilder().setDownloadId("d1").setPath("/x")));
-        assertEquals("b1 d1/x", opened);
+        assertEquals("b1key d1/x", opened);
         assertEquals(2, sent.size());
     }
 
@@ -139,8 +140,8 @@ public class RequestRouterTest {
 
     private final class FakeBrowse implements RequestRouter.BrowseHandler {
         @Override
-        public void open(String browseSessionId, Consumer<Response> reply) {
-            opened += browseSessionId;
+        public void open(String browseSessionId, ByteString sealedKey, Consumer<Response> reply) {
+            opened += browseSessionId + sealedKey.toStringUtf8();
             reply.accept(Protocol.ok());
         }
 

@@ -1,4 +1,4 @@
-# Shell and files of a phone
+# Shell and data of a phone
 
 ## Remote shell
 
@@ -6,12 +6,18 @@ Under **Admin > Phones**, **Shell** opens a terminal on a phone that is online. 
 
 What you type is stored in the command log of the phone, the output is not. So do not type passwords there. Without HTTPS others on the network could read along.
 
-## Files
+## Files, messages, calls, notifications and contacts
 
-Under **Admin > Phones**, **Files** shows the files of a phone, and downloads files and folders. Nothing on the phone can be changed. The user of the phone must first turn on **Files** in the app's settings. You type your own password once each time you open it.
+Under **Admin > Phones**, **Data** shows these, and downloads files and folders. Nothing on the phone can be changed. The user of the phone must first turn on each of the five in the app's settings. You type your own password once each time you open it.
+
+Messages are SMS only, without MMS and chat messages. Calls are the list of calls, not recordings of them. Notifications are kept on the phone from the moment the switch is turned on, also dismissed ones.
+
+All of this is encrypted on its way from the phone to the server and to your browser, also without HTTPS. Only downloaded files are not: use HTTPS for those outside a trusted network.
 
 A folder arrives as a ZIP file. Files that could not be read are listed in `not-included.txt` inside it. A download that breaks off is shown as failed by the browser; start it again.
 
-The folder lists you look at are saved on this server, so you can read them again while the phone is offline. Downloaded files are not kept here. Saved lists stay until you press **Delete saved data** or remove the phone. They are not encrypted in the `data` folder, so protect that folder and its backups.
+What you look at is saved on this server: folder lists, contacts, and all text messages, calls and notifications, also those deleted on the phone later. So you can read them again while the phone is offline, and next time the phone sends only what is new. New messages, calls and notifications arrive when somebody opens the page, not by themselves. Downloaded files are not kept here.
 
-The command log of the phone keeps who looked at the files and which were downloaded, not what was in them. Without HTTPS others on the network could read along.
+Saved data stays until you press **Delete saved data** or remove the phone. It is not encrypted in the `data` folder, so protect that folder and its backups: text messages often hold login codes.
+
+The command log of the phone keeps who looked at what kind of data and which files were downloaded, not what was in them.

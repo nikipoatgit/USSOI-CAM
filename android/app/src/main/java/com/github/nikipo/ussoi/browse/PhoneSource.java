@@ -22,6 +22,7 @@ final class PhoneSource implements BrowseSource {
 
     private final SharedFiles files;
     private final MessageReader messages;
+    private final CallReader calls;
     private final ContactReader contacts;
     private final NotificationHistory history;
     /** Gets notifications after they were listed once. */
@@ -35,6 +36,7 @@ final class PhoneSource implements BrowseSource {
         this.later = later;
         contacts = new ContactReader(context, settings);
         messages = new MessageReader(context, contacts);
+        calls = new CallReader(context, contacts);
         history = NotificationHistory.of(context);
     }
 
@@ -49,6 +51,9 @@ final class PhoneSource implements BrowseSource {
                 break;
             case SYNC_MESSAGES:
                 messages.sync(request.getSyncMessages(), sink);
+                break;
+            case SYNC_CALLS:
+                calls.sync(request.getSyncCalls(), sink);
                 break;
             case LIST_NOTIFICATIONS:
                 notifications(request.getListNotifications().getAfterId(), sink);

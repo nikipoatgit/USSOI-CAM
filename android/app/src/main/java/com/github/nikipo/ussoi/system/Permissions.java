@@ -89,6 +89,8 @@ public final class Permissions {
                 return hasAllFiles(context);
             case MESSAGES:
                 return has(context, Manifest.permission.READ_SMS);
+            case CALLS:
+                return has(context, Manifest.permission.READ_CALL_LOG);
             case NOTIFICATIONS:
                 return NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.getPackageName());
             default:

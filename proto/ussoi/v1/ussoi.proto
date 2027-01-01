@@ -35,6 +35,7 @@ message DeviceHello {
   repeated Camera cameras = 3;
   bytes ice_public_key = 4;  // X-Wing public key for StartStream.sealed_ice_servers, new for each connection. The server keeps it to itself
   MultiCamera multi_camera = 5;  // absent: this app uses one camera at a time and ignores CameraView
+  bool encrypted_browse = 6;    // takes OpenBrowseSession.sealed_key. Older apps send files unencrypted, and nothing else
 }
 
 // What a phone can do with several cameras at once, see "Several cameras" in proto/README.md.
@@ -178,7 +179,10 @@ message GetDeviceInfo {}
 message OpenShell { string shell_id = 1; }
 
 // The phone opens /ws/device/browse with this id and answers Ok when the socket is open.
-message OpenBrowseSession { string browse_session_id = 1; }
+message OpenBrowseSession {
+  string browse_session_id = 1;
+  bytes sealed_key = 2;  // the key of this session for the phone, see "Encrypted browsing" in proto/README.md. Never log it
+}
 
 // The phone opens /ws/device/download with this id, sends DownloadHeader, and answers Ok.
 message OpenDownload {
@@ -229,7 +233,7 @@ message DeviceState {
   RecordingState recording = 2;
   repeated TunnelState tunnels = 3;
   bool shell_open = 4;  // an admin has a remote shell open
-  bool browse_session_open = 5;  // an admin looks at files, messages, notifications or contacts, or downloads
+  bool browse_session_open = 5;  // an admin looks at files, messages, calls, notifications or contacts, or downloads
   // Only with DeviceHello.multi_camera:
   CameraList camera_list = 6;    // goes before DeviceHello.cameras, because cameras come and go
   repeated CameraRecordingState camera_recordings = 7;  // one for each camera that records, waits or failed. "recording" sums them up
@@ -362,7 +366,8 @@ message ShellSize {
 }
 message ShellExit { sint32 code = 1; }  // negative = ended by this signal
 
-// ---- Files, messages, notifications and contacts, on sockets of their own. Read only. ----
+// ---- Files, messages, calls, notifications and contacts, on sockets of their own. Read only. ----
+// Each frame is encrypted, see "Encrypted browsing" in proto/README.md.
 
 message BrowseMessage {
   oneof payload {
@@ -384,6 +389,7 @@ message BrowseAccess {
   State messages = 2;
   State notifications = 3;
   State contacts = 4;
+  State calls = 5;  // unspecified: this app is too old for it
 }
 
 message BrowseRequest {
@@ -394,6 +400,7 @@ message BrowseRequest {
     SyncMessages sync_messages = 4;
     ListNotifications list_notifications = 5;
     ListContacts list_contacts = 6;
+    SyncCalls sync_calls = 8;
   }
   // For folder, conversations and contacts: the fingerprint of the list that is saved, so that it is not sent again.
   bytes known_fingerprint = 7;
@@ -404,6 +411,11 @@ message ListConversations {}
 message SyncMessages {
   int64 after_id = 1;
   int64 after_timestamp_ms = 2;  // finds the place again when that message is no longer on the phone
+}
+// The same for the call log.
+message SyncCalls {
+  int64 after_id = 1;
+  int64 after_timestamp_ms = 2;
 }
 message ListNotifications { int64 after_id = 1; }
 message ListContacts {}
@@ -419,6 +431,7 @@ message BrowseResponse {
     MessageList messages = 6;
     NotificationList notifications = 7;
     ContactList contacts = 8;
+    CallList calls = 11;
   }
   // Only in the last response for folder, conversations and contacts:
   bytes fingerprint = 9;  // of the whole list
@@ -458,6 +471,29 @@ message TextMessage {
   string text = 4;
   string sender_number = 5;  // of the sender, for received ones
   int64 conversation_id = 6;
+}
+
+message CallList {
+  repeated Call calls = 1;
+  bool has_more = 2;  // ask again after the last one
+}
+message Call {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;  // one that Android added later
+    TYPE_INCOMING = 1;
+    TYPE_OUTGOING = 2;  // also when nobody answered: then duration_s is 0
+    TYPE_MISSED = 3;
+    TYPE_REJECTED = 4;
+    TYPE_BLOCKED = 5;
+    TYPE_VOICEMAIL = 6;
+    TYPE_ANSWERED_ELSEWHERE = 7;  // on another device
+  }
+  int64 id = 1;
+  int64 timestamp_ms = 2;  // when it began
+  Type type = 3;
+  uint32 duration_s = 4;
+  string phone_number = 5;  // empty if the caller hides it
+  string name = 6;  // empty if unknown, or if contacts are not allowed
 }
 
 message NotificationList {

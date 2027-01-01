@@ -3,6 +3,7 @@ package ussoi.db;
 import com.google.protobuf.InvalidProtocolBufferException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ussoi.v1.Call;
 import ussoi.v1.Conversation;
 import ussoi.v1.ConversationList;
 import ussoi.v1.Notification;
@@ -22,8 +23,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * What admins have seen of the phones: lists as they were last, and every message and notification, also those that are
- * no longer on the phone. It stays until an admin deletes it or the phone is removed. A save counts before any call
+ * What admins have seen of the phones: lists as they were last, and every message, call and notification, also those
+ * that are no longer on the phone. It stays until an admin deletes it or the phone is removed. A save counts before any call
  * that is made after it, because the database does one thing after the other.
  */
 public final class SavedDataStore {
@@ -34,6 +35,7 @@ public final class SavedDataStore {
     /** All conversations without their messages, a {@code ConversationList}. */
     public static final String CONVERSATIONS = "conversations";
     private static final String MESSAGE = "message";
+    private static final String CALL = "call";
     private static final String NOTIFICATION = "notification";
     /** Of one phone. The ones not opened for longest go first. */
     private static final int MAX_FOLDERS = 2_000;
@@ -93,6 +95,13 @@ public final class SavedDataStore {
         });
     }
 
+    /** Saves calls. One that is there already is replaced if it has changed. */
+    public void saveCalls(String deviceId, List<Call> calls) {
+        save(c -> {
+            for (Call call : calls) put(c, deviceId, CALL, call.getId(), call.getTimestampMs(), 0, false, call.toByteArray());
+        });
+    }
+
     /** Saves one notification, with whether it is still on the phone. */
     public void saveNotification(String deviceId, Notification notification) {
         save(c -> put(c, deviceId, notification));
@@ -139,6 +148,15 @@ public final class SavedDataStore {
     }
 
     /**
+     * Gives calls, newest first.
+     *
+     * @param before only older ones than this, {@link Cursor#NEWEST} for the first part
+     */
+    public CompletableFuture<List<Call>> calls(String deviceId, Cursor before, int limit) {
+        return db.call(c -> items(c, deviceId, CALL, 0, before, limit, (data, active) -> Call.parseFrom(data)));
+    }
+
+    /**
      * Gives notifications, newest first.
      *
      * @param before only older ones than this, {@link Cursor#NEWEST} for the first part
@@ -151,6 +169,11 @@ public final class SavedDataStore {
     /** Gives the message with the highest id, from which the phone goes on. */
     public CompletableFuture<Optional<Cursor>> lastMessage(String deviceId) {
         return last(deviceId, MESSAGE);
+    }
+
+    /** Gives the call with the highest id, from which the phone goes on. */
+    public CompletableFuture<Optional<Cursor>> lastCall(String deviceId) {
+        return last(deviceId, CALL);
     }
 
     /** Gives the notification with the highest id, from which the phone goes on. */
