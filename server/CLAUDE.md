@@ -149,6 +149,7 @@ flowchart LR
 - A server whose name is taken appears as `name (2)`. JmDNS does this.
 
 ## Data
+- `data/saved-data.key`: the key of `db/SavedDataCipher`, which encrypts the column `data` of `saved_lists` and `saved_items`. Made at the first start and never replaced. Each value is bound to its row, so a migration that changes a device id, kind, key, id or time must encrypt it again.
 - `data/ussoi.db`, made at the first start. `users.db` of version 2 is renamed, not converted.
 - Schema changes: append an entry to `Database.MIGRATIONS`, never edit a released one. Entries are split at `;`.
 - `events` stores a command under the name of its request in the schema, except `open_browse_session`, which is stored as `open_browse` like in older entries (`DeviceSession.commandName`).

@@ -37,6 +37,7 @@ import ussoi.browse.DownloadRegistry;
 import ussoi.db.Database;
 import ussoi.db.DeviceStore;
 import ussoi.db.EventLog;
+import ussoi.db.SavedDataCipher;
 import ussoi.db.SavedDataStore;
 import ussoi.db.SettingsStore;
 import ussoi.db.TelemetryLog;
@@ -138,7 +139,9 @@ public final class Server implements AutoCloseable {
         RelayRegistry<Shell> shells = new RelayRegistry<>(loops, "Another shell was opened on this phone.",
                 (owner, loop, onEnd) -> new Shell(owner, loop, events, onEnd));
         BrowseGrantRegistry grants = new BrowseGrantRegistry(events);
-        SavedDataStore saved = new SavedDataStore(db);
+        SavedDataStore saved = new SavedDataStore(db, SavedDataCipher.open(config.dataDir()));
+        int encrypted = saved.encryptOld().join();
+        if (encrypted > 0) log.info("encrypted {} saved entries of phones", encrypted);
         RelayRegistry<BrowseSession> browseSessions = new RelayRegistry<>(loops,
                 "The data of this phone was opened on another page.",
                 (owner, loop, onEnd) -> new BrowseSession(owner, loop, grants, saved, onEnd));

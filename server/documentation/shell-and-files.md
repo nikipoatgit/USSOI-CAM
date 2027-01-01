@@ -18,6 +18,6 @@ A folder arrives as a ZIP file. Files that could not be read are listed in `not-
 
 What you look at is saved on this server: folder lists, contacts, and all text messages, calls and notifications, also those deleted on the phone later. So you can read them again while the phone is offline, and next time the phone sends only what is new. New messages, calls and notifications arrive when somebody opens the page, not by themselves. Downloaded files are not kept here.
 
-Saved data stays until you press **Delete saved data** or remove the phone. It is not encrypted in the `data` folder, so protect that folder and its backups: text messages often hold login codes.
+Saved data stays until you press **Delete saved data** or remove the phone. It is encrypted in the database with the key in `data/saved-data.key`; only times and the paths of folders can be read there. Whoever has the whole `data` folder has the key too, so protect that folder and its backups: text messages often hold login codes.
 
 The command log of the phone keeps who looked at what kind of data and which files were downloaded, not what was in them.

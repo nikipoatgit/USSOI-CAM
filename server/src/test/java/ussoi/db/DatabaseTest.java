@@ -16,6 +16,8 @@ import ussoi.v1.TextMessage;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
@@ -29,6 +31,10 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DatabaseTest {
@@ -254,7 +260,7 @@ class DatabaseTest {
     @Test
     void migrationsThatWereUsedAreNeverChanged() {
         assertEquals(List.of("fa3ebf85d411", "490dd4395d20", "1c84f62dd59e", "477eda751f9b", 
-                "5740ba0db33b", "95f9cde81a54", "58f1f161b494", "594aacb2f932", "b07fee707845"), Database.MIGRATIONS.stream().map(sql -> Tokens.hash(sql).substring(0, 12)).toList());
+                "5740ba0db33b", "95f9cde81a54", "58f1f161b494", "594aacb2f932", "b07fee707845", "e3b0c44298fc"), Database.MIGRATIONS.stream().map(sql -> Tokens.hash(sql).substring(0, 12)).toList());
     }
 
     @Test
@@ -340,7 +346,7 @@ class DatabaseTest {
             st.execute("INSERT INTO devices(device_id,room_key,name,token_hash,last_seen_at)"
                     + " VALUES('d2','k','Two','t2',1),('d1','k','One','t1',1),('empty','k','None','t0',1)");
             st.execute("INSERT INTO telemetry VALUES('d1',5,x'1832'),('d1',6,x''),('d2',5,x'1833')");
-            st.execute("INSERT INTO saved_lists VALUES('d1','folder','/a',x'01',x'02',9)");
+            st.execute("INSERT INTO saved_lists VALUES('d1','folder','/a',x'0801',x'02',9)");
             Sql.update(c, "INSERT INTO saved_items VALUES('d1','message',1,10,4,0,?),('d1','message',1,11,4,0,x'0801'),"
                     + "('d1','notification',1,10,0,1,x'0801'),('d2','message',1,10,4,0,x'0802')", large);
             st.execute("PRAGMA user_version=6");
@@ -358,7 +364,7 @@ class DatabaseTest {
             assertEquals(0, count(db, "SELECT freelist_count FROM pragma_freelist_count"), "the freed space is given back");
 
             DeviceStore store = new DeviceStore(db);
-            SavedDataStore saved = new SavedDataStore(db);
+            SavedDataStore saved = new SavedDataStore(db, SavedDataCipher.open(dir));
             TelemetryLog log = new TelemetryLog(db, settings(db));
             assertEquals(50, log.read("d1", 0, 9, 9).join().getFirst().telemetry().getBatteryPercent());
             long number = count(db, "SELECT nr FROM device_numbers WHERE device_id='d1'");
@@ -390,7 +396,7 @@ class DatabaseTest {
             DeviceStore store = new DeviceStore(db);
             store.addRoom("r", "Room", "h").join();
             store.enroll("d", key(store, "r"), "Phone", "t", null).join();
-            SavedDataStore saved = new SavedDataStore(db);
+            SavedDataStore saved = new SavedDataStore(db, SavedDataCipher.open(dir));
             Notification first = Notification.newBuilder().setId(1).setTimestampMs(5).setIsActive(true).build();
             Notification second = Notification.newBuilder().setId(2).setTimestampMs(6).setIsActive(true).build();
             NotificationList both = NotificationList.newBuilder().addNotifications(first).addNotifications(second)
@@ -407,6 +413,57 @@ class DatabaseTest {
             assertEquals(List.of(true, false), now.stream().map(Notification::getIsActive).toList());
             assertEquals(new SavedDataStore.Cursor(6, 2), saved.lastNotification("d").join().orElseThrow());
         }
+    }
+
+    @Test
+    void savedDataIsEncryptedAlsoWhatWasThereBefore(@TempDir Path dir) throws Exception {
+        TextMessage message = TextMessage.newBuilder().setId(1).setTimestampMs(5).setConversationId(4).setText("private-text").build();
+        byte[] folder = "\nprivate-folder".getBytes();
+        try (Database db = new Database()) {
+            db.open(dir);
+            DeviceStore store = new DeviceStore(db);
+            store.addRoom("r", "Room", "h").join();
+            store.enroll("d", key(store, "r"), "Phone", "t", null).join();
+            SavedDataStore saved = new SavedDataStore(db, SavedDataCipher.open(dir));
+            // As an older server saved it, more than are encrypted in one go, and one empty value.
+            db.callAtomic(c -> {
+                for (int i = 1; i <= 1100; i++) Sql.update(c, "INSERT INTO saved_items SELECT nr,'message',?,5,4,0,? FROM device_numbers", i, message.toBuilder().setId(i).build().toByteArray());
+                Sql.update(c, "INSERT INTO saved_items SELECT nr,'call',1,5,0,0,x'' FROM device_numbers");
+                return Sql.update(c, "INSERT INTO saved_lists VALUES('d','folder','/a',?,x'02',9)", folder);
+            }).join();
+            assertEquals(1, saved.messages("d", 4, SavedDataStore.Cursor.NEWEST, 1).join().size(), "readable before");
+            assertEquals(1102, saved.encryptOld().join());
+            assertEquals(0, saved.encryptOld().join());
+            assertEquals(1100, saved.messages("d", 4, SavedDataStore.Cursor.NEWEST, 2000).join().size());
+            assertEquals(message, saved.messages("d", 4, new SavedDataStore.Cursor(5, 2), 1).join().getFirst());
+            assertEquals(1, saved.calls("d", SavedDataStore.Cursor.NEWEST, 9).join().size());
+            assertArrayEquals(folder, saved.list("d", SavedDataStore.FOLDER, "/a").join().orElseThrow().data());
+
+            saved.saveMessages("d", List.of(message.toBuilder().setId(2000).setText("private-new").build()));
+            db.call(c -> Sql.update(c, "UPDATE saved_items SET data=(SELECT data FROM saved_items WHERE id=2) WHERE id=3")).join();
+            db.call(c -> Sql.update(c, "UPDATE saved_lists SET data=data||x'00'")).join();
+            List<TextMessage> left = saved.messages("d", 4, SavedDataStore.Cursor.NEWEST, 2000).join();
+            assertEquals(1100, left.size(), "one that was moved to another row is left out");
+            assertTrue(left.stream().noneMatch(m -> m.getId() == 3));
+            assertTrue(saved.list("d", SavedDataStore.FOLDER, "/a").join().isEmpty(), "a changed one");
+        }
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path file : files.toList()) assertFalse(Files.readString(file, StandardCharsets.ISO_8859_1).contains("private-"), file.toString());
+        }
+    }
+
+    @Test
+    void theKeyOfSavedDataIsKeptPrivateAndNeverReplaced(@TempDir Path dir) throws Exception {
+        byte[] stored = SavedDataCipher.open(dir).seal("a", new byte[]{7});
+        assertArrayEquals(new byte[]{7}, SavedDataCipher.open(dir).open("a", stored), "after a restart");
+        assertThrows(GeneralSecurityException.class, () -> SavedDataCipher.open(dir).open("b", stored));
+        Path file = dir.resolve("saved-data.key");
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+        }
+        Files.write(file, new byte[5]);
+        assertThrows(IOException.class, () -> SavedDataCipher.open(dir));
+        assertEquals(5, Files.size(file));
     }
 
     private static long count(Database db, String sql) {

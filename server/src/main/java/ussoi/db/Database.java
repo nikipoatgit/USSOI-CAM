@@ -157,7 +157,9 @@ public final class Database implements AutoCloseable {
             ALTER TABLE tunnels ADD COLUMN port INTEGER;
             ALTER TABLE tunnels ADD COLUMN port_open_to TEXT NOT NULL DEFAULT 'off';
             CREATE UNIQUE INDEX tunnels_port ON tunnels (port);
-            """);
+            """,
+            // Nothing to change. From here on saved data is encrypted by SavedDataStore, which an older server cannot read.
+            "");
 
     private static final String BACKUP = "ussoi-schema-";
     private static final Duration KEEP_BACKUP = Duration.ofDays(30);
