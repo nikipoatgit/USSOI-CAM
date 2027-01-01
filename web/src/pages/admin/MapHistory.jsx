@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { clock } from '../../core/format.js'
+import { gpxOf } from '../../core/gpx.js'
 import { SPEEDS, locationAt, skipRest, timeline, toKmh } from '../../core/locationTrack.js'
+import { saveFile } from '../../core/saveFile.js'
 import { Button, ErrorText, Field, State } from '../../ui/ui.jsx'
 import ui from '../../ui/ui.module.css'
 import css from './Logs.module.css'
@@ -21,10 +23,11 @@ const DAY = 24 * 60 * MINUTE
  *
  * @param {object} props a new span needs a new `key`, because the chosen time belongs to it
  * @param {string} props.deviceId
+ * @param {string} props.days the chosen days, for the name of a saved file
  * @param {number} props.from start in milliseconds since 1970
  * @param {number} props.to end in milliseconds since 1970; when it has not come yet, new locations are added
  */
-export default function MapHistory({ deviceId, from, to }) {
+export default function MapHistory({ deviceId, days, from, to }) {
   const { track, ready, live, error } = useLocationTrack(deviceId, from, to)
   return (
     <section className={ui.section}>
@@ -33,7 +36,7 @@ export default function MapHistory({ deviceId, from, to }) {
       {ready && !track.points.length && (
         <p className={ui.muted}>No locations on these days. Location must be on in the settings of the phone.</p>
       )}
-      {track.points.length > 0 && <History track={track} live={live} />}
+      {track.points.length > 0 && <History track={track} live={live} days={days} />}
     </section>
   )
 }
@@ -44,8 +47,9 @@ export default function MapHistory({ deviceId, from, to }) {
  * @param {object} props
  * @param {{points: object[], seen: object}} props.track from `useLocationTrack`, with at least one point
  * @param {boolean} props.live whether the phone sends locations at the moment
+ * @param {string} props.days
  */
-function History({ track, live }) {
+function History({ track, live, days }) {
   // `at` is null at the end of the timeline, which moves on while the phone sends.
   const [{ at: chosen, playing }, setTime] = useState({ at: null, playing: false })
   const [minutes, setMinutes] = useState(Infinity)
@@ -149,6 +153,7 @@ function History({ track, live }) {
             ))}
           </select>
         </Field>
+        <Button onClick={() => saveFile(`path_${days}.gpx`, 'application/gpx+xml', [gpxOf(days, track)])}>Save as GPX</Button>
       </div>
     </>
   )

@@ -2,6 +2,7 @@ import { Suspense, useState } from 'react'
 import { api } from '../../api.js'
 import { phoneName } from '../../core/format.js'
 import { commandName, commandsCsv, dayOf, isFailure, resultText, spanOf, telemetryCsv } from '../../core/adminLogs.js'
+import { saveFile } from '../../core/saveFile.js'
 import { useApi } from '../../hooks.js'
 import { lazyPart } from '../../ui/lazyPart.js'
 import { Button, ErrorText, Field } from '../../ui/ui.jsx'
@@ -62,7 +63,7 @@ export default function Logs({ device, onClose }) {
       )}
       {span && tab === 'Map history' && (
         <Suspense fallback={<p className={ui.muted}>Loading map…</p>}>
-          <MapHistory key={days} deviceId={device.deviceId} {...span} />
+          <MapHistory key={days} deviceId={device.deviceId} days={days} {...span} />
         </Suspense>
       )}
     </>
@@ -136,9 +137,7 @@ function Head({ title, empty, file, load }) {
   const [error, setError] = useState(null)
   const download = async () => {
     try {
-      const url = URL.createObjectURL(new Blob(await load(), { type: 'text/csv' }))
-      Object.assign(document.createElement('a'), { href: url, download: file }).click()
-      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      saveFile(file, 'text/csv', await load())
       setError(null)
     } catch (failure) {
       setError(`Not downloaded. ${failure.message}`)
